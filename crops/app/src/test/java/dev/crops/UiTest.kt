@@ -100,6 +100,8 @@ class UiTest {
             assertEquals(listOf(2, 1), a.session.selection)
             assertTrue((chips.getChildAt(1) as Chip).text.startsWith("① #2"))
             assertTrue((chips.getChildAt(0) as Chip).text.startsWith("② #1"))
+            val green = a.getColor(R.color.selected_container)
+            for (i in 0..1) (chips.getChildAt(i) as Chip).let { assertEquals("selected chip is green", green, it.chipBackgroundColor!!.getColorForState(it.drawableState, 0)) }
             settle(a); shot(a, "06_multi_select")
 
             a.findViewById<View>(R.id.export).performClick()

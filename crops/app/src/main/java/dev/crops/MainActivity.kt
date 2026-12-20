@@ -286,6 +286,10 @@ class MainActivity : AppCompatActivity() {
                 fmt(Export.ms(pts, c.a)), fmt(Export.ms(pts, c.b)), c.b - c.a + 1)
             isCheckable = true
             isChecked = c.id in session.selection
+            setChipBackgroundColorResource(R.color.chip_background) // selected = green
+            setTextColor(getColorStateList(R.color.chip_text))
+            checkedIconTint = getColorStateList(R.color.chip_text)
+            closeIconTint = getColorStateList(R.color.chip_text)
             isCloseIconVisible = true
             setOnClickListener { session.tap(c.id)?.let { centerOnClip(it) }; logSelection("tap #${c.id}"); refresh() }
             setOnLongClickListener { session.longPress(c.id); logSelection("long-press #${c.id}"); refresh(); true }
@@ -438,6 +442,7 @@ class MainActivity : AppCompatActivity() {
      */
     private inner class Marks : RecyclerView.ItemDecoration() {
         private val clipMark = getDrawable(R.drawable.mark_clip)!!
+        private val selectedMark = getDrawable(R.drawable.mark_selected)!!
         private val inMark = getDrawable(R.drawable.mark_in)!!
         private val minWidth = 2 * resources.displayMetrics.density
         private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
@@ -456,7 +461,8 @@ class MainActivity : AppCompatActivity() {
                 mark.setBounds(l.toInt(), 0, r.toInt(), rv.height); mark.draw(c)
                 c.drawText(text, maxOf(l, 0f) + minWidth, label.textSize + minWidth, label)
             }
-            for (clip in session.clips) draw(clip.a, clip.b, clipMark, "#${clip.id}")
+            for (clip in session.clips)
+                draw(clip.a, clip.b, if (clip.id in session.selection) selectedMark else clipMark, session.pickNumber(clip.id)?.let { "${badge(it)} #${clip.id}" } ?: "#${clip.id}")
             session.pendingIn?.let { draw(it, it, inMark, "IN") }
         }
     }
