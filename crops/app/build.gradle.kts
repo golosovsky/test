@@ -29,6 +29,14 @@ android {
     }
 }
 
+android.testOptions.unitTests.isIncludeAndroidResources = true
+android.testOptions.unitTests.all {
+    // ExportTest drives a desktop FFmpeg 9.1 on a real camera clip; both come from the environment.
+    it.environment("FFMPEG_DIR", System.getenv("FFMPEG_DIR") ?: "")
+    it.environment("CROPS_TEST_VIDEO", System.getenv("CROPS_TEST_VIDEO") ?: "")
+    it.testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
+}
+
 dependencies {
     // FFmpeg 9.1 (n9.1) as shared libs, 16 KB page aligned, MediaCodec + libx264, saf: protocol.
     implementation("com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.0")
@@ -41,4 +49,10 @@ dependencies {
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.core:core-ktx:1.20.0")
+
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.18.1")
+    testImplementation("androidx.test:core-ktx:1.7.0")
+    testImplementation("androidx.test.ext:junit:1.3.0")
+    testImplementation("io.coil-kt.coil3:coil-test:3.7.0")
 }

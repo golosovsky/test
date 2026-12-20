@@ -1,0 +1,76 @@
+package dev.crops
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** Pure logic: frame mapping, scrub strip geometry at every zoom level, and clip/selection behaviour. */
+class ModelTest {
+
+    /** 142 frames at ~30 fps with ±1 tick jitter on a 1/90000 timebase, like the reference camera file. */
+    private val pts = LongArray(142) { i -> (i * 1_000_000L * 3001 / 90_000) - (if (i % 7 == 3) 11 else 0) }.also { it[0] = 0 }
+
+    @Test fun playerPositionsMapToFrames() {
+        for (i in pts.indices) {
+            assertEquals(i, Export.frameAt(pts, Export.ms(pts, i)))
+            assertEquals(i, Export.firstFrameFrom(pts, Export.ms(pts, i)))
+            if (i + 1 < pts.size) assertEquals("between frames snaps to the one on screen", i, Export.frameAt(pts, Export.ms(pts, i + 1) - 1))
+        }
+    }
+
+    @Test fun stripPositionRoundTripsAtEveryZoomLevel() {
+        val t = Timeline(pts)
+        while (t.zoom(-1)) Unit
+        do {
+            for (f in pts.indices) {
+                val (tile, frac) = t.positionOf(f)
+                assertEquals("level ${t.levelLabel()} frame $f", f, t.frameAt(tile, frac))
+                assertTrue(f in t.firstFrame(tile)..t.lastFrame(tile))
+            }
+            // Tiles cover every frame exactly once, in order.
+            val covered = (0 until t.tileCount).flatMap { (t.firstFrame(it)..t.lastFrame(it)).toList() }.distinct()
+            assertEquals(pts.indices.toList(), covered)
+        } while (t.zoom(+1))
+        assertTrue(t.perFrame)
+        assertEquals(pts.size, t.tileCount)
+    }
+
+    @Test fun zoomLevelsGoFromMinutesToSingleFrames() {
+        val t = Timeline(pts)
+        assertEquals("1 s", t.levelLabel())
+        while (t.zoom(+1)) Unit
+        assertEquals("1 frame", t.levelLabel()); assertFalse(t.canZoomIn)
+        while (t.zoom(-1)) Unit
+        assertEquals("60 s", t.levelLabel()); assertFalse(t.canZoomOut)
+    }
+
+    @Test fun marksMakeInclusiveClipsInEitherOrder() {
+        val s = Session()
+        assertNull(s.mark(30)); assertEquals(30, s.pendingIn)
+        assertEquals(Session.Clip(1, 30, 45), s.mark(45))
+        assertNull(s.pendingIn)
+        s.mark(80); assertEquals(Session.Clip(2, 60, 80), s.mark(60))
+        s.mark(5); assertEquals(Session.Clip(3, 5, 5), s.mark(5))
+    }
+
+    @Test fun tapSelectsOneLongPressNumbersPicksInOrder() {
+        val s = Session()
+        repeat(4) { s.mark(it * 10); s.mark(it * 10 + 5) }
+        assertEquals(1, s.tap(1)?.id); assertEquals(listOf(1), s.selection); assertNull(s.pickNumber(1))
+        assertNull(s.tap(1)); assertTrue(s.selection.isEmpty())
+        s.longPress(3); s.tap(1); s.tap(4)
+        assertEquals(listOf(3, 1, 4), s.selection)
+        assertEquals(listOf(1, 2, 3), listOf(3, 1, 4).map { s.pickNumber(it) })
+        s.tap(1) // deselect the middle pick: later picks renumber
+        assertEquals(listOf(1, 2), listOf(3, 4).map { s.pickNumber(it) })
+        assertEquals(listOf(3, 4), s.selectedClips().map { it.id })
+        s.remove(3); s.remove(4)
+        assertFalse(s.multi)
+    }
+
+    @Test fun fileNameHoldsOriginalStampAndClipIds() {
+        assertEquals("20261220_210543_20261220-213000_c3-c1-c4.mp4", Export.fileName("20261220_210543", "20261220-213000", listOf(3, 1, 4)))
+    }
+}

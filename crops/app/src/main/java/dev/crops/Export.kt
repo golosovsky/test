@@ -1,0 +1,149 @@
+package dev.crops
+
+import java.util.Locale
+
+/**
+ * Android-free core: frame timing and the FFmpeg 9.1 command lines. ExportTest runs this
+ * against a real camera file with a desktop FFmpeg 9.1, so the app and the test share one source.
+ *
+ * Time model: [pts] holds every video frame's presentation time in µs, sorted (from ffprobe packets).
+ * Clips are inclusive frame ranges a..b. The player position is snapped to floor(pts / 1000) ms of the
+ * frame on screen, so "the frame you see" is always the frame you mark.
+ */
+object Export {
+
+    /** What the app needs to know about a video, from two quick ffprobe runs (container index only). */
+    class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String?, val hasAudio: Boolean, val rotation: Int = 0) {
+        /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
+        val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
+    }
+
+    fun probeStreamsArgs(url: String) =
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_side_data=rotation", "-of", "default", url)
+
+    fun parseProbe(streams: String, packets: String): Probe? {
+        val blocks = streams.split("[/STREAM]").map { b ->
+            b.lines().mapNotNull { l -> l.trim().split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
+        }
+        val video = blocks.firstOrNull { it["codec_type"] == "video" } ?: return null
+        val pts = parseFrames(packets).takeIf { it.isNotEmpty() } ?: return null
+        val w = video["width"]?.toLongOrNull() ?: 1080
+        val h = video["height"]?.toLongOrNull() ?: 1080
+        val hw = video["codec_name"]?.takeIf { it in setOf("h264", "hevc", "av1", "vp8", "vp9", "mpeg4") }?.let { "${it}_mediacodec" }
+        val rotation = video["rotation"]?.toDoubleOrNull()?.let { Math.round(it).toInt() } ?: 0
+        return Probe(pts, minOf(w, h), hw, blocks.any { it["codec_type"] == "audio" }, rotation)
+    }
+
+    /** ffprobe arguments that list every video packet's pts. Reads the index only, no decoding. */
+    fun probeFramesArgs(url: String) =
+        listOf("-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", url)
+
+    fun parseFrames(ffprobeCsv: String): LongArray = ffprobeCsv.lineSequence()
+        .mapNotNull { it.trim().trimEnd(',').toDoubleOrNull() }
+        .map { Math.round(it * 1_000_000) }
+        .sorted().distinct().toList().toLongArray()
+
+    fun ms(pts: LongArray, i: Int) = pts[i] / 1000
+
+    /** Frame shown when the player sits at [posMs]: the last frame whose floor(ms) <= posMs. */
+    fun frameAt(pts: LongArray, posMs: Long): Int {
+        var lo = 0; var hi = pts.size - 1
+        while (lo < hi) {
+            val mid = (lo + hi + 1) / 2
+            if (pts[mid] / 1000 <= posMs) lo = mid else hi = mid - 1
+        }
+        return lo
+    }
+
+    /** First frame at or after [timeMs]: where a timeline tile starting at that time lands. */
+    fun firstFrameFrom(pts: LongArray, timeMs: Long): Int {
+        val us = timeMs * 1000
+        var lo = 0; var hi = pts.size
+        while (lo < hi) { val mid = (lo + hi) / 2; if (pts[mid] < us) lo = mid + 1 else hi = mid }
+        return lo.coerceAtMost(pts.size - 1)
+    }
+
+    fun frameUs(pts: LongArray) = if (pts.size > 1) (pts.last() - pts.first()) / (pts.size - 1) else 33_333L
+
+    /**
+     * Input -ss / -t (µs) that keep exactly frames a..b. Start is 0.1 ms before frame a: early enough
+     * to survive µs rounding, close enough that the clip's first frame lands at t=0 together with the
+     * audio (starting halfway between frames would leave a ~17 ms video gap). FFmpeg measures input -t
+     * from the first frame it keeps (frame a), so the end is set halfway between frames b and b+1,
+     * measured from frame a: half a frame of margin, immune to timestamp jitter.
+     */
+    fun window(pts: LongArray, a: Int, b: Int): Pair<Long, Long> {
+        val start = if (a == 0) 0L else maxOf(pts[a] - 100, (pts[a - 1] + pts[a]) / 2)
+        val endExclusive = if (b + 1 < pts.size) (pts[b] + pts[b + 1]) / 2 else pts[b] + frameUs(pts) / 2
+        return start to (endExclusive - pts[a])
+    }
+
+    /**
+     * One FFmpeg run for any number of clips: each clip is its own trimmed input of the same file, the
+     * concat filter joins them in pick order, and a single encoder writes the result. No temp files,
+     * and A/V sync is exact at every join (nothing is re-muxed).
+     *
+     * YouTube recommended upload settings (SDR 1080p): H.264 High, AAC-LC 48 kHz stereo 384 kbps,
+     * moov atom first, 8 Mbps up to 30 fps / 12 Mbps above, never upscaled.
+     * hardware = MediaCodec decode + encode; otherwise software decode + libx264 (fallback).
+     */
+    /**
+     * The export as FFmpeg runs, in order. Camera files carry a rotation flag (portrait = -90°) that the
+     * concat filter drops, so a rotated source is encoded to [tmp] and then stream-copied (no re-encode)
+     * to [out] with the flag restored by -display_rotation. Unrotated sources go straight to [out].
+     */
+    fun exportCommands(url: String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, tmp: String) =
+        if (probe.rotation == 0) listOf(encodeArgs(url, probe, clips, hardware, out))
+        else listOf(
+            encodeArgs(url, probe, clips, hardware, tmp, faststart = false),
+            listOf("-y", "-hide_banner", "-display_rotation:v:0", "${probe.rotation}", "-i", tmp,
+                "-map", "0", "-c", "copy", "-movflags", "+faststart", out),
+        )
+
+    fun encodeArgs(url: String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true): List<String> {
+        val pts = probe.pts; val shortSide = probe.shortSide; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
+        val fps = probe.fps
+        val high = fps > 31
+        val bitrate = when {
+            minOf(shortSide, 1080L) >= 1080 -> if (high) 12_000_000 else 8_000_000
+            minOf(shortSide, 1080L) >= 720 -> if (high) 7_500_000 else 5_000_000
+            else -> if (high) 4_000_000 else 2_500_000
+        }
+        val gop = Math.round(fps).toInt().coerceAtLeast(1)
+        val args = mutableListOf("-y", "-hide_banner")
+        for (c in clips) {
+            val (start, duration) = window(pts, c.first, c.last)
+            if (hardware && hwDecoder != null) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")
+            // Camera files are landscape-coded with a rotation flag. Don't rotate pixels: no per-frame
+            // transpose, and for 1080p sources the scale is a no-op, so MediaCodec decode feeds MediaCodec
+            // encode directly. The flag is put back on the output (see exportCommands).
+            args += listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", url)
+        }
+        val a = if (hasAudio) 1 else 0
+        val graph = clips.indices.joinToString("") { i -> "[$i:v:0]" + if (hasAudio) "[$i:a:0]" else "" } +
+            "concat=n=${clips.size}:v=1:a=$a[cv]" + (if (hasAudio) "[ca]" else "") + ";" +
+            "[cv]scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
+            ":force_original_aspect_ratio=decrease:force_divisible_by=2," +
+            (if (hardware) "format=nv12" else "format=yuv420p") + "[v]"
+        args += listOf("-filter_complex", graph, "-map", "[v]")
+        if (hasAudio) args += listOf("-map", "[ca]")
+        args += listOf("-fps_mode", "passthrough")
+        args += if (hardware) listOf(
+            "-c:v", "h264_mediacodec", "-ndk_codec", "1", "-profile:v", "high",
+            "-bitrate_mode", "vbr", "-b:v", "$bitrate", "-g", "$gop",
+        ) else listOf(
+            "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
+            "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "2",
+        )
+        if (hasAudio) args += listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2")
+        if (faststart) args += listOf("-movflags", "+faststart")
+        args += out
+        return args
+    }
+
+    /** Output name: original name + export timestamp + clip ids in pick order. */
+    fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
+        "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"
+
+    private fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
+}

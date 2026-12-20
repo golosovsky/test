@@ -7,10 +7,31 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 ## Use
 
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
-2. **Timeline:** pinch the thumbnail strip to zoom. One tile covers 60 s at the widest zoom and 0.1 s at the closest. Tap a tile to jump the player there, then fine-tune with the player's scrub bar.
-3. **Set IN / Set OUT:** marks the player's current position. Each IN/OUT pair becomes a clip chip (`#1`, `#2`, …).
-4. **Select:** tap a chip to select it on its own (the player jumps to the clip). Long-press to start multi-select; each chip then shows its pick order ① ② ③ … Tap the ✕ on a chip to delete it.
-5. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `holiday_20261220-153000_c3-c1.mp4`.
+2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
+3. **Zoom:** pinch the strip or use **− / +**. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
+4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). Clips show on the strip as blue tiles labelled `#1`, `#2` at every zoom level, plus a chip each below the strip.
+5. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
+6. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
+
+## Frame-exact by construction
+
+- Every frame's real timestamp comes from `ffprobe` (packet index only, no decoding).
+- Clips are stored as frame numbers. When you pause or scrub, the player parks exactly on the frame on screen, so the frame you see is the frame you mark.
+- Each clip's FFmpeg window starts 0.1 ms before its IN frame and ends halfway between its OUT frame and the next one. FFmpeg measures `-t` from the first frame it keeps, so the end is computed relative to the IN frame. That leaves half a frame of margin on both sides, so timestamp jitter and rounding can't move a cut.
+
+## Tests (no phone needed)
+
+The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the two-method `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. That makes every feature testable on a computer:
+
+- `ModelTest`: frame mapping, strip position round-trips at every zoom level, IN/OUT and selection numbering.
+- `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`.
+
+```
+FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
+```
+
+Without those two variables, the FFmpeg-backed tests are skipped. The only things not covered off-device are MediaCodec itself and the on-screen video, which Robolectric can't decode.
 
 ## Building blocks (no custom UI widgets)
 
@@ -19,29 +40,29 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 | FFmpeg 9.1, 16 KB page-aligned, MediaCodec + libx264, `saf:` content-URI protocol | [`com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.0`](https://github.com/sk3llo/ffmpeg_kit_flutter_android) |
 | File picker | `ActivityResultContracts.OpenDocument` (system DocumentsUI) |
 | Preview + exact seeking + scrub bar | AndroidX Media3 ExoPlayer + `PlayerView` |
-| Timeline thumbnails | RecyclerView + Coil 3 `coil-video` (hardware `MediaMetadataRetriever`; keyframe seeks when zoomed out, exact frames when zoomed in) |
+| Scrub strip + thumbnails | RecyclerView with a centre playhead + Coil 3 `coil-video` (hardware `MediaMetadataRetriever`; keyframe seeks when zoomed out, exact frames when zoomed in) |
+| Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
 | Clips, selection, buttons, progress | Material 3 `Chip`/`ChipGroup`, `MaterialButton`, `LinearProgressIndicator` |
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
 
-Hardware path, tried first:
+All selected clips go through one FFmpeg run. Each clip is its own trimmed input of the same file, the `concat` filter joins them in pick order, and one encoder writes the result. There are no temp parts, and A/V sync is exact at every join. Hardware path, tried first:
 
 ```
-ffmpeg -c:v <hevc|h264|av1|vp9…>_mediacodec -ndk_codec 1 -noautorotate -ss IN -t LEN -i saf:… \
-  -map 0:v:0 -map 0:a:0? -sn -dn \
-  -vf "scale=<fit inside 1920x1080 landscape / 1080x1920 portrait, never upscale>,format=nv12" \
-  -fps_mode passthrough \
-  -c:v h264_mediacodec -ndk_codec 1 -profile:v high -bitrate_mode vbr -b:v 8M|12M -g <1 s> \
-  -c:a aac -b:a 384k -ar 48000 -ac 2 -movflags +faststart out.mp4
+ffmpeg [-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss IN₁ -t LEN₁ -i saf:…]  … one per clip …
+  -filter_complex "[0:v][0:a][1:v][1:a]…concat=n=N:v=1:a=1[cv][ca];
+                   [cv]scale=<fit 1920x1080 / 1080x1920, never upscale>,format=nv12[v]"
+  -map [v] -map [ca] -fps_mode passthrough
+  -c:v h264_mediacodec -ndk_codec 1 -profile:v high -bitrate_mode vbr -b:v 8M|12M -g <1 s>
+  -c:a aac -b:a 384k -ar 48000 -ac 2  tmp.mp4
+ffmpeg -display_rotation:v:0 -90 -i tmp.mp4 -map 0 -c copy -movflags +faststart out.mp4
 ```
 
-- Input `-ss`/`-t` seeks straight to IN. Because the video is re-encoded, the cut is frame-accurate.
+- `-noautorotate` keeps frames as the camera coded them (landscape plus a rotation flag), so nothing gets rotated per frame. For your 1080p files the scale step does nothing, so frames go straight from the hardware decoder to the hardware encoder.
+- The concat filter drops the rotation flag. A second step restores it with `-display_rotation`; that step is a stream copy with no re-encode, plus `+faststart`.
 - Bitrate follows YouTube's table: 8 Mbps at 1080p up to 30 fps, 12 Mbps above 30 fps (5/7.5 Mbps at 720p).
-- `-noautorotate` keeps the phone's rotation flag (portrait = −90°) instead of rotating every frame. Players and YouTube show the video upright. A 1080p source then needs no scaling at all, so frames go straight from the hardware decoder to the hardware encoder.
-- `+faststart` puts the moov atom at the front, as YouTube recommends.
-- If the hardware codec refuses the job, the same clip is re-encoded in software: `libx264 -preset veryfast -crf 20 -maxrate … -bf 2 -g <½ s>`. That matches YouTube's closed GOP of half the frame rate and 2 B-frames.
-- With several clips, each one is encoded as above, then joined with `-f concat -c copy`. The join is a stream copy, so it takes no time.
+- If the hardware codec refuses the job, the same job runs in software: `libx264 -preset veryfast -crf 20 -maxrate … -bf 2 -g <½ s>`. That matches YouTube's closed GOP of half the frame rate and 2 B-frames.
 
 ## Reference input (Galaxy S25 FE camera, Android 17)
 

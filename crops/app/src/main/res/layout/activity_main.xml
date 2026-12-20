@@ -12,7 +12,9 @@
         android:layout_height="0dp"
         android:layout_weight="1"
         android:background="@android:color/black"
-        app:show_buffering="when_playing" />
+        app:show_buffering="when_playing"
+        app:show_next_button="false"
+        app:show_previous_button="false" />
 
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/progress"
@@ -28,10 +30,24 @@
         android:paddingVertical="4dp"
         android:textAppearance="?attr/textAppearanceBodySmall" />
 
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/timeline"
+    <!-- Scrub strip: drag to scratch through the video under a fixed playhead, like Samsung Gallery. -->
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="84dp" />
+        android:layout_height="96dp">
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/timeline"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:overScrollMode="never" />
+
+        <View
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/playhead" />
+    </FrameLayout>
 
     <HorizontalScrollView
         android:layout_width="match_parent"
@@ -51,28 +67,57 @@
         android:layout_height="wrap_content"
         android:gravity="center_vertical"
         android:orientation="horizontal"
-        android:padding="8dp">
+        android:paddingHorizontal="8dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/open"
             style="?attr/materialButtonOutlinedStyle"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/open" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/zoom_out"
+            style="?attr/materialIconButtonOutlinedStyle"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="@string/open" />
+            android:layout_marginStart="8dp"
+            android:contentDescription="@string/zoom_out"
+            android:text="−"
+            android:textSize="20sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/zoom_in"
+            style="?attr/materialIconButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/zoom_in"
+            android:text="+"
+            android:textSize="20sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:paddingHorizontal="8dp"
+        android:paddingBottom="8dp">
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/mark"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginHorizontal="8dp"
+            android:layout_height="64dp"
+            android:layout_marginEnd="8dp"
             android:layout_weight="1"
             android:text="@string/set_in" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/export"
             style="?attr/materialButtonTonalStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
+            android:layout_width="0dp"
+            android:layout_height="64dp"
+            android:layout_weight="1"
             android:enabled="false"
             android:text="@string/export" />
     </LinearLayout>

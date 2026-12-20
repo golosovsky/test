@@ -1,0 +1,147 @@
+package dev.crops
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.junit.BeforeClass
+import org.junit.Test
+import java.io.File
+import kotlin.math.abs
+
+/**
+ * Runs the app's own Export command lines through a desktop FFmpeg 9.1 (same version as the bundled
+ * FFmpegKit) on a real Galaxy S25 FE camera clip, and identifies every output frame against the source.
+ *
+ *   FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/clip.mp4 ./gradlew testDebugUnitTest
+ *
+ * MediaCodec only exists on a phone, so encodes here use the app's software path (libx264). The cut
+ * windows, rotation handling, scaling, audio and joining are identical for both paths.
+ */
+class ExportTest {
+
+    companion object {
+        lateinit var engine: DesktopEngine
+        lateinit var probe: Export.Probe
+        val work = File(System.getProperty("java.io.tmpdir"), "crops-test").apply { mkdirs() }
+        private lateinit var source: List<ByteArray>
+        private const val W = 64
+        private const val H = 36
+
+        @BeforeClass @JvmStatic fun setUp() {
+            assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
+            engine = DesktopEngine(DesktopEngine.ffDir)
+            val v = DesktopEngine.video
+            probe = Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(v)), engine.ffprobe(Export.probeFramesArgs(v)))!!
+            source = gray(v)
+            println("source: ${probe.pts.size} frames, %.3f fps, short side ${probe.shortSide}, ${probe.hwDecoder}, audio=${probe.hasAudio}".format(probe.fps))
+        }
+
+        /** Every frame exactly as stored (no duplication), display-rotated, shrunk to 64x36 grey. */
+        fun gray(file: String): List<ByteArray> = engine.run("ffmpeg", listOf("-v", "error", "-i", file,
+            "-vf", "scale=$W:$H,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"))
+            .toList().chunked(W * H).map { it.toByteArray() }
+
+        private fun sad(a: ByteArray, b: ByteArray): Double {
+            var s = 0L
+            for (i in a.indices) s += abs((a[i].toInt() and 0xff) - (b[i].toInt() and 0xff))
+            return s.toDouble() / a.size
+        }
+
+        /** Which source frame each output frame is (nearest match), plus the worst best-vs-runner-up margin. */
+        fun identify(file: String): Pair<List<Int>, Double> {
+            var margin = Double.MAX_VALUE
+            val ids = gray(file).map { f ->
+                val ranked = source.indices.sortedBy { sad(f, source[it]) }
+                margin = minOf(margin, sad(f, source[ranked[1]]) - sad(f, source[ranked[0]]))
+                ranked[0]
+            }
+            return ids to margin
+        }
+
+        fun probe(file: String, entries: String, stream: String) = String(engine.run("ffprobe", listOf(
+            "-v", "error", "-select_streams", stream, "-show_entries", entries, "-of", "default=nw=1", file)))
+
+        /** Video starts at 0 and frames are evenly spaced: no holes, freezes or duplicates. */
+        fun assertNoGaps(file: String, frames: Int) {
+            val times = String(engine.run("ffprobe", listOf("-v", "error", "-select_streams", "v:0", "-show_entries",
+                "packet=pts_time", "-of", "csv=p=0", file))).lines().mapNotNull { it.trim().trimEnd(',').toDoubleOrNull() }.sorted()
+            assertEquals("packets", frames, times.size)
+            assertTrue("video starts at 0, got ${times.first()}", times.first() < 0.002)
+            times.zipWithNext { x, y -> assertTrue("gap %.4f..%.4f".format(x, y), y - x in 0.030..0.037) }
+        }
+
+        fun encode(clips: List<IntRange>, out: File) =
+            Export.exportCommands(DesktopEngine.video, probe, clips, hardware = false, out = out.path, tmp = "${out.path}.tmp.mp4")
+                .forEach { engine.run("ffmpeg", it) }
+    }
+
+    @Test fun probeReadsTheCameraFile() {
+        assertEquals(142, probe.pts.size)
+        assertEquals(1080L, probe.shortSide)
+        assertEquals("hevc_mediacodec", probe.hwDecoder)
+        assertTrue(probe.hasAudio)
+        assertTrue(abs(probe.fps - 30.0) < 0.05)
+        assertEquals(-90, probe.rotation)
+    }
+
+    /** Single clips, IN and OUT inclusive: first frame, B-frames, keyframes, one-frame clips, the end. */
+    @Test fun cutsAreFrameExact() {
+        val last = probe.pts.lastIndex
+        val cases = listOf(0..0, 1..2, 2..2, 30..30, 35..37, 36..36, 29..31, 37..73, 67..69, 99..101, 100..last, last..last, 0..last)
+        for (c in cases) {
+            val out = File(work, "cut_${c.first}_${c.last}.mp4")
+            encode(listOf(c), out)
+            val (ids, margin) = identify(out.path)
+            println("cut $c -> ${ids.size} frames ${ids.first()}..${ids.last()} (match margin %.2f)".format(margin))
+            assertEquals("frames for clip $c", c.toList(), ids)
+            assertNoGaps(out.path, c.count())
+        }
+    }
+
+    /** Output matches the YouTube preset and keeps the camera's portrait rotation flag; audio matches video. */
+    @Test fun outputIsYouTube1080pPreset() {
+        val out = File(work, "preset.mp4")
+        encode(listOf(20..109), out)
+        val v = probe(out.path, "stream=codec_name,profile,width,height,pix_fmt:stream_side_data=rotation", "v:0")
+        val a = probe(out.path, "stream=codec_name,profile,sample_rate,channels,bit_rate", "a:0")
+        listOf("codec_name=h264", "profile=High", "width=1920", "height=1080", "pix_fmt=yuv420p", "rotation=-90")
+            .forEach { assertTrue("video: $it in\n$v", v.contains(it)) }
+        listOf("codec_name=aac", "profile=LC", "sample_rate=48000", "channels=2").forEach { assertTrue("audio: $it", a.contains(it)) }
+        val kbps = Regex("bit_rate=(\\d+)").find(a)!!.groupValues[1].toInt() / 1000
+        assertTrue("audio ~384 kbps, got $kbps", kbps in 330..400)
+        val head = out.readBytes().let { String(it, 0, minOf(it.size, 1 shl 20), Charsets.ISO_8859_1) }
+        assertTrue("moov before mdat (+faststart)", head.indexOf("moov") in 0 until head.indexOf("mdat"))
+        val vd = probe(out.path, "stream=duration", "v:0").substringAfter('=').trim().toDouble()
+        val ad = probe(out.path, "stream=duration", "a:0").substringAfter('=').trim().toDouble()
+        println("video %.3f s, audio %.3f s".format(vd, ad))
+        assertTrue("A/V lengths match", abs(vd - ad) < 0.05)
+    }
+
+    /** Multi-select export: clips in pick order (not timeline order), one run, seamless joins, rotation kept. */
+    @Test fun joinKeepsPickOrderFramesSyncAndRotation() {
+        val picks = listOf(90..110, 10..20, 50..50, 120..probe.pts.lastIndex)
+        val out = File(work, "joined.mp4")
+        encode(picks, out)
+        val (ids, margin) = identify(out.path)
+        val expected = picks.flatMap { it.toList() }
+        println("joined ${ids.size} frames (expected ${expected.size}), margin %.2f".format(margin))
+        assertEquals(expected, ids)
+        assertNoGaps(out.path, expected.size)
+        assertTrue(probe(out.path, "stream_side_data=rotation", "v:0").contains("rotation=-90"))
+        val vd = probe(out.path, "stream=duration", "v:0").substringAfter('=').trim().toDouble()
+        val ad = probe(out.path, "stream=duration", "a:0").substringAfter('=').trim().toDouble()
+        println("joined video %.3f s, audio %.3f s".format(vd, ad))
+        assertTrue("A/V lengths match", abs(vd - ad) < 0.05)
+    }
+
+    /** Hardware path (phone only): MediaCodec decode + encode with the flags the app relies on. */
+    @Test fun hardwareCommandLine() {
+        val cmds = Export.exportCommands("saf:1.mp4", probe, listOf(10..20, 40..45), hardware = true, out = "o.mp4", tmp = "t.mp4")
+        val line = cmds[0].joinToString(" ")
+        println(line); println(cmds[1].joinToString(" "))
+        assertEquals("-y -hide_banner -display_rotation:v:0 -90 -i t.mp4 -map 0 -c copy -movflags +faststart o.mp4", cmds[1].joinToString(" "))
+        assertTrue(line.startsWith("-y -hide_banner -c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
+        listOf("-c:v h264_mediacodec", "-profile:v high", "-bitrate_mode vbr", "-b:v 8000000", "-g 30", "format=nv12",
+            "concat=n=2:v=1:a=1", "-c:a aac -b:a 384k -ar 48000 -ac 2").forEach { assertTrue(it, line.contains(it)) }
+    }
+}

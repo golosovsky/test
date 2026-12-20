@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- One tile = one zoom step (down to one frame): dragging the strip one tile moves that much video. -->
+    <dimen name="tile_width">56dp</dimen>
+</resources>
