@@ -263,6 +263,10 @@ class MainActivity : AppCompatActivity() {
         val args = mutableListOf("-y", "-hide_banner")
         if (hardware && hwDecoder != null) args += listOf("-c:v", hwDecoder!!, "-ndk_codec", "1")
         args += listOf(
+            // Samsung camera files are landscape-coded with a rotation flag (portrait = -90°). Keep the
+            // flag instead of rotating pixels: no per-frame transpose, scale is a no-op for 1080p sources,
+            // so MediaCodec decode feeds MediaCodec encode directly. Players and YouTube honour the flag.
+            "-noautorotate",
             "-ss", sec(c.startMs), "-t", sec(c.endMs - c.startMs),
             "-i", FFmpegKitConfig.getSafParameterForRead(this, src),
             "-map", "0:v:0", "-map", "0:a:0?", "-sn", "-dn",

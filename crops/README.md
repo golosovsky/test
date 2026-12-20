@@ -28,7 +28,7 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 Hardware path, tried first:
 
 ```
-ffmpeg -c:v <hevc|h264|av1|vp9…>_mediacodec -ndk_codec 1 -ss IN -t LEN -i saf:… \
+ffmpeg -c:v <hevc|h264|av1|vp9…>_mediacodec -ndk_codec 1 -noautorotate -ss IN -t LEN -i saf:… \
   -map 0:v:0 -map 0:a:0? -sn -dn \
   -vf "scale=<fit inside 1920x1080 landscape / 1080x1920 portrait, never upscale>,format=nv12" \
   -fps_mode passthrough \
@@ -38,10 +38,16 @@ ffmpeg -c:v <hevc|h264|av1|vp9…>_mediacodec -ndk_codec 1 -ss IN -t LEN -i saf:
 
 - Input `-ss`/`-t` seeks straight to IN. Because the video is re-encoded, the cut is frame-accurate.
 - Bitrate follows YouTube's table: 8 Mbps at 1080p up to 30 fps, 12 Mbps above 30 fps (5/7.5 Mbps at 720p).
-- Phone rotation metadata is applied automatically, so portrait videos come out as 1080×1920.
+- `-noautorotate` keeps the phone's rotation flag (portrait = −90°) instead of rotating every frame. Players and YouTube show the video upright. A 1080p source then needs no scaling at all, so frames go straight from the hardware decoder to the hardware encoder.
 - `+faststart` puts the moov atom at the front, as YouTube recommends.
 - If the hardware codec refuses the job, the same clip is re-encoded in software: `libx264 -preset veryfast -crf 20 -maxrate … -bf 2 -g <½ s>`. That matches YouTube's closed GOP of half the frame rate and 2 B-frames.
 - With several clips, each one is encoded as above, then joined with `-f concat -c copy`. The join is a stream copy, so it takes no time.
+
+## Reference input (Galaxy S25 FE camera, Android 17)
+
+`20261220_210543.mp4`: HEVC Main (8-bit) `hvc1`, 1920×1080 (coded 1088), SDR BT.709, 30 fps, about 14 Mbps, B-frames, display matrix rotation −90 (portrait). Audio: AAC-LC 48 kHz stereo at 256 kbps, starting 59 ms after the video.
+
+Tested with FFmpeg 9.1 (desktop build, software encoder) on this file. A 1.000–3.000 s cut gives exactly 60 frames and 2.000 s of video and audio, both starting at 0. The output is H.264 High 1920×1080 with rotation −90 and 384 kbps audio, and joining parts keeps the rotation.
 
 ## Build
 
