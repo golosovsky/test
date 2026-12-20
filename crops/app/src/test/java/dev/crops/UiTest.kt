@@ -131,6 +131,17 @@ class UiTest {
             listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
+            // (i): full path and ffprobe's details of the source video.
+            a.findViewById<View>(R.id.info).performClick()
+            waitUntil { a.lastInfo != null }
+            listOf(DesktopEngine.video, "hevc (Main)", "1920×1080", "rotation -90°").forEach { assertTrue(it, a.lastInfo!!.contains(it)) }
+            settle()
+            org.robolectric.shadows.ShadowDialog.getLatestDialog()!!.let { d ->
+                File(screens, "07b_info.png").outputStream().use { d.window!!.decorView.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+                d.dismiss()
+            }
+            idle()
+
             // Two new exports wait in the Viewing room (badge on its tab).
             assertEquals(2, a.tabs.getBadge(R.id.tab_viewing)!!.number)
             val editorFrame = a.currentFrame()

@@ -182,6 +182,15 @@ class ExportTest {
         assertTrue(hw, hw.endsWith("-f rawvideo -pix_fmt rgb565le pipe:1"))
     }
 
+    @Test fun infoListsPathlessFileDetails() {
+        val rows = Export.info(engine.ffprobe(Export.infoArgs(engine.once(DesktopEngine.video)))).toMap()
+        rows.forEach { (k, v) -> println("$k: $v") }
+        val video = rows.entries.first { it.key.endsWith("video") }.value
+        listOf("hevc (Main)", "1920×1080", "30.00 fps", "rotation -90°").forEach { assertTrue(video, video.contains(it)) }
+        assertTrue(rows.entries.first { it.key.endsWith("audio") }.value.contains("48000 Hz"))
+        assertTrue(rows.getValue("Duration").startsWith("0:04.7"))
+    }
+
     /** Hardware path (phone only): MediaCodec decode + encode with the flags the app relies on. */
     @Test fun hardwareCommandLine() {
         var n = 0

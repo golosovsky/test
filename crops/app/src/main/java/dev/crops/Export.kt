@@ -162,6 +162,43 @@ object Export {
                 "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb565le", PIPE)
     }
 
+    /** Everything ffprobe knows about a file, for the (i) sheet. */
+    fun infoArgs(url: String) = listOf("-v", "error", "-show_format", "-show_streams", "-of", "json", url)
+
+    /** ffprobe's JSON as readable rows: container, duration, size, bitrate, each stream, every tag. */
+    fun info(json: String): List<Pair<String, String>> {
+        val root = JSONObject(json)
+        val f = root.optJSONObject("format") ?: JSONObject()
+        val rows = mutableListOf<Pair<String, String>>()
+        fun rate(bps: String?) = bps?.toDoubleOrNull()?.let { if (it >= 1e6) "%.1f Mbit/s".format(Locale.US, it / 1e6) else "%.0f kbit/s".format(Locale.US, it / 1e3) }
+        f.optString("format_long_name").takeIf { it.isNotEmpty() }?.let { rows += "Container" to it }
+        f.optString("duration").toDoubleOrNull()?.let { rows += "Duration" to "%d:%06.3f".format(Locale.US, (it / 60).toInt(), it % 60) }
+        rate(f.optString("bit_rate"))?.let { rows += "Bitrate" to it }
+        val streams = root.optJSONArray("streams")
+        for (i in 0 until (streams?.length() ?: 0)) {
+            val s = streams!!.getJSONObject(i)
+            val codec = s.optString("codec_name") + s.optString("profile").takeIf { it.isNotEmpty() }?.let { " ($it)" }.orEmpty()
+            val parts = mutableListOf(codec)
+            when (s.optString("codec_type")) {
+                "video" -> {
+                    parts += "${s.optInt("width")}×${s.optInt("height")}"
+                    s.optString("pix_fmt").takeIf { it.isNotEmpty() }?.let { parts += it }
+                    listOf("color_transfer", "color_primaries").mapNotNull { k -> s.optString(k).takeIf { it.isNotEmpty() && it != "unknown" } }.distinct().joinToString("/").takeIf { it.isNotEmpty() }?.let { parts += it }
+                    s.optString("avg_frame_rate").split('/').mapNotNull { it.toDoubleOrNull() }.takeIf { it.size == 2 && it[1] > 0 }?.let { parts += "%.2f fps".format(Locale.US, it[0] / it[1]) }
+                    s.optJSONArray("side_data_list")?.let { l -> (0 until l.length()).map { l.getJSONObject(it) }.firstOrNull { it.has("rotation") } }?.let { parts += "rotation ${it.optInt("rotation")}°" }
+                }
+                "audio" -> {
+                    s.optString("sample_rate").takeIf { it.isNotEmpty() }?.let { parts += "$it Hz" }
+                    s.optString("channel_layout").takeIf { it.isNotEmpty() }?.let { parts += it }
+                }
+            }
+            rate(s.optString("bit_rate"))?.let { parts += it }
+            rows += "Stream $i: ${s.optString("codec_type")}" to parts.joinToString(", ")
+        }
+        f.optJSONObject("tags")?.let { t -> t.keys().forEach { k -> rows += k to t.optString(k) } }
+        return rows
+    }
+
     /** Output name: original name + export timestamp + clip ids in pick order. */
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"

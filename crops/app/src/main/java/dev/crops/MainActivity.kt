@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     internal var probe: Export.Probe? = null
     internal var timeline = Timeline(LongArray(0))
     internal var thumbs: Thumbs? = null
+    internal var lastInfo: String? = null
     internal var session = Session()
     internal var exporting = false
     /** Last thing that went wrong; stays on the status line until the next success. */
@@ -153,6 +154,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
+        findViewById<View>(R.id.info).setOnClickListener { showInfo() }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         markButton.setOnClickListener { mark() }
         exportButton.setOnClickListener { export() }
@@ -313,6 +315,44 @@ class MainActivity : AppCompatActivity() {
         strip.post { requestThumbs() }
         refresh()
     }
+
+    // ---- file info ------------------------------------------------------------------------------
+
+    /** (i): full path, size and everything ffprobe reports for the video on screen (source or export). */
+    private fun showInfo() {
+        val u = playing ?: uri ?: return
+        thread(name = "info") {
+            val rows = mutableListOf<Pair<String, String>>()
+            rows += getString(R.string.path) to (fullPath(u) ?: u.toString())
+            runCatching { contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } }
+                .getOrNull()?.let { rows += getString(R.string.file_size) to android.text.format.Formatter.formatFileSize(this, it) + " ($it bytes)" }
+            runCatching { rows += Export.info(engine.ffprobe(Export.infoArgs(engine.input(this, u)))) }.onFailure { Log.e(TAG, "info", it) }
+            val text = rows.joinToString("\n\n") { (k, v) -> "$k\n$v" }
+            Log.i(TAG, "info: ${rows.size} rows for $u")
+            runOnUiThread {
+                lastInfo = text
+                val name = displayName(u) ?: u.lastPathSegment ?: ""
+                com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(name).setMessage(text)
+                    .setPositiveButton(R.string.close, null)
+                    .setNeutralButton(R.string.copy) { _, _ -> Library.copy(this, name, "$name\n\n$text") }
+                    .show().findViewById<TextView>(android.R.id.message)?.apply { setTextIsSelectable(true); fontFeatureSettings = "tnum" }
+            }
+        }
+    }
+
+    /** The file's real path where Android tells it: MediaStore's DATA, external-storage document ids, file:// URIs. */
+    private fun fullPath(u: Uri): String? = runCatching {
+        when {
+            u.scheme == "file" -> u.path
+            android.provider.DocumentsContract.isDocumentUri(this, u) && u.authority == "com.android.externalstorage.documents" ->
+                android.provider.DocumentsContract.getDocumentId(u).split(':', limit = 2).let { (vol, rel) ->
+                    (if (vol == "primary") "/storage/emulated/0/" else "/storage/$vol/") + rel }
+            else -> {
+                val media = if (android.provider.DocumentsContract.isDocumentUri(this, u)) MediaStore.getMediaUri(this, u) else u
+                contentResolver.query(media!!, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+            }
+        }
+    }.onFailure { Log.w(TAG, "path of $u: $it") }.getOrNull()
 
     // ---- marks + clips ------------------------------------------------------------------------
 

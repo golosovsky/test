@@ -6,15 +6,34 @@
     android:fitsSystemWindows="true"
     android:orientation="vertical">
 
-    <androidx.media3.ui.PlayerView
-        android:id="@+id/player"
+    <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1"
-        android:background="@android:color/black"
-        app:show_buffering="when_playing"
-        app:show_next_button="false"
-        app:show_previous_button="false" />
+        android:layout_weight="1">
+
+        <androidx.media3.ui.PlayerView
+            android:id="@+id/player"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@android:color/black"
+            app:show_buffering="when_playing"
+            app:show_next_button="false"
+            app:show_previous_button="false" />
+
+        <!-- (i): full path and everything ffprobe knows about the video on screen. -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/info"
+            style="?attr/materialIconButtonFilledTonalStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:contentDescription="@string/info"
+            android:fontFamily="serif"
+            android:text="i"
+            android:textSize="20sp"
+            android:textStyle="bold|italic" />
+    </FrameLayout>
 
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/progress"
