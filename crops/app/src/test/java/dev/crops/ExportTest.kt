@@ -27,6 +27,12 @@ class ExportTest {
         private const val W = 64
         private const val H = 36
 
+        /** Every FFmpeg command line the tests ran (the app's own builders), one JSON array per line, for profiling. */
+        @org.junit.AfterClass @JvmStatic fun saveCommands() {
+            if (!::engine.isInitialized) return
+            File("build/ffmpeg-commands.jsonl").writeText(engine.commands.joinToString("\n") { org.json.JSONArray(it).toString() })
+        }
+
         @BeforeClass @JvmStatic fun setUp() {
             assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
             engine = DesktopEngine(DesktopEngine.ffDir)
