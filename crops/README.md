@@ -9,10 +9,18 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
 3. **Zoom:** pinch the strip or use **− / +**. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
-4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). Clips show on the strip as blue tiles labelled `#1`, `#2` at every zoom level, plus a chip each below the strip.
+4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the blue clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip.
 5. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 6. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
 7. **Log:** tap the status line (under the video) to save the app's log as a new file in `Download/crops/logs/` and send it anywhere from the share sheet.
+
+## Thumbnails: exact frames, made on demand, kept in memory
+
+At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on screen: one screen-width on either side, at most 450 frames.
+- FFmpeg decodes them with the hardware decoder (software if that fails), shrinks each to half the tile's pixel size, turns it upright, and streams raw RGB565 pixels through an in-memory pipe.
+- Each picture becomes a Bitmap in Android's `LruCache` (64 MB, oldest dropped first). Nothing is written to storage, and there's no image encoding or decoding.
+- Until a frame arrives, its tile shows the nearest keyframe, which Android decodes instantly.
+- The thumbnail window uses the same frame-exact cut as the export.
 
 ## Files: only ever new ones
 
@@ -38,9 +46,9 @@ Tapping the status line saves all of that, plus any crash, as a new file.
 
 The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the small `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. The desktop engine hands out **single-use** input URLs, as FFmpegKit's `saf:` URLs are, so reusing one fails a test. That makes every feature testable on a computer:
 
-- `ModelTest`: frame mapping, strip position round-trips at every zoom level, IN/OUT and selection numbering.
-- `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart.
-- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. The test also checks what the log records.
+- `ModelTest`: frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
+- `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
@@ -59,7 +67,9 @@ Without those two variables, the FFmpeg-backed tests are skipped. Not covered of
 | Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d` + share sheet |
 | Time display | `DateUtils.formatElapsedTime` |
 | Preview + exact seeking + scrub bar | AndroidX Media3 ExoPlayer + `PlayerView` |
-| Scrub strip + thumbnails | RecyclerView with a centre playhead + Coil 3 `coil-video` (hardware `MediaMetadataRetriever`; keyframe seeks when zoomed out, exact frames when zoomed in) |
+| Scrub strip | RecyclerView with a centre playhead; marks via `RecyclerView.ItemDecoration` |
+| Exact thumbnails | FFmpeg → `ParcelFileDescriptor.createPipe()` → `Bitmap` in `android.util.LruCache` |
+| Instant previews | Coil 3 `coil-video` (hardware `MediaMetadataRetriever`, nearest keyframe) |
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
 | Clips, selection, buttons, progress | Material 3 `Chip`/`ChipGroup`, `MaterialButton`, `LinearProgressIndicator` |
@@ -89,6 +99,10 @@ ffmpeg -display_rotation:v:0 -90 -i encoded.mp4 -map 0 -c copy -movflags +fastst
 `20261220_210543.mp4`: HEVC Main (8-bit) `hvc1`, 1920×1080 (coded 1088), SDR BT.709, 30 fps, about 14 Mbps, B-frames, display matrix rotation −90 (portrait). Audio: AAC-LC 48 kHz stereo at 256 kbps, starting 59 ms after the video.
 
 Tested with FFmpeg 9.1 (desktop build, software encoder) on this file. A 1.000–3.000 s cut gives exactly 60 frames and 2.000 s of video and audio, both starting at 0. The output is H.264 High 1920×1080 with rotation −90 and 384 kbps audio, and joining parts keeps the rotation.
+
+## Credits
+
+App icon: 🌾 "sheaf of rice" from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, Apache License 2.0.
 
 ## Build
 
