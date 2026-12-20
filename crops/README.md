@@ -30,9 +30,10 @@ At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on sc
 
 ## Logs
 
-Everything goes to Logcat, which an app can read for itself with `logcat -d`:
-- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results; each export attempt (hardware or software) with its timing and result; player errors.
-- Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration.
+Everything goes to Logcat, which an app can read for itself with `logcat -d -v threadtime` (millisecond timestamp, process and thread on every line):
+- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results and how long each took; first frame on screen (ms since open); every zoom, scrub (frames covered, time, seeks), IN/OUT mark and selection; each thumbnail batch (frames, size, time to first and last frame, hardware or software); each export attempt with its timing and result, and the copy to Downloads.
+- Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration. Every run has `-benchmark`, so FFmpeg also reports its own user/system/real time and peak memory.
+- Tag `EventLogger`: Media3's player log (decoder chosen, video size, dropped frames), off while scrubbing so it doesn't flood.
 
 Tapping the status line saves all of that, plus any crash, as a new file.
 
@@ -55,6 +56,25 @@ FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./g
 ```
 
 Without those two variables, the FFmpeg-backed tests are skipped. Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
+
+## Performance
+
+`tools/profile.py` replays the exact FFmpeg command lines the tests ran (`ExportTest` saves them to `app/build/ffmpeg-commands.jsonl`): `hyperfine` for wall time, `perf` for CPU time per FFmpeg thread.
+
+```
+FFMPEG_DIR=... CROPS_TEST_VIDEO=... ./gradlew testDebugUnitTest --tests dev.crops.ExportTest
+FFMPEG_DIR=... CROPS_TEST_VIDEO=... python3 tools/profile.py
+```
+
+Desktop software decode/encode, 4.7 s 1080p HEVC camera clip, 4-core Xeon:
+
+| Command | Wall time | Where the CPU goes |
+|---|---|---|
+| Thumbnails, whole clip (142 frames) | 583 ms (was 638) | ~95% HEVC decoder, ~3% scale + turn + RGB565, ~0.2% pipe |
+| Software export, whole clip | 2.04 s | ~70% x264 (its threads show as `fc0`), ~25% HEVC decoder |
+| Rotation remux (stream copy) | 29 ms | file I/O |
+
+Decoding is the floor for thumbnails, so the one flag worth having was `-skip_loop_filter all`: the decoder skips HEVC deblocking (about 9% less time; PSNR 41 dB against the deblocked thumbnails, invisible at tile size). On the phone, hardware decoding runs first and ignores that flag; its timings come from the phone's log (thumbnail and export lines, plus FFmpeg's `-benchmark`).
 
 ## Building blocks (no custom UI widgets)
 
