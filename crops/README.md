@@ -11,11 +11,13 @@ Version 0.7.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
 3. **Zoom:** turn the **zoom wheel** like a lens's focus ring (one haptic click per level; tap a level to jump to it), or pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
-4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Selected clips turn green, on the strip and on their chips.
-5. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
-6. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
-7. **Viewing room 🎦:** every export, newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports show a badge on the tab.
-8. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
+4. **Listen with your eyes:** the band along the bottom of the strip is the audio waveform, like an editor's audio lane. It follows the zoom, so you can spot a clap or a word and land on its exact frame.
+5. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Selected clips turn green, on the strip and on their chips.
+6. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
+7. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
+8. **Viewing room 🎦:** every export, newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports show a badge on the tab.
+9. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
+10. **(i):** the full path and FFmpeg's details of the video on screen (source or export), with Copy.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -63,13 +65,15 @@ The Logs tab copies all of that, plus any crash, or saves it as a new file.
 
 The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the small `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. The desktop engine hands out **single-use** input URLs, as FFmpegKit's `saf:` URLs are, so reusing one fails a test. That makes every feature testable on a computer:
 
-- `ModelTest`: frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
-- `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright.
+- `ModelTest`: waveform peaks exact at every span, strip time matching frame times at every zoom level, frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
+- `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright. The waveform must cover the clip, be silent before the camera's audio starts (59 ms in) and loud after it; the (i) details must list codec, size, frame rate and rotation.
 - `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, turns the zoom wheel detent by detent, marks, multi-selects (chips must turn green), exports, checks the exported frames, plays an export in the Viewing room, copies and saves logs in the Logs tab, returns to the source at the same frame, checks Settings, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
 ```
+
+Tests run in parallel: one JVM per test class, and the cut checks on separate threads (about 27 s for the whole suite on 4 CPUs).
 
 Without those two variables, the FFmpeg-backed tests are skipped. Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
 
@@ -119,6 +123,8 @@ The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
 | Zoom wheel | RecyclerView ruler + `LinearSnapHelper` + system haptic ticks + fading edges (no maintained library exists) |
+| Audio waveform | FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe; drawn by a `RecyclerView.ItemDecoration`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
+| File info (i) | `ffprobe -show_format -show_streams -of json` + `MaterialAlertDialogBuilder` |
 | Clips, selection, buttons, progress | Material 3 `Chip`/`ChipGroup`, `MaterialButton`, `LinearProgressIndicator` |
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
