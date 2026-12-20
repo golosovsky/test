@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.text.format.DateUtils
 import android.util.Log
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -129,7 +130,7 @@ class MainActivity : AppCompatActivity() {
         probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
-        }?.substringBeforeLast('.')?.replace(Regex("[^\\w.-]+"), "_")
+        }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
             ?: u.lastPathSegment?.substringBeforeLast('.') ?: "video"
         Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
@@ -258,7 +259,7 @@ class MainActivity : AppCompatActivity() {
         for (c in session.clips) clipsGroup.addView(Chip(this).apply {
             val n = session.pickNumber(c.id)
             text = getString(R.string.clip_chip, n?.let { "${badge(it)} " } ?: "", c.id,
-                fmt(Export.ms(pts, c.a), 2), fmt(Export.ms(pts, c.b), 2), c.b - c.a + 1)
+                fmt(Export.ms(pts, c.a)), fmt(Export.ms(pts, c.b)), c.b - c.a + 1)
             isCheckable = true
             isChecked = c.id in session.selection
             isCloseIconVisible = true
@@ -282,7 +283,7 @@ class MainActivity : AppCompatActivity() {
             uri == null -> getString(R.string.hint_open)
             pts.isEmpty() -> getString(R.string.probing)
             else -> currentFrame().let { f ->
-                getString(R.string.position, f, pts.lastIndex, fmt(Export.ms(pts, f), 3), timeline.levelLabel())
+                getString(R.string.position, f, pts.lastIndex, fmt(Export.ms(pts, f)), timeline.levelLabel())
             }
         }
     }
@@ -293,8 +294,7 @@ class MainActivity : AppCompatActivity() {
         val src = uri ?: return
         val p = probe ?: return
         val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
-        val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val name = Export.fileName(baseName, stamp, chosen.map { it.id })
+        val name = Export.fileName(baseName, stamp(), chosen.map { it.id })
         problem = null
         Log.i(TAG, "export ${chosen.joinToString { "#${it.id} f${it.a}..f${it.b}" }} as $name")
         val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
@@ -367,8 +367,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun shareLog() = thread(name = "log") {
         runCatching {
-            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-            val log = saveToDownloads("crops/logs", "crops_$stamp.log", "text/plain") { out ->
+            val log = saveToDownloads("crops/logs", "crops_${stamp()}.log", "text/plain") { out ->
                 Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.use { it.copyTo(out) }
             }
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
@@ -402,7 +401,7 @@ class MainActivity : AppCompatActivity() {
                 inPending -> "IN"
                 touching.isNotEmpty() -> touching.joinToString(",") { "#${it.id}" }
                 timeline.perFrame || timeline.stepMs < 1_000 -> "f$first"
-                else -> fmt(Export.ms(pts, first), 0)
+                else -> fmt(Export.ms(pts, first), withMs = false)
             }
             h.itemView.foreground = when {
                 inPending -> getDrawable(R.drawable.tile_pending)
@@ -420,15 +419,11 @@ class MainActivity : AppCompatActivity() {
 
     // ---- formatting -----------------------------------------------------------------------------
 
-    private fun fmt(ms: Long, decimals: Int): String {
-        val h = ms / 3_600_000; val m = ms / 60_000 % 60; val s = ms / 1000 % 60
-        val base = if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
-        return when (decimals) {
-            0 -> base
-            2 -> "$base.%02d".format(ms % 1000 / 10)
-            else -> "$base.%03d".format(ms % 1000)
-        }
-    }
+    /** Android's own "MM:SS" / "H:MM:SS", plus milliseconds when [withMs]. */
+    private fun fmt(ms: Long, withMs: Boolean = true) =
+        DateUtils.formatElapsedTime(ms / 1000) + if (withMs) ".%03d".format(ms % 1000) else ""
+
+    private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
 
     /** ① ② ③ … ⑳, then (21) (22) … */
     private fun badge(n: Int) = if (n in 1..20) (0x2460 + n - 1).toChar().toString() else "($n)"
