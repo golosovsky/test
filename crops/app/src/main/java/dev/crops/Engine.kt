@@ -76,3 +76,9 @@ object FFmpegKitEngine : Engine {
 }
 
 const val TAG = "crops"
+
+/** Run [block] and log how long it took: "what: N ms". */
+inline fun <T> timed(what: String, block: () -> T): T {
+    val t0 = System.nanoTime()
+    try { return block() } finally { Log.i(TAG, "$what: ${(System.nanoTime() - t0) / 1_000_000} ms") }
+}

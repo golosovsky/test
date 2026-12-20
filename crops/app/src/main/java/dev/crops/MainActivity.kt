@@ -76,6 +76,12 @@ class MainActivity : AppCompatActivity() {
     private val pts get() = probe?.pts ?: LongArray(0)
 
     private var userScrubbing = false
+    private var openedAt = 0L
+    private var scrubFrom = 0; private var scrubAt = 0L; private var scrubSeeks = 0
+    private fun now() = System.nanoTime() / 1_000_000
+    private fun sinceOpen() = "+${now() - openedAt} ms since open"
+    /** Media3's own detailed player log (seeks, decoders, video size, dropped frames), tag "EventLogger". */
+    private val playerLog = androidx.media3.exoplayer.util.EventLogger()
     private val tileWidth by lazy { resources.getDimensionPixelSize(R.dimen.tile_width) }
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::open) }
@@ -85,6 +91,7 @@ class MainActivity : AppCompatActivity() {
         logDevice()
         setContentView(R.layout.activity_main)
         player = ExoPlayer.Builder(this).build()
+        player.addAnalyticsListener(playerLog)
         findViewById<PlayerView>(R.id.player).player = player
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -97,6 +104,7 @@ class MainActivity : AppCompatActivity() {
                 showPosition()
             }
             override fun onPlayerError(error: PlaybackException) = Log.e(TAG, "player: ${error.errorCodeName}", error).let {}
+            override fun onRenderedFirstFrame() = Log.i(TAG, "player: first frame on screen, ${sinceOpen()}").let {}
         })
         strip = findViewById(R.id.timeline)
         clipsGroup = findViewById(R.id.clips)
@@ -133,6 +141,7 @@ class MainActivity : AppCompatActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
             ?: u.lastPathSegment?.substringBeforeLast('.') ?: "video"
+        openedAt = now()
         Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
         player.prepare()
@@ -144,7 +153,7 @@ class MainActivity : AppCompatActivity() {
                 Log.i(TAG, "streams:\n$streams")
                 Export.parseProbe(streams, engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
             }.onFailure { Log.e(TAG, "probe", it) }.getOrNull()
-            Log.i(TAG, p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) } ?: "probe FAILED")
+            Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) } ?: "probe FAILED") + ", ${sinceOpen()}")
             runOnUiThread {
                 if (uri != u) return@runOnUiThread
                 probe = p
@@ -175,12 +184,16 @@ class MainActivity : AppCompatActivity() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING && !userScrubbing) {
                     userScrubbing = true
+                    scrubFrom = currentFrame(); scrubAt = now(); scrubSeeks = 0
                     player.pause()
+                    player.removeAnalyticsListener(playerLog) // one summary line per scrub instead of every seek
                     player.isScrubbingModeEnabled = true // Media3's frame-by-frame scrubbing optimisations
                 } else if (state == RecyclerView.SCROLL_STATE_IDLE && userScrubbing) {
                     userScrubbing = false
                     player.isScrubbingModeEnabled = false
                     frameUnderPlayhead()?.let { scrubTo(it); centerOn(it) }
+                    player.addAnalyticsListener(playerLog)
+                    Log.i(TAG, "scrub f$scrubFrom -> f${currentFrame()} in ${now() - scrubAt} ms, $scrubSeeks seeks")
                 }
             }
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
@@ -217,7 +230,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun scrubTo(frame: Int) {
         val target = Export.ms(pts, frame)
-        if (target != player.currentPosition) player.seekTo(target)
+        if (target != player.currentPosition) { player.seekTo(target); scrubSeeks++ }
         showPosition()
     }
 
@@ -246,6 +259,7 @@ class MainActivity : AppCompatActivity() {
     internal fun zoom(delta: Int) {
         val f = currentFrame()
         if (!timeline.zoom(delta)) return
+        Log.i(TAG, "zoom ${if (delta > 0) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
         strip.adapter?.notifyDataSetChanged()
         centerOn(f)
         strip.post { requestThumbs() }
@@ -256,7 +270,8 @@ class MainActivity : AppCompatActivity() {
 
     internal fun mark() {
         if (pts.isEmpty()) return
-        session.mark(currentFrame())
+        val f = currentFrame()
+        Log.i(TAG, session.mark(f)?.let { "OUT f$f: clip #${it.id} f${it.a}..f${it.b} (${it.b - it.a + 1} frames)" } ?: "IN f$f")
         refresh()
     }
 
@@ -271,9 +286,9 @@ class MainActivity : AppCompatActivity() {
             isCheckable = true
             isChecked = c.id in session.selection
             isCloseIconVisible = true
-            setOnClickListener { session.tap(c.id)?.let { centerOnClip(it) }; refresh() }
-            setOnLongClickListener { session.longPress(c.id); refresh(); true }
-            setOnCloseIconClickListener { session.remove(c.id); refresh() }
+            setOnClickListener { session.tap(c.id)?.let { centerOnClip(it) }; logSelection("tap #${c.id}"); refresh() }
+            setOnLongClickListener { session.longPress(c.id); logSelection("long-press #${c.id}"); refresh(); true }
+            setOnCloseIconClickListener { session.remove(c.id); logSelection("remove #${c.id}"); refresh() }
         })
         val selected = session.selection.size
         exportButton.isEnabled = selected > 0 && !exporting
@@ -281,6 +296,9 @@ class MainActivity : AppCompatActivity() {
         strip.adapter?.notifyDataSetChanged()
         showPosition()
     }
+
+    private fun logSelection(what: String) =
+        Log.i(TAG, "$what: selected ${session.selection.joinToString { "#$it" }}${if (session.multi) " (multi, in pick order)" else ""}")
 
     private fun centerOnClip(c: Session.Clip) { player.seekTo(Export.ms(pts, c.a)) }
 
@@ -312,7 +330,7 @@ class MainActivity : AppCompatActivity() {
         progress.setProgressCompat(0, false)
         status.text = getString(R.string.exporting, name)
         refresh()
-        thread {
+        thread(name = "export") {
             val started = System.currentTimeMillis()
             val onProgress = { ms: Long -> runOnUiThread { progress.setProgressCompat((ms * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
             // FFmpeg only writes into the app's private cache; the result is then saved as a new download.
@@ -324,7 +342,7 @@ class MainActivity : AppCompatActivity() {
                     val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path)
                     File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
                 }
-                result?.let { r -> saveToDownloads("crops", name, "video/mp4") { java.nio.file.Files.copy(r.toPath(), it) } }
+                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/crops") { saveToDownloads("crops", name, "video/mp4") { java.nio.file.Files.copy(r.toPath(), it) } } }
             }.onFailure { Log.e(TAG, "export", it) }.getOrNull()
             scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0

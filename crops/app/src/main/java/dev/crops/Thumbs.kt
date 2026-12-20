@@ -55,11 +55,13 @@ class Thumbs(
         val started = System.currentTimeMillis()
         val frameBytes = width * height * 2
         var next = range.first
+        var firstAt = 0L
         for (hw in if (hardware) listOf(true, false) else listOf(false)) {
             val ok = engine.stream(Export.thumbArgs(input(), probe, next, range.last, width, height, hw)) { s ->
                 val data = DataInputStream(s)
                 val buf = ByteArray(frameBytes)
                 while (next <= range.last && runCatching { data.readFully(buf) }.isSuccess) {
+                    if (firstAt == 0L) firstAt = System.currentTimeMillis() - started
                     cache.put(next++, Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565).apply { copyPixelsFromBuffer(ByteBuffer.wrap(buf)) })
                     if ((next - range.first) % 8 == 0) onNewFrames()
                 }
@@ -67,7 +69,7 @@ class Thumbs(
             if (ok && next > range.last) break
             if (hw && next == range.first) hardware = false // no hardware decoder for this file: software from now on
         }
-        Log.i(TAG, "thumbs f${range.first}..f${range.last}: ${next - range.first} frames ${width}x$height in ${System.currentTimeMillis() - started} ms" +
+        Log.i(TAG, "thumbs f${range.first}..f${range.last}: ${next - range.first} frames ${width}x$height, first after $firstAt ms, all in ${System.currentTimeMillis() - started} ms" +
             (if (hardware) "" else " (software decode)"))
     }
 }

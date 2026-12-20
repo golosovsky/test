@@ -96,7 +96,7 @@ object Export {
         val final = "$scratchDir/final.mp4"
         return Job(listOf(
             encodeArgs(input, probe, clips, hardware, encoded, faststart = false),
-            listOf("-y", "-hide_banner", "-v", "info", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
+            listOf("-y", "-hide_banner", "-benchmark", "-v", "info", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
                 "-map", "0", "-c", "copy", "-movflags", "+faststart", final),
         ), final)
     }
@@ -111,7 +111,7 @@ object Export {
             else -> if (high) 4_000_000 else 2_500_000
         }
         val gop = Math.round(fps).toInt().coerceAtLeast(1)
-        val args = mutableListOf("-y", "-hide_banner", "-v", "info")
+        val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info") // -benchmark: FFmpeg reports its CPU/real time and peak memory
         for (c in clips) {
             val (start, duration) = window(pts, c.first, c.last)
             if (hardware) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")
@@ -154,7 +154,7 @@ object Export {
         val (start, duration) = window(probe.pts, a, b)
         val turn = when (probe.rotation) { -90, 270 -> "transpose=clock,"; 90, -270 -> "transpose=cclock,"; 180, -180 -> "hflip,vflip,"; else -> "" }
         val (sw, sh) = if (turn.startsWith("transpose")) h to w else w to h
-        return listOf("-hide_banner", "-v", "info") +
+        return listOf("-hide_banner", "-benchmark", "-v", "info") +
             (if (hardware) listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1") else emptyList()) +
             listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", input, "-an",
                 "-vf", "scale=$sw:$sh:force_original_aspect_ratio=increase:flags=fast_bilinear,${turn}crop=$w:$h",

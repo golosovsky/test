@@ -183,9 +183,9 @@ class ExportTest {
         val cmds = job.commands
         val line = cmds[0].joinToString(" ")
         println(line); println(cmds[1].joinToString(" "))
-        assertEquals("-y -hide_banner -v info -display_rotation:v:0 -90 -i /cache/export/encoded.mp4 -map 0 -c copy -movflags +faststart /cache/export/final.mp4", cmds[1].joinToString(" "))
+        assertEquals("-y -hide_banner -benchmark -v info -display_rotation:v:0 -90 -i /cache/export/encoded.mp4 -map 0 -c copy -movflags +faststart /cache/export/final.mp4", cmds[1].joinToString(" "))
         assertEquals("/cache/export/final.mp4", job.result)
-        assertTrue(line.startsWith("-y -hide_banner -v info -c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
+        assertTrue(line.startsWith("-y -hide_banner -benchmark -v info -c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
         assertTrue("one fresh input per clip", line.contains("-i saf:1.mp4") && line.contains("-i saf:2.mp4"))
         listOf("-c:v h264_mediacodec", "-profile:v high", "-bitrate_mode vbr", "-b:v 8000000", "-g 30", "format=nv12",
             "concat=n=2:v=1:a=1", "-c:a aac -b:a 384k -ar 48000 -ac 2").forEach { assertTrue(it, line.contains(it)) }
