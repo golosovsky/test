@@ -48,22 +48,13 @@ object Export {
     fun ms(pts: LongArray, i: Int) = pts[i] / 1000
 
     /** Frame shown when the player sits at [posMs]: the last frame whose floor(ms) <= posMs. */
-    fun frameAt(pts: LongArray, posMs: Long): Int {
-        var lo = 0; var hi = pts.size - 1
-        while (lo < hi) {
-            val mid = (lo + hi + 1) / 2
-            if (pts[mid] / 1000 <= posMs) lo = mid else hi = mid - 1
-        }
-        return lo
-    }
+    fun frameAt(pts: LongArray, posMs: Long) = (countBelow(pts, (posMs + 1) * 1000) - 1).coerceAtLeast(0)
 
     /** First frame at or after [timeMs]: where a timeline tile starting at that time lands. */
-    fun firstFrameFrom(pts: LongArray, timeMs: Long): Int {
-        val us = timeMs * 1000
-        var lo = 0; var hi = pts.size
-        while (lo < hi) { val mid = (lo + hi) / 2; if (pts[mid] < us) lo = mid + 1 else hi = mid }
-        return lo.coerceAtMost(pts.size - 1)
-    }
+    fun firstFrameFrom(pts: LongArray, timeMs: Long) = countBelow(pts, timeMs * 1000).coerceAtMost(pts.size - 1)
+
+    /** How many frames are before [us] (pts is sorted and distinct). */
+    private fun countBelow(pts: LongArray, us: Long) = pts.binarySearch(us).let { if (it >= 0) it else -it - 1 }
 
     fun frameUs(pts: LongArray) = if (pts.size > 1) (pts.last() - pts.first()) / (pts.size - 1) else 33_333L
 
