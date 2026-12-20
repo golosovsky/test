@@ -177,7 +177,7 @@ class ExportTest {
         println("thumbnail vs upright frame %.2f, vs upside down %.2f (mean abs diff, 0..255)".format(dUp, dFlip))
         assertTrue(dUp < 10 && dUp * 4 < dFlip) // residue: different scalers + 16-bit colour
         val hw = Export.thumbArgs("saf:9.mp4", probe, 10, 20, w, h, hardware = true).joinToString(" ")
-        assertTrue(hw, hw.contains("-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
+        assertTrue(hw, hw.contains("-c:v hevc_mediacodec -ndk_codec 1 -skip_loop_filter all -noautorotate -ss "))
         assertTrue(hw, hw.contains("scale=$h:$w:force_original_aspect_ratio=increase:flags=fast_bilinear,transpose=clock,crop=$w:$h"))
         assertTrue(hw, hw.endsWith("-f rawvideo -pix_fmt rgb565le pipe:1"))
     }
