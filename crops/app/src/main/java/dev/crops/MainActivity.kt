@@ -6,6 +6,7 @@ import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.view.LayoutInflater
 import android.view.MotionEvent
@@ -19,6 +20,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
+import androidx.core.content.contentValuesOf
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -62,7 +64,7 @@ class MainActivity : AppCompatActivity() {
     internal var exporting = false
     /** Last thing that went wrong; stays on the status line until the next success. */
     internal var problem: String? = null
-    internal var lastExport: File? = null
+    internal var lastExport: Uri? = null
     private val pts get() = probe?.pts ?: LongArray(0)
 
     private var userScrubbing = false
@@ -278,45 +280,62 @@ class MainActivity : AppCompatActivity() {
         val src = uri ?: return
         val p = probe ?: return
         val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "crops").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-        val out = File(dir, Export.fileName(baseName, stamp, chosen.map { it.id }))
+        val name = Export.fileName(baseName, stamp, chosen.map { it.id })
         problem = null
         val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
         exporting = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         progress.visibility = View.VISIBLE
         progress.setProgressCompat(0, false)
-        status.text = getString(R.string.exporting, out.name)
+        status.text = getString(R.string.exporting, name)
         refresh()
         thread {
             val started = System.currentTimeMillis()
             val onProgress = { ms: Long -> runOnUiThread { progress.setProgressCompat((ms * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
-            // FFmpeg only writes into the app's private cache; the result is then copied out as a new file.
+            // FFmpeg only writes into the app's private cache; the result is then saved as a new download.
             val scratch = File(cacheDir, "export").apply { deleteRecursively(); mkdirs() }
-            val ok = runCatching {
+            val saved = runCatching {
                 // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
                 val result = listOf(true, false).firstNotNullOfOrNull { hw ->
                     val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path)
                     File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
                 }
-                result != null && run { java.nio.file.Files.copy(result.toPath(), out.toPath()); true } // throws if out exists
-            }.getOrDefault(false)
+                result?.let { saveToDownloads("crops", name, "video/mp4", it) }
+            }.getOrNull()
             scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0
             runOnUiThread {
                 exporting = false
-                lastExport = out.takeIf { ok }
+                lastExport = saved
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 progress.visibility = View.GONE
                 refresh()
-                val msg = if (ok) getString(R.string.saved, "Download/crops/${out.name}", secs) else getString(R.string.failed)
-                problem = msg.takeIf { !ok }
+                val msg = if (saved != null) getString(R.string.saved, "Download/crops/${displayName(saved)}", secs) else getString(R.string.failed)
+                problem = msg.takeIf { saved == null }
                 status.text = msg
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
         }
     }
+
+    /**
+     * Save [file] as a NEW item in Download/[folder] through MediaStore. The OS only ever creates here:
+     * insert() always makes a new entry, and if the name is taken MediaStore picks "name (1).mp4". The app
+     * holds no storage permission, so it cannot modify or delete anything it did not create.
+     */
+    private fun saveToDownloads(folder: String, name: String, mime: String, file: File): Uri {
+        val item = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValuesOf(
+            MediaStore.Downloads.RELATIVE_PATH to "${Environment.DIRECTORY_DOWNLOADS}/$folder",
+            MediaStore.Downloads.DISPLAY_NAME to name,
+            MediaStore.Downloads.MIME_TYPE to mime,
+        )) ?: error("MediaStore refused $name")
+        contentResolver.openOutputStream(item)!!.use { java.nio.file.Files.copy(file.toPath(), it) }
+        return item
+    }
+
+    private fun displayName(item: Uri) =
+        contentResolver.query(item, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
 
     // ---- tiles ----------------------------------------------------------------------------------
 

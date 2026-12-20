@@ -6,6 +6,7 @@ import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.drawToBitmap
@@ -26,6 +27,7 @@ import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
@@ -49,6 +51,7 @@ class UiTest {
         assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
         ExportTest.setUp()
         Engine.instance = ExportTest.engine
+        Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
         // Real frames for the strip: every frame, display-rotated, extracted once with desktop FFmpeg.
         thumbs = File(ExportTest.work, "thumbs").apply { mkdirs() }
         if (thumbs.list().isNullOrEmpty()) ExportTest.engine.run("ffmpeg", listOf("-v", "error", "-i", DesktopEngine.video,
@@ -117,12 +120,21 @@ class UiTest {
             a.findViewById<View>(R.id.export).performClick()
             waitUntil(120_000) { !a.exporting }
             settle(); shot(a, "07_exported")
-            val out = a.lastExport ?: error("export failed")
-            assertTrue(out.name, Regex("ref_\\d{8}-\\d{6}_c2-c1\\.mp4").matches(out.name))
+            val out = FakeMediaStore.files.getValue(a.lastExport ?: error("export failed"))
+            assertTrue(out.path, Regex(".*/Download/crops/ref_\\d{8}-\\d{6}_c2-c1\\.mp4").matches(out.path))
             val (ids, _) = ExportTest.identify(out.path)
             assertEquals((in2..out2).toList() + (in1..out1).toList(), ids)
             ExportTest.assertNoGaps(out.path, ids.size)
             println("exported ${out.name}: frames $in2..$out2 then $in1..$out1 (${ids.size})")
+
+            // Export the same selection again: a second, new file; the first one keeps its bytes.
+            val firstBytes = out.readBytes().contentHashCode()
+            a.findViewById<View>(R.id.export).performClick()
+            waitUntil(120_000) { !a.exporting }
+            val again = FakeMediaStore.files.getValue(a.lastExport ?: error("second export failed"))
+            println("exported again: ${again.name}")
+            assertTrue("new file ${again.name}", again != out && again.length() > 0)
+            assertEquals(firstBytes, out.readBytes().contentHashCode())
         }
     }
 
