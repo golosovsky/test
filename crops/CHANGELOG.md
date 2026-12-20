@@ -4,6 +4,16 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.8.0] - 2026-12-20
+
+### Added
+- **(i)** on the player: the full file path, size, and everything FFmpeg reports about the video on screen (container, duration, bitrate, codec and profile, resolution, frame rate, colour, rotation, audio format, container tags). The text is selectable, and Copy puts it on the clipboard.
+- Audio waveform under the thumbnails, in its own darkened band. It follows every zoom level, from a minute per tile down to a single frame, and is scaled to the loudest moment in the file, so quiet phone recordings still show their shape.
+- A haptic click when you set IN, and a firmer one when OUT closes a clip.
+
+### Changed
+- Setting IN or OUT while the video plays no longer reloads the thumbnails on screen, so nothing flickers.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added
