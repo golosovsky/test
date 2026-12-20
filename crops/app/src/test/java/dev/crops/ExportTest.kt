@@ -81,7 +81,7 @@ class ExportTest {
 
         /** Run the app's export job (software path) and move its result to [out]. */
         fun encode(clips: List<IntRange>, out: File) {
-            val scratch = File(work, "scratch").apply { deleteRecursively(); mkdirs() }
+            val scratch = File(work, "scratch_${out.nameWithoutExtension}").apply { deleteRecursively(); mkdirs() }
             val job = Export.exportJob({ engine.once(DesktopEngine.video) }, probe, clips, hardware = false, scratchDir = scratch.path)
             job.commands.forEach { engine.run("ffmpeg", it) }
             out.delete(); check(File(job.result).renameTo(out))
@@ -101,7 +101,8 @@ class ExportTest {
     @Test fun cutsAreFrameExact() {
         val last = probe.pts.lastIndex
         val cases = listOf(0..0, 1..2, 2..2, 30..30, 35..37, 36..36, 29..31, 37..73, 67..69, 99..101, 100..last, last..last, 0..last)
-        for (c in cases) {
+        // Independent FFmpeg runs: one thread each (the desktop engine's inputs are thread-safe).
+        cases.parallelStream().forEach { c ->
             val out = File(work, "cut_${c.first}_${c.last}.mp4")
             encode(listOf(c), out)
             val (ids, margin) = identify(out.path)

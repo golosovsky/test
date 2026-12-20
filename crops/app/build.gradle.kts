@@ -32,6 +32,8 @@ android {
 
 android.testOptions.unitTests.isIncludeAndroidResources = true
 android.testOptions.unitTests.all {
+    // One JVM per test class at a time, side by side (UiTest, ExportTest and ModelTest share nothing).
+    it.maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 3) // 3 test classes
     // ExportTest drives a desktop FFmpeg 9.1 on a real camera clip; both come from the environment.
     it.environment("FFMPEG_DIR", System.getenv("FFMPEG_DIR") ?: "")
     it.environment("CROPS_TEST_VIDEO", System.getenv("CROPS_TEST_VIDEO") ?: "")
