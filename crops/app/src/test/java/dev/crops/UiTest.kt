@@ -128,7 +128,7 @@ class UiTest {
 
             // The Logcat story a shared log would tell.
             val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-            listOf("Crops ", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
+            listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
             // Two new exports wait in the Viewing room (badge on its tab).

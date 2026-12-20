@@ -49,6 +49,7 @@ dependencies {
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
     implementation("androidx.preference:preference:1.2.1") // settings screens in Android's own list style
+    implementation("androidx.metrics:metrics-performance:1.0.0") // JankStats: frame timing in the log
     implementation("androidx.core:core-ktx:1.20.0")
 
     testImplementation("junit:junit:4.13.2")

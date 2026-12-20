@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var editor: View
     internal lateinit var library: RecyclerView
     private val rows = Library.Adapter()
+    private lateinit var frameLog: FrameLog
 
     /** Current tab; the Viewing room plays exports in the same player, the Crops tab gets the source back. */
     internal var tab = R.id.tab_crops
@@ -107,11 +108,14 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         logDevice()
         setContentView(R.layout.activity_main)
+        frameLog = FrameLog(this)
+        frameLog.set("tab", "crops")
         player = ExoPlayer.Builder(this).build()
         player.addAnalyticsListener(playerLog)
         findViewById<PlayerView>(R.id.player).player = player
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying) frameLog.set("playback", if (editing) "source" else "export") else { frameLog.clear("playback"); frameLog.flush() }
                 if (!editing) return
                 if (isPlaying) strip.postOnAnimation(followPlayback) else snapToFrame()
             }
@@ -142,6 +146,12 @@ class MainActivity : AppCompatActivity() {
         setUpStrip()
         wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.indices.map(Timeline::label)) { zoomTo(it) }
         wheel.show(timeline.level)
+        findViewById<RecyclerView>(R.id.zoom_wheel).addOnScrollListener(object : RecyclerView.OnScrollListener() {
+            override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
+                if (state == RecyclerView.SCROLL_STATE_DRAGGING) frameLog.set("wheel", "turning")
+                else if (state == RecyclerView.SCROLL_STATE_IDLE) { frameLog.clear("wheel"); frameLog.flush() }
+            }
+        })
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         markButton.setOnClickListener { mark() }
@@ -153,7 +163,13 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    override fun onPause() {
+        frameLog.flush() // frame timing so far, in case the app isn't coming back
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        frameLog.stop()
         player.release()
         super.onDestroy()
     }
@@ -210,6 +226,7 @@ class MainActivity : AppCompatActivity() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING && !userScrubbing) {
                     userScrubbing = true
+                    frameLog.set("scrub", timeline.levelLabel())
                     scrubFrom = currentFrame(); scrubAt = now(); scrubSeeks = 0
                     player.pause()
                     player.removeAnalyticsListener(playerLog) // one summary line per scrub instead of every seek
@@ -220,6 +237,7 @@ class MainActivity : AppCompatActivity() {
                     frameUnderPlayhead()?.let { scrubTo(it); centerOn(it) }
                     player.addAnalyticsListener(playerLog)
                     Log.i(TAG, "scrub f$scrubFrom -> f${currentFrame()} in ${now() - scrubAt} ms, $scrubSeeks seeks")
+                    frameLog.clear("scrub"); frameLog.flush()
                 }
             }
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
@@ -360,6 +378,7 @@ class MainActivity : AppCompatActivity() {
         Log.i(TAG, "export ${chosen.joinToString { "#${it.id} f${it.a}..f${it.b}" }} as $name")
         val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
         exporting = true
+        frameLog.set("export", if (chosen.size > 1) "join ${chosen.size}" else "1 clip")
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         progress.visibility = View.VISIBLE
         progress.setProgressCompat(0, false)
@@ -384,6 +403,7 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "export ${if (saved != null) "saved $saved" else "FAILED"} after $secs s")
             runOnUiThread {
                 exporting = false
+                frameLog.clear("export"); frameLog.flush()
                 lastExport = saved
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 progress.visibility = View.GONE
@@ -431,6 +451,7 @@ class MainActivity : AppCompatActivity() {
     internal fun showTab(id: Int) {
         if (id == tab) return
         Log.i(TAG, "tab ${tabName(tab)} -> ${tabName(id)}")
+        frameLog.flush(); frameLog.set("tab", tabName(id))
         if (editing) editorPosition = player.currentPosition
         player.pause()
         tab = id
