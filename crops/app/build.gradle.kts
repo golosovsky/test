@@ -51,6 +51,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.20.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20261213") // the real org.json for plain-JVM tests (Android has it built in)
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core-ktx:1.7.0")
     testImplementation("androidx.test.ext:junit:1.3.0")

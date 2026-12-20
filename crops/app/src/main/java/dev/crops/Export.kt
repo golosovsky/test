@@ -1,5 +1,6 @@
 package dev.crops
 
+import org.json.JSONObject
 import java.util.Locale
 
 /**
@@ -13,25 +14,26 @@ import java.util.Locale
 object Export {
 
     /** What the app needs to know about a video, from two quick ffprobe runs (container index only). */
-    class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String?, val hasAudio: Boolean, val rotation: Int = 0) {
+    class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String, val hasAudio: Boolean, val rotation: Int = 0) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
     }
 
     fun probeStreamsArgs(url: String) =
-        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_side_data=rotation", "-of", "default", url)
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_side_data=rotation", "-of", "json", url)
 
+    /**
+     * [streams]: ffprobe's JSON, read with Android's built-in org.json. The hardware decoder is simply
+     * FFmpeg's "<codec>_mediacodec"; if FFmpeg has none for this codec, the hardware export attempt
+     * fails and the software one runs.
+     */
     fun parseProbe(streams: String, packets: String): Probe? {
-        val blocks = streams.split("[/STREAM]").map { b ->
-            b.lines().mapNotNull { l -> l.trim().split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1] } }.toMap()
-        }
-        val video = blocks.firstOrNull { it["codec_type"] == "video" } ?: return null
+        val list = JSONObject(streams).getJSONArray("streams").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        val video = list.firstOrNull { it.optString("codec_type") == "video" } ?: return null
         val pts = parseFrames(packets).takeIf { it.isNotEmpty() } ?: return null
-        val w = video["width"]?.toLongOrNull() ?: 1080
-        val h = video["height"]?.toLongOrNull() ?: 1080
-        val hw = video["codec_name"]?.takeIf { it in setOf("h264", "hevc", "av1", "vp8", "vp9", "mpeg4") }?.let { "${it}_mediacodec" }
-        val rotation = video["rotation"]?.toDoubleOrNull()?.let { Math.round(it).toInt() } ?: 0
-        return Probe(pts, minOf(w, h), hw, blocks.any { it["codec_type"] == "audio" }, rotation)
+        val rotation = video.optJSONArray("side_data_list")?.optJSONObject(0)?.optDouble("rotation", 0.0) ?: 0.0
+        return Probe(pts, minOf(video.optLong("width", 1080), video.optLong("height", 1080)), video.getString("codec_name") + "_mediacodec",
+            list.any { it.optString("codec_type") == "audio" }, Math.round(rotation).toInt())
     }
 
     /** ffprobe arguments that list every video packet's pts. Reads the index only, no decoding. */
@@ -121,7 +123,7 @@ object Export {
         val args = mutableListOf("-y", "-hide_banner", "-v", "info")
         for (c in clips) {
             val (start, duration) = window(pts, c.first, c.last)
-            if (hardware && hwDecoder != null) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")
+            if (hardware) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")
             // Camera files are landscape-coded with a rotation flag. Don't rotate pixels: no per-frame
             // transpose, and for 1080p sources the scale is a no-op, so MediaCodec decode feeds MediaCodec
             // encode directly. The flag is put back on the output (see exportCommands).
