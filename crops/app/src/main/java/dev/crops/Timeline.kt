@@ -11,6 +11,9 @@ class Timeline(private val pts: LongArray) {
         /** ms per tile, widest to finest. 0 = one tile per frame. */
         val LEVELS = longArrayOf(60_000, 30_000, 10_000, 5_000, 2_000, 1_000, 500, 250, 100, 0)
         const val DEFAULT_LEVEL = 5
+
+        /** Short name of a zoom level, e.g. "1 min", "500 ms", "frame". */
+        fun label(level: Int) = LEVELS[level].let { when { it == 0L -> "frame"; it >= 60_000 -> "${it / 60_000} min"; it >= 1_000 -> "${it / 1_000} s"; else -> "$it ms" } }
     }
 
     var level = DEFAULT_LEVEL
@@ -26,6 +29,8 @@ class Timeline(private val pts: LongArray) {
         level = next
         return true
     }
+
+    fun zoomTo(target: Int) = zoom(target - level)
 
     val tileCount get() = when {
         pts.isEmpty() -> 0

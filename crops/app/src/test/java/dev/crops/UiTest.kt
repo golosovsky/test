@@ -59,9 +59,10 @@ class UiTest {
             assertAllTilesExact(a)
             assertEquals(0, a.currentFrame())
 
-            // Zoom from 1 s per tile down to single frames with the + button.
-            repeat(4) { a.findViewById<View>(R.id.zoom_in).performClick() }
-            assertTrue(a.timeline.perFrame)
+            // Turn the zoom wheel four detents (finger right to left): 1 s per tile down to single frames.
+            turnWheel(a, +4)
+            assertTrue("at ${a.timeline.levelLabel()}", a.timeline.perFrame)
+            assertEquals(a.timeline.level, a.wheel.level)
             settle(a); assertAllTilesExact(a)
             settle(a); shot(a, "02_frame_zoom")
 
@@ -83,7 +84,8 @@ class UiTest {
             settle(a); shot(a, "04_clip1")
 
             // Zoom out to 1 s per tile: clip #1 stays visible on the strip; make clip #2 around 3 s.
-            repeat(4) { a.findViewById<View>(R.id.zoom_out).performClick() }
+            turnWheel(a, -4)
+            assertEquals(Timeline.DEFAULT_LEVEL, a.timeline.level)
             drag(a.strip, -1.6f * tile)
             val in2 = a.currentFrame()
             a.findViewById<View>(R.id.mark).performClick()
@@ -161,6 +163,10 @@ class UiTest {
                 shown != null && shown === a.thumbs!![frame])
         }
     }
+
+    /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */
+    private fun turnWheel(a: MainActivity, detents: Int) =
+        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step).toFloat())
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 

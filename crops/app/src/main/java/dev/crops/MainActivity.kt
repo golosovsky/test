@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
 
     internal lateinit var player: ExoPlayer
     internal lateinit var strip: RecyclerView
+    internal lateinit var wheel: ZoomWheel
     private lateinit var clipsGroup: ChipGroup
     private lateinit var markButton: MaterialButton
     private lateinit var exportButton: MaterialButton
@@ -114,8 +115,8 @@ class MainActivity : AppCompatActivity() {
         progress = findViewById(R.id.progress)
 
         setUpStrip()
-        findViewById<View>(R.id.zoom_in).setOnClickListener { zoom(+1) }
-        findViewById<View>(R.id.zoom_out).setOnClickListener { zoom(-1) }
+        wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.indices.map(Timeline::label)) { zoomTo(it) }
+        wheel.show(timeline.level)
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         markButton.setOnClickListener { mark() }
@@ -257,10 +258,14 @@ class MainActivity : AppCompatActivity() {
         if (target != player.currentPosition) player.seekTo(target)
     }
 
-    internal fun zoom(delta: Int) {
+    /** Pinch: one zoom step; the wheel turns along. */
+    private fun zoom(delta: Int) { zoomTo(timeline.level + delta); wheel.show(timeline.level) }
+
+    internal fun zoomTo(level: Int) {
         val f = currentFrame()
-        if (!timeline.zoom(delta)) return
-        Log.i(TAG, "zoom ${if (delta > 0) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
+        val from = timeline.level
+        if (!timeline.zoomTo(level.coerceIn(0, Timeline.LEVELS.lastIndex))) return
+        Log.i(TAG, "zoom ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
         strip.adapter?.notifyDataSetChanged()
         centerOn(f)
         strip.post { requestThumbs() }

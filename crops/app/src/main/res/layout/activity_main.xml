@@ -74,29 +74,33 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/open"
             style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="0dp"
+            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
             android:text="@string/open" />
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/zoom_out"
-            style="?attr/materialIconButtonOutlinedStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:contentDescription="@string/zoom_out"
-            android:text="−"
-            android:textSize="20sp" />
+        <!-- Zoom wheel: turn it like a lens's focus ring; the centre mark shows the zoom level. -->
+        <FrameLayout
+            android:layout_width="0dp"
+            android:layout_height="52dp"
+            android:layout_marginHorizontal="8dp"
+            android:layout_weight="1">
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/zoom_in"
-            style="?attr/materialIconButtonOutlinedStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/zoom_in"
-            android:text="+"
-            android:textSize="20sp" />
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/zoom_wheel"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:contentDescription="@string/zoom"
+                android:fadingEdgeLength="64dp"
+                android:overScrollMode="never"
+                android:requiresFadingEdge="horizontal" />
+
+            <View
+                android:layout_width="2dp"
+                android:layout_height="20dp"
+                android:layout_gravity="center_horizontal|top"
+                android:background="?attr/colorPrimary" />
+        </FrameLayout>
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/settings"

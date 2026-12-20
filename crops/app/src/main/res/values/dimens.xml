@@ -2,4 +2,6 @@
 <resources>
     <!-- One tile = one zoom step (down to one frame): dragging the strip one tile moves that much video. -->
     <dimen name="tile_width">56dp</dimen>
+    <!-- One detent of the zoom wheel. -->
+    <dimen name="wheel_step">60dp</dimen>
 </resources>
