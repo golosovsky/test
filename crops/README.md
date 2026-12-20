@@ -22,6 +22,17 @@ At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on sc
 - Until a frame arrives, its tile shows the nearest keyframe, which Android decodes instantly.
 - The thumbnail window uses the same frame-exact cut as the export.
 
+## Storage screen
+
+The ⚙ button (or Android's Settings › Apps › Crops, which links to it) opens **Storage**, an AndroidX Preference list in Android's own settings style:
+- **Phone storage:** free space of total.
+- **Crops (as in Android Settings › Apps):** app size, user data and cache from `StorageStatsManager`: the same numbers Android shows for the app.
+- **Private folders:** every folder in the app's private storage, plus each folder in its cache (for example `cache/export`, the export scratch, which only exists during an export). Size and file count each.
+- **Shared folders:** `Download/crops` (exports) and `Download/crops/logs` (saved logs), size and file count, from MediaStore. Android shows an app only the files that install saved itself.
+- **Memory:** thumbnails in RAM (frames, up to 64 MB) and Coil's keyframe preview cache, both freed when the app closes.
+
+Every visit also writes the full breakdown to the log (`storage: ...` lines).
+
 ## Files: only ever new ones
 
 - The picked video is opened **read-only**.
