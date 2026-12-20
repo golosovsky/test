@@ -2,17 +2,20 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
+Version 0.7.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
 ## Use
 
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
-3. **Zoom:** pinch the strip or use **− / +**. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
-4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the blue clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip.
+3. **Zoom:** turn the **zoom wheel** like a lens's focus ring (one haptic click per level; tap a level to jump to it), or pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
+4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Selected clips turn green, on the strip and on their chips.
 5. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 6. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
-7. **Log:** tap the status line (under the video) to save the app's log as a new file in `Download/crops/logs/` and send it anywhere from the share sheet.
+7. **Viewing room 🎦:** every export, newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports show a badge on the tab.
+8. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -22,9 +25,9 @@ At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on sc
 - Until a frame arrives, its tile shows the nearest keyframe, which Android decodes instantly.
 - The thumbnail window uses the same frame-exact cut as the export.
 
-## Storage screen
+## Settings: Storage and About
 
-The ⚙ button (or Android's Settings › Apps › Crops, which links to it) opens **Storage**, an AndroidX Preference list in Android's own settings style:
+The ⚙ button (or Android's Settings › Apps › Crops, which links to it) opens **Settings**, an AndroidX Preference list in Android's own settings style. **About** shows the version (tap for the changelog) and the FFmpeg build. **Storage:**
 - **Phone storage:** free space of total.
 - **Crops (as in Android Settings › Apps):** app size, user data and cache from `StorageStatsManager`: the same numbers Android shows for the app.
 - **Private folders:** every folder in the app's private storage, plus each folder in its cache (for example `cache/export`, the export scratch, which only exists during an export). Size and file count each.
@@ -46,7 +49,9 @@ Everything goes to Logcat, which an app can read for itself with `logcat -d -v t
 - Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration. Every run has `-benchmark`, so FFmpeg also reports its own user/system/real time and peak memory.
 - Tag `EventLogger`: Media3's player log (decoder chosen, video size, dropped frames), off while scrubbing so it doesn't flood.
 
-Tapping the status line saves all of that, plus any crash, as a new file.
+- `frames [...]` lines (AndroidX JankStats): for each scrub, wheel turn, playback, export and tab, the frame count, janky frames, and median / 95th percentile / worst frame time. Plus `startup: first frame drawn N ms after process start`.
+
+The Logs tab copies all of that, plus any crash, or saves it as a new file.
 
 ## Frame-exact by construction
 
@@ -60,7 +65,7 @@ The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, f
 
 - `ModelTest`: frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
 - `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright.
-- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, turns the zoom wheel detent by detent, marks, multi-selects (chips must turn green), exports, checks the exported frames, plays an export in the Viewing room, copies and saves logs in the Logs tab, returns to the source at the same frame, checks Settings, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
@@ -87,6 +92,12 @@ Desktop software decode/encode, 4.7 s 1080p HEVC camera clip, 4-core Xeon:
 
 Decoding is the floor for thumbnails, so the one flag worth having was `-skip_loop_filter all`: the decoder skips HEVC deblocking (about 9% less time; PSNR 41 dB against the deblocked thumbnails, invisible at tile size). On the phone, hardware decoding runs first and ignores that flag; its timings come from the phone's log (thumbnail and export lines, plus FFmpeg's `-benchmark`).
 
+## Design
+
+Google's [Material 3 Expressive](https://m3.material.io/) through Material Components 1.14, which the app already shipped: `Theme.Material3Expressive.DynamicColors.Dark` (spring motion, shape-morphing buttons, colours from the wallpaper), always dark like an editing suite, the expressive bottom navigation bar and the wavy progress bar. From Vercel's [Web Interface Guidelines](https://vercel.com/design/guidelines), the parts that apply to an app: fixed-width digits for timecodes, a tap alternative for every gesture (wheel labels), no layout shift (the tabs share one area at the editor's height), designed empty states, colour never the only cue (selected clips also have a check and a pick number), labelled icons, and locale-aware sizes and dates.
+
+The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte-identical before and after it. On the phone, the `frames [...]` log lines measure whether the UI keeps up.
+
 ## Building blocks (no custom UI widgets)
 
 | Need | Piece |
@@ -95,7 +106,11 @@ Decoding is the floor for thumbnails, so the one flag worth having was `-skip_lo
 | File picker | `ActivityResultContracts.OpenDocument` (system DocumentsUI) |
 | Probe parsing | `ffprobe -of json` + Android's built-in `org.json` |
 | Saving to Download/crops (never overwrite) | `MediaStore.Downloads` insert |
-| Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d` + share sheet |
+| Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d`; copy via `ClipboardManager` |
+| Frame timing | AndroidX JankStats (`androidx.metrics:metrics-performance`) |
+| Tabs | Material `BottomNavigationView` (Expressive style), badge via `BadgeDrawable` |
+| Exports and logs lists | MediaStore query + RecyclerView rows; frames from Coil `coil-video` |
+| Settings | AndroidX Preference, `StorageStatsManager` |
 | Time display | `DateUtils.formatElapsedTime` |
 | Preview + exact seeking + scrub bar | AndroidX Media3 ExoPlayer + `PlayerView` |
 | Scrub strip | RecyclerView with a centre playhead; marks via `RecyclerView.ItemDecoration` |
@@ -103,6 +118,7 @@ Decoding is the floor for thumbnails, so the one flag worth having was `-skip_lo
 | Instant previews | Coil 3 `coil-video` (hardware `MediaMetadataRetriever`, nearest keyframe) |
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
+| Zoom wheel | RecyclerView ruler + `LinearSnapHelper` + system haptic ticks + fading edges (no maintained library exists) |
 | Clips, selection, buttons, progress | Material 3 `Chip`/`ChipGroup`, `MaterialButton`, `LinearProgressIndicator` |
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
@@ -133,7 +149,7 @@ Tested with FFmpeg 9.1 (desktop build, software encoder) on this file. A 1.000�
 
 ## Credits
 
-App icon: 🌾 "sheaf of rice" from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, Apache License 2.0.
+App and tab icons: 🌾 "sheaf of rice", 🎦 "cinema" and 🪵 "wood" from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, Apache License 2.0.
 
 ## Build
 
