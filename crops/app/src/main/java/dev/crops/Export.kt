@@ -103,7 +103,7 @@ object Export {
         val final = "$scratchDir/final.mp4"
         return Job(listOf(
             encodeArgs(input, probe, clips, hardware, encoded, faststart = false),
-            listOf("-y", "-hide_banner", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
+            listOf("-y", "-hide_banner", "-v", "info", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
                 "-map", "0", "-c", "copy", "-movflags", "+faststart", final),
         ), final)
     }
@@ -118,7 +118,7 @@ object Export {
             else -> if (high) 4_000_000 else 2_500_000
         }
         val gop = Math.round(fps).toInt().coerceAtLeast(1)
-        val args = mutableListOf("-y", "-hide_banner")
+        val args = mutableListOf("-y", "-hide_banner", "-v", "info")
         for (c in clips) {
             val (start, duration) = window(pts, c.first, c.last)
             if (hardware && hwDecoder != null) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")

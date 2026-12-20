@@ -27,6 +27,8 @@ class DesktopEngine(private val ffDir: String) : Engine {
     /** A single-use URL for [path], like FFmpegKitConfig.getSafParameterForRead. */
     fun once(path: String): String = "once:${ids.incrementAndGet()}".also { live[it] = path }
 
+    override fun version() = String(run("ffmpeg", listOf("-version"))).lineSequence().first()
+
     override fun ffprobe(args: List<String>) = String(run("ffprobe", args))
     override fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit) =
         runCatching { run("ffmpeg", args); true }.getOrElse { System.err.println(it.message); false }

@@ -10,10 +10,11 @@
     <string name="export">Export</string>
     <string name="export_n">Export %1$d joined</string>
     <string name="probing">Reading video…</string>
-    <string name="failed_probe">Could not read this video.</string>
+    <string name="failed_probe">Could not read this video. Tap here to save and share the log.</string>
     <string name="hint_open">Open a video to start.</string>
     <string name="position">f%1$d / %2$d · %3$s · 1 tile = %4$s · drag strip to scrub, pinch or −/+ to zoom</string>
     <string name="exporting">Exporting %1$s…</string>
     <string name="saved">Saved %1$s (%2$.1f s)</string>
-    <string name="failed">Export failed. Check logcat tag \"crops\".</string>
+    <string name="failed">Export failed. Tap here to save and share the log.</string>
+    <string name="share_log">Share Crops log</string>
 </resources>

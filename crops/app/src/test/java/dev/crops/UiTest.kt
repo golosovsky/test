@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLog
 import org.robolectric.annotation.GraphicsMode
 import java.io.File
 
@@ -135,6 +136,11 @@ class UiTest {
             println("exported again: ${again.name}")
             assertTrue("new file ${again.name}", again != out && again.length() > 0)
             assertEquals(firstBytes, out.readBytes().contentHashCode())
+
+            // The Logcat story a shared log would tell.
+            val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
+            listOf("Crops ", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
+                .forEach { assertTrue("log has '$it'", log.contains(it)) }
         }
     }
 

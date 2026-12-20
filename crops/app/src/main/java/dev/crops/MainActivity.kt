@@ -1,6 +1,8 @@
 package dev.crops
 
 import android.content.Intent
+import android.media.MediaCodecList
+import android.os.Build
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
@@ -8,6 +10,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.util.Log
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -22,6 +25,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import androidx.core.content.contentValuesOf
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -35,6 +39,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.progressindicator.LinearProgressIndicator
 import java.io.File
+import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -64,6 +69,7 @@ class MainActivity : AppCompatActivity() {
     internal var exporting = false
     /** Last thing that went wrong; stays on the status line until the next success. */
     internal var problem: String? = null
+    private var thumbErrors = 0
     internal var lastExport: Uri? = null
     private val pts get() = probe?.pts ?: LongArray(0)
 
@@ -74,6 +80,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        logDevice()
         setContentView(R.layout.activity_main)
         player = ExoPlayer.Builder(this).build()
         findViewById<PlayerView>(R.id.player).player = player
@@ -87,6 +94,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 showPosition()
             }
+            override fun onPlayerError(error: PlaybackException) = Log.e(TAG, "player: ${error.errorCodeName}", error).let {}
         })
         strip = findViewById(R.id.timeline)
         clipsGroup = findViewById(R.id.clips)
@@ -101,7 +109,9 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
         markButton.setOnClickListener { mark() }
         exportButton.setOnClickListener { export() }
+        status.setOnClickListener { shareLog() }
 
+        Log.i(TAG, "launch ${intent?.action} ${intent?.data}")
         val incoming = intent?.data ?: IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         if (incoming != null) open(incoming) else pick.launch(arrayOf("video/*"))
         refresh()
@@ -121,15 +131,18 @@ class MainActivity : AppCompatActivity() {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.')?.replace(Regex("[^\\w.-]+"), "_")
             ?: u.lastPathSegment?.substringBeforeLast('.') ?: "video"
+        Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
         player.prepare()
         status.text = getString(R.string.probing)
         thread(name = "probe") {
             // A fresh input URL for each run: FFmpegKit's SAF ids are single-use.
             val p = runCatching {
-                Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(engine.input(this, u))),
-                    engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
-            }.getOrNull()
+                val streams = engine.ffprobe(Export.probeStreamsArgs(engine.input(this, u)))
+                Log.i(TAG, "streams:\n$streams")
+                Export.parseProbe(streams, engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
+            }.onFailure { Log.e(TAG, "probe", it) }.getOrNull()
+            Log.i(TAG, p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) } ?: "probe FAILED")
             runOnUiThread {
                 if (uri != u) return@runOnUiThread
                 probe = p
@@ -283,6 +296,7 @@ class MainActivity : AppCompatActivity() {
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val name = Export.fileName(baseName, stamp, chosen.map { it.id })
         problem = null
+        Log.i(TAG, "export ${chosen.joinToString { "#${it.id} f${it.a}..f${it.b}" }} as $name")
         val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
         exporting = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -298,13 +312,15 @@ class MainActivity : AppCompatActivity() {
             val saved = runCatching {
                 // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
                 val result = listOf(true, false).firstNotNullOfOrNull { hw ->
+                    Log.i(TAG, "export: trying ${if (hw) "MediaCodec hardware" else "libx264 software"}")
                     val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path)
                     File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
                 }
-                result?.let { saveToDownloads("crops", name, "video/mp4", it) }
-            }.getOrNull()
+                result?.let { r -> saveToDownloads("crops", name, "video/mp4") { java.nio.file.Files.copy(r.toPath(), it) } }
+            }.onFailure { Log.e(TAG, "export", it) }.getOrNull()
             scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0
+            Log.i(TAG, "export ${if (saved != null) "saved $saved" else "FAILED"} after $secs s")
             runOnUiThread {
                 exporting = false
                 lastExport = saved
@@ -324,14 +340,40 @@ class MainActivity : AppCompatActivity() {
      * insert() always makes a new entry, and if the name is taken MediaStore picks "name (1).mp4". The app
      * holds no storage permission, so it cannot modify or delete anything it did not create.
      */
-    private fun saveToDownloads(folder: String, name: String, mime: String, file: File): Uri {
+    private fun saveToDownloads(folder: String, name: String, mime: String, write: (OutputStream) -> Unit): Uri {
         val item = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValuesOf(
             MediaStore.Downloads.RELATIVE_PATH to "${Environment.DIRECTORY_DOWNLOADS}/$folder",
             MediaStore.Downloads.DISPLAY_NAME to name,
             MediaStore.Downloads.MIME_TYPE to mime,
         )) ?: error("MediaStore refused $name")
-        contentResolver.openOutputStream(item)!!.use { java.nio.file.Files.copy(file.toPath(), it) }
+        contentResolver.openOutputStream(item)!!.use(write)
         return item
+    }
+
+    // ---- log ----------------------------------------------------------------------------------------
+
+    /** What a bug report needs: device, Android, FFmpeg build and the phone's H.264/HEVC codecs. */
+    private fun logDevice() = runCatching {
+        Log.i(TAG, "Crops ${packageManager.getPackageInfo(packageName, 0).versionName} on ${Build.MANUFACTURER} ${Build.MODEL} " +
+            "(${Build.DEVICE}, SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}), Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}, ${engine.version()}")
+        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
+            .filter { c -> c.supportedTypes.any { it == "video/avc" || it == "video/hevc" } }
+            .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}") }
+    }.onFailure { Log.e(TAG, "device info", it) }
+
+    /**
+     * Tap the status line: this app's Logcat (its own lines, FFmpeg's full output, any crash) is saved
+     * as a new file in Download/crops/logs and offered to the system share sheet.
+     */
+    private fun shareLog() = thread(name = "log") {
+        runCatching {
+            val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
+            val log = saveToDownloads("crops/logs", "crops_$stamp.log", "text/plain") { out ->
+                Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.use { it.copyTo(out) }
+            }
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_STREAM, log).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), getString(R.string.share_log)))
+        }.onFailure { Log.e(TAG, "share log", it) }
     }
 
     private fun displayName(item: Uri) =
@@ -352,6 +394,7 @@ class MainActivity : AppCompatActivity() {
                 videoFrameMicros(pts[first])
                 // Keyframe-only seeks are instant; when zoomed in we want the exact frame instead.
                 videoFrameOption(if (!timeline.perFrame && timeline.stepMs >= 2_000) OPTION_CLOSEST_SYNC else OPTION_CLOSEST)
+                listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbnail at ${pts[first]} us", r.throwable) })
             }
             val inPending = session.pendingIn?.let { it in first..last } == true
             val touching = session.clipsTouching(first, last)
