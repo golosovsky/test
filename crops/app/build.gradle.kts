@@ -55,5 +55,4 @@ dependencies {
     testImplementation("org.robolectric:robolectric:4.18.1")
     testImplementation("androidx.test:core-ktx:1.7.0")
     testImplementation("androidx.test.ext:junit:1.3.0")
-    testImplementation("io.coil-kt.coil3:coil-test:3.7.0")
 }

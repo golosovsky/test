@@ -2,12 +2,16 @@ package dev.crops
 
 import android.content.Context
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.antonkarpenko.ffmpegkit.FFmpegSession
 import com.antonkarpenko.ffmpegkit.FFmpegKitConfig
 import com.antonkarpenko.ffmpegkit.FFprobeSession
 import com.antonkarpenko.ffmpegkit.LogRedirectionStrategy
 import com.antonkarpenko.ffmpegkit.ReturnCode
+import java.io.InputStream
+import java.io.OutputStream
+import kotlin.concurrent.thread
 
 /**
  * The only things the app asks of FFmpeg. On the phone: FFmpegKit (FFmpeg 9.1, in-process).
@@ -21,6 +25,8 @@ interface Engine {
     fun input(context: Context, uri: Uri): String
     fun ffprobe(args: List<String>): String
     fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean
+    /** Run ffmpeg with its output ([Export.PIPE]) going to [read] through memory; [read] gets all of it. */
+    fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean
     fun version(): String
 
     companion object {
@@ -51,6 +57,21 @@ object FFmpegKitEngine : Engine {
         FFmpegKitConfig.ffmpegExecute(s)
         Log.i(TAG, "ffmpeg ${s.command}: rc=${s.returnCode} in ${s.duration} ms ${s.failStackTrace ?: ""}")
         return ReturnCode.isSuccess(s.returnCode)
+    }
+
+    /**
+     * An OS pipe: FFmpeg (in this process) writes to "pipe:<fd>" — it duplicates the descriptor and
+     * closes only its copy — while a reader thread consumes the other end. Always drained to the end,
+     * so FFmpeg never hits a closed pipe.
+     */
+    override fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean {
+        val (r, w) = ParcelFileDescriptor.createPipe()
+        val reader = thread(name = "ffmpeg-pipe") {
+            ParcelFileDescriptor.AutoCloseInputStream(r).use { runCatching { read(it) }; it.copyTo(OutputStream.nullOutputStream()) }
+        }
+        val ok = w.use { pipe -> ffmpeg(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it }) {} }
+        reader.join()
+        return ok
     }
 }
 

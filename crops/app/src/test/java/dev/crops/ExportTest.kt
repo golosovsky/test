@@ -37,9 +37,10 @@ class ExportTest {
         }
 
         /** Every frame exactly as stored (no duplication), display-rotated, shrunk to 64x36 grey. */
-        fun gray(file: String): List<ByteArray> = engine.run("ffmpeg", listOf("-v", "error", "-i", file,
-            "-vf", "scale=$W:$H,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"))
-            .toList().chunked(W * H).map { it.toByteArray() }
+        fun gray(file: String, input: List<String> = emptyList(), crop: String = ""): List<ByteArray> =
+            engine.run("ffmpeg", listOf("-v", "error") + input + listOf("-i", file,
+                "-vf", "${crop}scale=$W:$H,format=gray", "-fps_mode", "passthrough", "-f", "rawvideo", "-"))
+                .toList().chunked(W * H).map { it.toByteArray() }
 
         private fun sad(a: ByteArray, b: ByteArray): Double {
             var s = 0L
@@ -48,11 +49,13 @@ class ExportTest {
         }
 
         /** Which source frame each output frame is (nearest match), plus the worst best-vs-runner-up margin. */
-        fun identify(file: String): Pair<List<Int>, Double> {
+        fun identify(file: String) = identify(gray(file), source)
+
+        fun identify(frames: List<ByteArray>, among: List<ByteArray>): Pair<List<Int>, Double> {
             var margin = Double.MAX_VALUE
-            val ids = gray(file).map { f ->
-                val ranked = source.indices.sortedBy { sad(f, source[it]) }
-                margin = minOf(margin, sad(f, source[ranked[1]]) - sad(f, source[ranked[0]]))
+            val ids = frames.map { f ->
+                val ranked = among.indices.sortedBy { sad(f, among[it]) }
+                margin = minOf(margin, sad(f, among[ranked[1]]) - sad(f, among[ranked[0]]))
                 ranked[0]
             }
             return ids to margin
@@ -136,6 +139,41 @@ class ExportTest {
         val ad = probe(out.path, "stream=duration", "a:0").substringAfter('=').trim().toDouble()
         println("joined video %.3f s, audio %.3f s".format(vd, ad))
         assertTrue("A/V lengths match", abs(vd - ad) < 0.05)
+    }
+
+    /**
+     * Strip thumbnails come straight from FFmpeg through a pipe into memory: each window holds exactly
+     * the frames asked for, in order, upright (rotation applied) and filling the tile.
+     */
+    @Test fun thumbnailsAreTheExactFramesStreamedToMemory() {
+        val w = 84; val h = 144; val size = w * h * 2
+        fun thumbs(r: IntRange): ByteArray {
+            val bytes = java.io.ByteArrayOutputStream()
+            val t0 = System.currentTimeMillis()
+            assertTrue(engine.stream(Export.thumbArgs(engine.once(DesktopEngine.video), probe, r.first, r.last, w, h, hardware = false)) { it.copyTo(bytes) })
+            println("thumbs $r: ${bytes.size() / size} frames in ${System.currentTimeMillis() - t0} ms")
+            return bytes.toByteArray()
+        }
+        // One run over the whole clip: every frame, in order.
+        val all = thumbs(0..probe.pts.lastIndex)
+        assertEquals(probe.pts.size * size, all.size)
+        // Any window (keyframe or not, start or end) holds exactly those frames: byte for byte the same.
+        for (r in listOf(0..20, 35..70, 36..36, 99..101, 120..probe.pts.lastIndex))
+            assertTrue("window $r", thumbs(r).contentEquals(all.copyOfRange(r.first * size, (r.last + 1) * size)))
+        // And they are upright: much closer to the video as displayed than to it upside down.
+        val raw = File(work, "thumbs.raw").apply { writeBytes(all) }
+        val got = gray(raw.path, listOf("-f", "rawvideo", "-pix_fmt", "rgb565le", "-s", "${w}x$h"))
+        val fill = "scale=$w:$h:force_original_aspect_ratio=increase,crop=$w:$h,"
+        val upright = gray(DesktopEngine.video, crop = fill)
+        val flipped = gray(DesktopEngine.video, crop = fill + "hflip,vflip,")
+        val dUp = got.indices.sumOf { sad(got[it], upright[it]) } / got.size
+        val dFlip = got.indices.sumOf { sad(got[it], flipped[it]) } / got.size
+        println("thumbnail vs upright frame %.2f, vs upside down %.2f (mean abs diff, 0..255)".format(dUp, dFlip))
+        assertTrue(dUp < 10 && dUp * 4 < dFlip) // residue: different scalers + 16-bit colour
+        val hw = Export.thumbArgs("saf:9.mp4", probe, 10, 20, w, h, hardware = true).joinToString(" ")
+        assertTrue(hw, hw.contains("-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
+        assertTrue(hw, hw.contains("scale=$h:$w:force_original_aspect_ratio=increase:flags=fast_bilinear,transpose=clock,crop=$w:$h"))
+        assertTrue(hw, hw.endsWith("-f rawvideo -pix_fmt rgb565le pipe:1"))
     }
 
     /** Hardware path (phone only): MediaCodec decode + encode with the flags the app relies on. */

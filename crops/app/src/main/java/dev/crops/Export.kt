@@ -142,6 +142,25 @@ object Export {
         return args
     }
 
+    /** Output placeholder for [thumbArgs]: the engine points it at an in-memory pipe. */
+    const val PIPE = "pipe:1"
+
+    /**
+     * Frames a..b as raw RGB565 pictures of [w]x[h], one after another, to [PIPE]. Same frame-exact window
+     * as an export. The full-size frame is only scaled down (fast bilinear, filling the tile); turning it
+     * upright for the camera's rotation flag and cropping happen on the tiny picture.
+     */
+    fun thumbArgs(input: String, probe: Probe, a: Int, b: Int, w: Int, h: Int, hardware: Boolean): List<String> {
+        val (start, duration) = window(probe.pts, a, b)
+        val turn = when (probe.rotation) { -90, 270 -> "transpose=clock,"; 90, -270 -> "transpose=cclock,"; 180, -180 -> "hflip,vflip,"; else -> "" }
+        val (sw, sh) = if (turn.startsWith("transpose")) h to w else w to h
+        return listOf("-hide_banner", "-v", "info") +
+            (if (hardware) listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1") else emptyList()) +
+            listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", input, "-an",
+                "-vf", "scale=$sw:$sh:force_original_aspect_ratio=increase:flags=fast_bilinear,${turn}crop=$w:$h",
+                "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb565le", PIPE)
+    }
+
     /** Output name: original name + export timestamp + clip ids in pick order. */
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"

@@ -3,7 +3,6 @@ package dev.crops
 import android.content.Intent
 import android.media.MediaCodecList
 import android.os.Build
-import android.media.MediaMetadataRetriever.OPTION_CLOSEST
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
 import android.os.Bundle
@@ -32,6 +31,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import coil3.dispose
 import coil3.load
 import coil3.video.videoFrameMicros
 import coil3.video.videoFrameOption
@@ -66,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private var baseName = "video"
     internal var probe: Export.Probe? = null
     internal var timeline = Timeline(LongArray(0))
+    internal var thumbs: Thumbs? = null
     internal var session = Session()
     internal var exporting = false
     /** Last thing that went wrong; stays on the status line until the next success. */
@@ -127,7 +128,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun open(u: Uri) {
         uri = u
-        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null
+        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
@@ -148,9 +149,12 @@ class MainActivity : AppCompatActivity() {
                 if (uri != u) return@runOnUiThread
                 probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
+                // Tiny exact frames at half the tile's pixel size (even sizes for FFmpeg).
+                thumbs = p?.let { Thumbs(engine, { engine.input(this, u) }, it, tileWidth / 4 * 2, strip.height.coerceAtLeast(2) / 4 * 2) {
+                    runOnUiThread { if (thumbs != null) showNewThumbs() } } }
                 if (p == null) problem = getString(R.string.failed_probe)
                 refresh()
-                if (p != null) centerOn(currentFrame())
+                if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
             }
         }
     }
@@ -160,6 +164,7 @@ class MainActivity : AppCompatActivity() {
     private fun setUpStrip() {
         strip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         strip.adapter = TileAdapter()
+        strip.itemAnimator = null // tiles are rebound as exact frames arrive; no cross-fades
         strip.addItemDecoration(Marks())
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
@@ -180,6 +185,7 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (userScrubbing) frameUnderPlayhead()?.let(::scrubTo)
+                requestThumbs()
             }
         })
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -242,6 +248,7 @@ class MainActivity : AppCompatActivity() {
         if (!timeline.zoom(delta)) return
         strip.adapter?.notifyDataSetChanged()
         centerOn(f)
+        strip.post { requestThumbs() }
         refresh()
     }
 
@@ -390,12 +397,17 @@ class MainActivity : AppCompatActivity() {
         override fun onBindViewHolder(h: TileHolder, position: Int) {
             val first = timeline.firstFrame(position)
             val last = timeline.lastFrame(position)
-            h.image.load(uri) {
+            val exact = thumbs?.get(first)
+            if (exact != null) {
+                h.image.dispose(); h.image.setImageBitmap(exact)
+            } else {
+                strip.post { requestThumbs() } // a tile on screen without its exact frame asks for it
+                h.image.load(uri) {
+                // Until FFmpeg's exact frame is in memory: the nearest keyframe, which Android decodes instantly.
                 videoFrameMicros(pts[first])
-                // Keyframe-only seeks are instant; when zoomed in we want the exact frame instead.
-                videoFrameOption(if (!timeline.perFrame && timeline.stepMs >= 2_000) OPTION_CLOSEST_SYNC else OPTION_CLOSEST)
+                videoFrameOption(OPTION_CLOSEST_SYNC)
                 listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbnail at ${pts[first]} us", r.throwable) })
-            }
+            } }
             h.label.text = if (timeline.perFrame || timeline.stepMs < 1_000) "f$first" else fmt(Export.ms(pts, first), withMs = false)
             h.itemView.setOnClickListener { player.seekTo(Export.ms(pts, first)) }
         }
@@ -429,6 +441,26 @@ class MainActivity : AppCompatActivity() {
             session.pendingIn?.let { draw(it, it, inMark, "IN") }
         }
     }
+
+    /**
+     * Ask FFmpeg for the exact frames around what is on screen (one screen-width either side, at most
+     * 450 frames) when zoomed in to 1 s per tile or finer. Further out, tiles keep keyframe previews.
+     */
+    private fun requestThumbs() {
+        val t = thumbs ?: return
+        if (!timeline.perFrame && timeline.stepMs > 1_000) return
+        // The tiles laid out now (LinearLayoutManager's "visible" checks exclude the strip's half-screen padding).
+        val first = strip.getChildAt(0)?.let(strip::getChildAdapterPosition)?.takeIf { it >= 0 } ?: return
+        val last = strip.getChildAdapterPosition(strip.getChildAt(strip.childCount - 1)).coerceAtLeast(first)
+        val n = last - first + 1
+        val from = timeline.firstFrame((first - n).coerceAtLeast(0))
+        val to = timeline.lastFrame((last + n).coerceAtMost(timeline.tileCount - 1))
+        val centre = currentFrame()
+        t.request(maxOf(from, centre - 225)..minOf(to, centre + 225))
+    }
+
+    /** Rebind tiles so new exact frames show (RecyclerView only rebinds tiles that are on screen or cached). */
+    private fun showNewThumbs() = strip.adapter?.notifyItemRangeChanged(0, timeline.tileCount)
 
     private class TileHolder(v: View) : RecyclerView.ViewHolder(v) {
         val image: ImageView = v.findViewById(R.id.thumb)
