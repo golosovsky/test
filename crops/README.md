@@ -12,6 +12,21 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 4. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). Clips show on the strip as blue tiles labelled `#1`, `#2` at every zoom level, plus a chip each below the strip.
 5. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 6. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
+7. **Log:** tap the status line (under the video) to save the app's log as a new file in `Download/crops/logs/` and send it anywhere from the share sheet.
+
+## Files: only ever new ones
+
+- The picked video is opened **read-only**.
+- FFmpeg writes only into the app's private cache. The finished export is saved through **MediaStore** (`MediaStore.Downloads`): `insert()` always creates a new entry, and if the name is taken Android names the new file `name (1).mp4`.
+- The app requests **no storage permission**, so Android's scoped storage blocks it from modifying or deleting any file it didn't create. The only deletes in the code are of its own cache scratch folder.
+
+## Logs
+
+Everything goes to Logcat, which an app can read for itself with `logcat -d`:
+- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results; each export attempt (hardware or software) with its timing and result; player errors.
+- Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration.
+
+Tapping the status line saves all of that, plus any crash, as a new file.
 
 ## Frame-exact by construction
 
@@ -21,17 +36,17 @@ A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the w
 
 ## Tests (no phone needed)
 
-The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the two-method `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. That makes every feature testable on a computer:
+The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the small `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. The desktop engine hands out **single-use** input URLs, as FFmpegKit's `saf:` URLs are, so reusing one fails a test. That makes every feature testable on a computer:
 
 - `ModelTest`: frame mapping, strip position round-trips at every zoom level, IN/OUT and selection numbering.
 - `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart.
-- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, zooms, marks, multi-selects, exports, checks the exported frames, and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
 ```
 
-Without those two variables, the FFmpeg-backed tests are skipped. The only things not covered off-device are MediaCodec itself and the on-screen video, which Robolectric can't decode.
+Without those two variables, the FFmpeg-backed tests are skipped. Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
 
 ## Building blocks (no custom UI widgets)
 
@@ -39,6 +54,10 @@ Without those two variables, the FFmpeg-backed tests are skipped. The only thing
 |---|---|
 | FFmpeg 9.1, 16 KB page-aligned, MediaCodec + libx264, `saf:` content-URI protocol | [`com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.0`](https://github.com/sk3llo/ffmpeg_kit_flutter_android) |
 | File picker | `ActivityResultContracts.OpenDocument` (system DocumentsUI) |
+| Probe parsing | `ffprobe -of json` + Android's built-in `org.json` |
+| Saving to Download/crops (never overwrite) | `MediaStore.Downloads` insert |
+| Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d` + share sheet |
+| Time display | `DateUtils.formatElapsedTime` |
 | Preview + exact seeking + scrub bar | AndroidX Media3 ExoPlayer + `PlayerView` |
 | Scrub strip + thumbnails | RecyclerView with a centre playhead + Coil 3 `coil-video` (hardware `MediaMetadataRetriever`; keyframe seeks when zoomed out, exact frames when zoomed in) |
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
@@ -47,7 +66,7 @@ Without those two variables, the FFmpeg-backed tests are skipped. The only thing
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
 
-All selected clips go through one FFmpeg run. Each clip is its own trimmed input of the same file, the `concat` filter joins them in pick order, and one encoder writes the result. There are no temp parts, and A/V sync is exact at every join. Hardware path, tried first:
+All selected clips go through one encode. Each clip is its own trimmed input of the same file (with a fresh read-only `saf:` URL each), the `concat` filter joins them in pick order, and one encoder writes the result. There are no intermediate parts, so A/V sync is exact at every join. Hardware path, tried first (paths are in the app's cache):
 
 ```
 ffmpeg [-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss IN₁ -t LEN₁ -i saf:…]  … one per clip …
@@ -55,14 +74,15 @@ ffmpeg [-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss IN₁ -t LEN₁ -i s
                    [cv]scale=<fit 1920x1080 / 1080x1920, never upscale>,format=nv12[v]"
   -map [v] -map [ca] -fps_mode passthrough
   -c:v h264_mediacodec -ndk_codec 1 -profile:v high -bitrate_mode vbr -b:v 8M|12M -g <1 s>
-  -c:a aac -b:a 384k -ar 48000 -ac 2  tmp.mp4
-ffmpeg -display_rotation:v:0 -90 -i tmp.mp4 -map 0 -c copy -movflags +faststart out.mp4
+  -c:a aac -b:a 384k -ar 48000 -ac 2  encoded.mp4
+ffmpeg -display_rotation:v:0 -90 -i encoded.mp4 -map 0 -c copy -movflags +faststart final.mp4
+→ copied into a new MediaStore.Downloads item in Download/crops
 ```
 
 - `-noautorotate` keeps frames as the camera coded them (landscape plus a rotation flag), so nothing gets rotated per frame. For your 1080p files the scale step does nothing, so frames go straight from the hardware decoder to the hardware encoder.
 - The concat filter drops the rotation flag. A second step restores it with `-display_rotation`; that step is a stream copy with no re-encode, plus `+faststart`.
 - Bitrate follows YouTube's table: 8 Mbps at 1080p up to 30 fps, 12 Mbps above 30 fps (5/7.5 Mbps at 720p).
-- If the hardware codec refuses the job, the same job runs in software: `libx264 -preset veryfast -crf 20 -maxrate … -bf 2 -g <½ s>`. That matches YouTube's closed GOP of half the frame rate and 2 B-frames.
+- The hardware decoder is FFmpeg's `<codec>_mediacodec`. If it doesn't exist or the hardware codec refuses the job, the same job runs in software: `libx264 -preset veryfast -crf 20 -maxrate … -bf 2 -g <½ s>`. That matches YouTube's closed GOP of half the frame rate and 2 B-frames.
 
 ## Reference input (Galaxy S25 FE camera, Android 17)
 
