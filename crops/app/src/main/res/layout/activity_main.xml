@@ -18,6 +18,7 @@
 
     <com.google.android.material.progressindicator.LinearProgressIndicator
         android:id="@+id/progress"
+        style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:visibility="gone" />
@@ -28,6 +29,7 @@
         android:layout_height="wrap_content"
         android:paddingHorizontal="12dp"
         android:paddingVertical="4dp"
+        android:fontFeatureSettings="tnum"
         android:textAppearance="?attr/textAppearanceBodySmall" />
 
     <!-- Scrub strip: drag to scratch through the video under a fixed playhead, like Samsung Gallery. -->

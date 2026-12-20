@@ -286,6 +286,7 @@ class MainActivity : AppCompatActivity() {
                 fmt(Export.ms(pts, c.a)), fmt(Export.ms(pts, c.b)), c.b - c.a + 1)
             isCheckable = true
             isChecked = c.id in session.selection
+            fontFeatureSettings = "tnum" // timecodes in fixed-width digits, so they don't jitter
             setChipBackgroundColorResource(R.color.chip_background) // selected = green
             setTextColor(getColorStateList(R.color.chip_text))
             checkedIconTint = getColorStateList(R.color.chip_text)

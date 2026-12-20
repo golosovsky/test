@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.Crops" parent="Theme.Material3.DayNight.NoActionBar" />
+    <!--
+      Material 3 Expressive (Material Components 1.14): spring motion, shape-morphing buttons, and on
+      Android 12+ colours from the wallpaper. Always dark, like an editing suite: the video is the light source.
+    -->
+    <style name="Theme.Crops" parent="Theme.Material3Expressive.DynamicColors.Dark.NoActionBar" />
 </resources>
