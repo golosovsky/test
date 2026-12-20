@@ -46,6 +46,7 @@ class UiTest {
         ExportTest.setUp()
         Engine.instance = ExportTest.engine
         ShadowLog.stream = System.out // the app's Logcat lines appear in the test output
+        MainActivity.liveLog = { ShadowLog.getLogs().joinToString("\n") { "${it.tag}: ${it.msg}" } } // no logcat binary on the JVM
         Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
     }
 
@@ -130,6 +131,39 @@ class UiTest {
             listOf("Crops ", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
+            // Two new exports wait in the Viewing room (badge on its tab).
+            assertEquals(2, a.tabs.getBadge(R.id.tab_viewing)!!.number)
+            val editorFrame = a.currentFrame()
+            a.findViewById<View>(R.id.tab_viewing).performClick(); idle()
+            assertTrue(a.tabs.getBadge(R.id.tab_viewing) == null)
+            val rows = a.library.adapter as Library.Adapter
+            assertEquals("newest first", listOf(again.name, out.name), rows.rows.map { it.title })
+            a.library.findViewHolderForAdapterPosition(1)!!.itemView.performClick(); idle()
+            assertEquals(a.lastExport!!.let { FakeMediaStore.files.entries.first { e -> e.value == out }.key }, a.playing)
+            assertEquals(a.playing, a.player.currentMediaItem!!.localConfiguration!!.uri)
+            settle(); shot(a, "08_viewing_room")
+
+            // Logs: copy the live log, save it as a file, copy the file.
+            a.findViewById<View>(R.id.tab_logs).performClick(); idle()
+            val clipboard = a.getSystemService(android.content.ClipboardManager::class.java)
+            fun clip() = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+            assertEquals(2, rows.itemCount) // live log + "save as a file"
+            a.library.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
+            waitUntil { clip().contains("probe: 142 frames") }
+            a.library.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
+            waitUntil { rows.itemCount == 3 }
+            assertTrue(rows.rows[2].title, Regex("crops_\\d{8}-\\d{6}\\.log").matches(rows.rows[2].title))
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
+            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
+            waitUntil { clip().contains("export saved") }
+            settle(); shot(a, "09_logs")
+
+            // Back to Crops: the source video, at the frame where we left it.
+            a.findViewById<View>(R.id.tab_crops).performClick(); idle()
+            assertEquals(null, a.playing)
+            assertEquals(Uri.fromFile(File(DesktopEngine.video)), a.player.currentMediaItem!!.localConfiguration!!.uri)
+            assertEquals(editorFrame, a.currentFrame())
+
             a.findViewById<View>(R.id.settings).performClick()
             settings = shadowOf(a).nextStartedActivity
         }
@@ -139,10 +173,11 @@ class UiTest {
         ActivityScenario.launch<SettingsActivity>(settings!!).onActivity { s ->
             val f = s.supportFragmentManager.findFragmentById(R.id.settings) as androidx.preference.PreferenceFragmentCompat
             waitUntil { f.findPreference<androidx.preference.Preference>("downloads/Download/crops") != null }
-            settle(); shot(s, "08_storage")
+            settle(); shot(s, "10_storage")
             fun summary(key: String) = f.findPreference<androidx.preference.Preference>(key)!!.summary.toString().also { println("$key: $it") }
             val size = android.text.format.Formatter.formatShortFileSize(s, exports.sumOf { it.length() })
             assertEquals("$size · 2 files · Exports", summary("downloads/Download/crops"))
+            assertTrue(summary("downloads/Download/crops/logs").contains("1 file · Saved logs"))
             assertTrue(summary("memory/Thumbnails").matches(Regex("[1-9].* · [1-9]\\d* frames, up to 64 MB")))
             assertTrue(summary("phone/Free space").contains(" of "))
             assertTrue(summary("folders/cache").contains("Android may clear it"))

@@ -35,6 +35,7 @@ import coil3.dispose
 import coil3.load
 import coil3.video.videoFrameMicros
 import coil3.video.videoFrameOption
+import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
@@ -61,6 +62,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var exportButton: MaterialButton
     private lateinit var status: TextView
     private lateinit var progress: LinearProgressIndicator
+    internal lateinit var tabs: BottomNavigationView
+    private lateinit var editor: View
+    internal lateinit var library: RecyclerView
+    private val rows = Library.Adapter()
+
+    /** Current tab; the Viewing room plays exports in the same player, the Crops tab gets the source back. */
+    internal var tab = R.id.tab_crops
+    internal var playing: Uri? = null
+    private var editorPosition = 0L
+    private val editing get() = tab == R.id.tab_crops && playing == null
+
+    companion object {
+        /** This run's log (Logcat lets an app read its own lines). Tests swap in Robolectric's log. */
+        var liveLog: () -> String = { Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.bufferedReader().readText() }
+    }
 
     private val engine get() = Engine.instance
     private var uri: Uri? = null
@@ -96,9 +112,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<PlayerView>(R.id.player).player = player
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (!editing) return
                 if (isPlaying) strip.postOnAnimation(followPlayback) else snapToFrame()
             }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
+                if (!editing) return
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && !userScrubbing && !player.isPlaying) {
                     snapToFrame(); centerOn(currentFrame())
                 }
@@ -113,6 +131,13 @@ class MainActivity : AppCompatActivity() {
         exportButton = findViewById(R.id.export)
         status = findViewById(R.id.status)
         progress = findViewById(R.id.progress)
+        editor = findViewById(R.id.editor)
+        library = findViewById(R.id.library)
+        library.layoutManager = LinearLayoutManager(this)
+        library.adapter = rows
+        tabs = findViewById(R.id.tabs)
+        tabs.itemIconTintList = null // the emoji keep their colours (the Expressive style re-applies a tint)
+        tabs.setOnItemSelectedListener { showTab(it.itemId); true }
 
         setUpStrip()
         wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.indices.map(Timeline::label)) { zoomTo(it) }
@@ -121,7 +146,6 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         markButton.setOnClickListener { mark() }
         exportButton.setOnClickListener { export() }
-        status.setOnClickListener { shareLog() }
 
         Log.i(TAG, "launch ${intent?.action} ${intent?.data}")
         val incoming = intent?.data ?: IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
@@ -245,7 +269,7 @@ class MainActivity : AppCompatActivity() {
 
     private val followPlayback = object : Runnable {
         override fun run() {
-            if (!player.isPlaying || userScrubbing) return
+            if (!player.isPlaying || userScrubbing || !editing) return
             centerOn(currentFrame()); showPosition()
             strip.postOnAnimation(this)
         }
@@ -253,7 +277,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Park exactly on the frame on screen, so the frame you see is the frame you mark. */
     private fun snapToFrame() {
-        if (pts.isEmpty()) return
+        if (pts.isEmpty() || !editing) return
         val target = Export.ms(pts, currentFrame())
         if (target != player.currentPosition) player.seekTo(target)
     }
@@ -314,7 +338,7 @@ class MainActivity : AppCompatActivity() {
     private fun centerOnClip(c: Session.Clip) { player.seekTo(Export.ms(pts, c.a)) }
 
     private fun showPosition() {
-        if (exporting) return
+        if (exporting || tab != R.id.tab_crops) return
         status.text = when {
             problem != null -> problem
             uri == null -> getString(R.string.hint_open)
@@ -366,8 +390,12 @@ class MainActivity : AppCompatActivity() {
                 refresh()
                 val msg = if (saved != null) getString(R.string.saved, "Download/crops/${displayName(saved)}", secs) else getString(R.string.failed)
                 problem = msg.takeIf { saved == null }
-                status.text = msg
+                if (tab == R.id.tab_crops) status.text = msg
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                if (saved != null) {
+                    if (tab == R.id.tab_viewing) showExports()
+                    else tabs.getOrCreateBadge(R.id.tab_viewing).let { it.number = it.number + 1 } // new in the Viewing room
+                }
             }
         }
     }
@@ -398,18 +426,79 @@ class MainActivity : AppCompatActivity() {
             .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}") }
     }.onFailure { Log.e(TAG, "device info", it) }
 
-    /**
-     * Tap the status line: this app's Logcat (its own lines, FFmpeg's full output, any crash) is saved
-     * as a new file in Download/crops/logs and offered to the system share sheet.
-     */
-    private fun shareLog() = thread(name = "log") {
-        runCatching {
-            val log = saveToDownloads("crops/logs", "crops_${stamp()}.log", "text/plain") { out ->
-                Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.use { it.copyTo(out) }
+    // ---- tabs: Crops / Viewing room / Logs -----------------------------------------------------------
+
+    internal fun showTab(id: Int) {
+        if (id == tab) return
+        Log.i(TAG, "tab ${tabName(tab)} -> ${tabName(id)}")
+        if (editing) editorPosition = player.currentPosition
+        player.pause()
+        tab = id
+        editor.visibility = if (id == R.id.tab_crops) View.VISIBLE else View.INVISIBLE // keeps its height: no jump
+        library.visibility = if (id == R.id.tab_crops) View.GONE else View.VISIBLE
+        when (id) {
+            R.id.tab_crops -> {
+                if (playing != null) { // the source video back, where you left it
+                    playing = null; rows.active = null
+                    uri?.let { player.setMediaItem(MediaItem.fromUri(it), editorPosition); player.prepare() }
+                }
+                refresh()
             }
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain")
-                .putExtra(Intent.EXTRA_STREAM, log).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), getString(R.string.share_log)))
-        }.onFailure { Log.e(TAG, "share log", it) }
+            R.id.tab_viewing -> { tabs.removeBadge(R.id.tab_viewing); showExports() }
+            R.id.tab_logs -> showLogs()
+        }
+    }
+
+    private fun tabName(id: Int) = when (id) { R.id.tab_viewing -> "viewing room"; R.id.tab_logs -> "logs"; else -> "crops" }
+
+    /** Viewing room: every export, newest first; tap plays it in the same player as the source. */
+    internal fun showExports() {
+        val files = runCatching { Library.files(this, "crops") }.onFailure { Log.e(TAG, "exports", it) }.getOrDefault(emptyList())
+        rows.rows = files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
+            .ifEmpty { listOf(Library.Row(getString(R.string.no_exports), getString(R.string.no_exports_details))) }
+        rows.active = playing
+        status.text = if (playing == null) resources.getQuantityString(R.plurals.exports, files.size, files.size) else status.text
+        Log.i(TAG, "viewing room: ${files.size} exports")
+    }
+
+    private fun play(f: Library.Item) {
+        Log.i(TAG, "play ${f.name}")
+        playing = f.uri; rows.active = f.uri
+        player.setMediaItem(MediaItem.fromUri(f.uri))
+        player.prepare(); player.play()
+        status.text = getString(R.string.playing, f.name)
+    }
+
+    /** Logs: this run's live log, a button to save it as a file, and every saved log; tap copies. */
+    internal fun showLogs() {
+        val files = runCatching { Library.files(this, "crops/logs") }.onFailure { Log.e(TAG, "logs", it) }.getOrDefault(emptyList())
+        rows.active = null
+        rows.rows = listOf(
+            Library.Row(getString(R.string.live_log), getString(R.string.live_log_details)) { copyLog(getString(R.string.live_log)) { liveLog() } },
+            Library.Row(getString(R.string.save_log), getString(R.string.save_log_details)) { saveLog() },
+        ) + files.map { f -> Library.Row(f.name, Library.details(this, f)) { copyLog(f.name) { contentResolver.openInputStream(f.uri)!!.bufferedReader().use { it.readText() } } } }
+        status.text = getString(R.string.logs_hint)
+    }
+
+    /** Read off the main thread, then copy. Android 13+ confirms clipboard copies itself; the status line says what was copied. */
+    private fun copyLog(name: String, read: () -> String) = thread(name = "copy-log") {
+        val text = runCatching(read).onFailure { Log.e(TAG, "read log $name", it) }.getOrNull() ?: return@thread
+        runOnUiThread {
+            val cut = Library.copy(this, name, text)
+            Log.i(TAG, "logs: copied $name, ${text.length} characters" + if (cut > 0) ", first $cut cut" else "")
+            status.text = getString(R.string.copied, name, android.text.format.Formatter.formatShortFileSize(this, text.length.toLong()))
+        }
+    }
+
+    /** This run's log as a new file in Download/crops/logs. */
+    private fun saveLog() = thread(name = "save-log") {
+        runCatching {
+            val text = liveLog()
+            val name = "crops_${stamp()}.log"
+            saveToDownloads("crops/logs", name, "text/plain") { it.write(text.toByteArray()) }
+            Log.i(TAG, "logs: saved $name, ${text.length} characters")
+            runOnUiThread { if (tab == R.id.tab_logs) { showLogs(); status.text = getString(R.string.log_saved, name) } }
+        }.onFailure { Log.e(TAG, "save log", it) }
     }
 
     private fun displayName(item: Uri) =

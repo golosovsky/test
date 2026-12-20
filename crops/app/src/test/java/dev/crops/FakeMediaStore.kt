@@ -36,12 +36,22 @@ class FakeMediaStore : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
         ParcelFileDescriptor.open(files.getValue(uri), ParcelFileDescriptor.parseMode(mode))
 
-    /** One file: its name. The collection: every file's folder and size (the app filters to Download/crops). */
+    /** One file: its name. The collection: every file, with the columns asked for (the app filters by folder). */
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sort: String?) =
         files[uri]?.let { MatrixCursor(arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)).apply { addRow(arrayOf(it.name)) } }
-            ?: MatrixCursor(arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE)).apply {
-                files.values.forEach { addRow(arrayOf<Any>(it.parentFile!!.relativeTo(root).path + "/", it.length())) }
+            ?: MatrixCursor(projection!!).apply {
+                files.forEach { (u, f) -> addRow(projection.map { col -> column(col, u, f) }.toTypedArray()) }
             }
+
+    private fun column(name: String, u: Uri, f: File): Any = when (name) {
+        MediaStore.MediaColumns._ID -> ContentUris.parseId(u)
+        MediaStore.MediaColumns.DISPLAY_NAME -> f.name
+        MediaStore.MediaColumns.SIZE -> f.length()
+        MediaStore.MediaColumns.DATE_ADDED -> f.lastModified() / 1000
+        MediaStore.MediaColumns.DURATION -> 0L
+        MediaStore.MediaColumns.RELATIVE_PATH -> f.parentFile!!.relativeTo(root).path + "/"
+        else -> error("column $name")
+    }
 
     override fun getType(uri: Uri): String? = null
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int = error("app tried to modify $uri")

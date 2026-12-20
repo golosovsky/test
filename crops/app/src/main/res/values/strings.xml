@@ -10,13 +10,29 @@
     <string name="export">Export</string>
     <string name="export_n">Export %1$d joined</string>
     <string name="probing">Reading video…</string>
-    <string name="failed_probe">Could not read this video. Tap here to save and share the log.</string>
+    <string name="failed_probe">Could not read this video. Details in the Logs tab.</string>
     <string name="hint_open">Open a video to start.</string>
     <string name="position">f%1$d / %2$d · %3$s · 1 tile = %4$s</string>
     <string name="exporting">Exporting %1$s…</string>
     <string name="saved">Saved %1$s (%2$.1f s)</string>
-    <string name="failed">Export failed. Tap here to save and share the log.</string>
-    <string name="share_log">Share Crops log</string>
+    <string name="failed">Export failed. Details in the Logs tab.</string>
+    <string name="tab_crops">Crops</string>
+    <string name="tab_viewing">Viewing room</string>
+    <string name="tab_logs">Logs</string>
+    <plurals name="exports">
+        <item quantity="one">%d export in Download/crops · tap to play</item>
+        <item quantity="other">%d exports in Download/crops · tap to play</item>
+    </plurals>
+    <string name="no_exports">No exports yet</string>
+    <string name="no_exports_details">In Crops: mark IN and OUT, select clips, then Export.</string>
+    <string name="playing">Playing %1$s</string>
+    <string name="live_log">This session (live)</string>
+    <string name="live_log_details">Everything Crops and FFmpeg logged since launch · tap to copy</string>
+    <string name="save_log">Save this session as a file</string>
+    <string name="save_log_details">New file in Download/crops/logs</string>
+    <string name="logs_hint">Tap a log to copy it, then paste it anywhere</string>
+    <string name="copied">Copied %1$s (%2$s)</string>
+    <string name="log_saved">Saved Download/crops/logs/%1$s</string>
     <string name="settings">Settings</string>
     <string name="back">Back</string>
     <string name="storage">Storage</string>

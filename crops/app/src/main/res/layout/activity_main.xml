@@ -32,108 +32,139 @@
         android:fontFeatureSettings="tnum"
         android:textAppearance="?attr/textAppearanceBodySmall" />
 
-    <!-- Scrub strip: drag to scratch through the video under a fixed playhead, like Samsung Gallery. -->
+    <!-- Below the player: the editor, or the Viewing room / Logs list in the same space (same height, no jump). -->
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="96dp">
+        android:layout_height="wrap_content">
 
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/timeline"
+        <LinearLayout
+            android:id="@+id/editor"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:overScrollMode="never" />
-
-        <View
-            android:layout_width="3dp"
-            android:layout_height="match_parent"
-            android:layout_gravity="center_horizontal"
-            android:background="@drawable/playhead" />
-    </FrameLayout>
-
-    <HorizontalScrollView
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:scrollbars="none">
-
-        <com.google.android.material.chip.ChipGroup
-            android:id="@+id/clips"
-            android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:paddingHorizontal="8dp"
-            app:singleLine="true" />
-    </HorizontalScrollView>
+            android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/open"
-            style="?attr/materialButtonOutlinedStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/open" />
-
-        <!-- Zoom wheel: turn it like a lens's focus ring; the centre mark shows the zoom level. -->
+        <!-- Scrub strip: drag to scratch through the video under a fixed playhead, like Samsung Gallery. -->
         <FrameLayout
-            android:layout_width="0dp"
-            android:layout_height="52dp"
-            android:layout_marginHorizontal="8dp"
-            android:layout_weight="1">
+            android:layout_width="match_parent"
+            android:layout_height="96dp">
 
             <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/zoom_wheel"
+                android:id="@+id/timeline"
                 android:layout_width="match_parent"
                 android:layout_height="match_parent"
                 android:clipToPadding="false"
-                android:contentDescription="@string/zoom"
-                android:fadingEdgeLength="64dp"
-                android:overScrollMode="never"
-                android:requiresFadingEdge="horizontal" />
+                android:overScrollMode="never" />
 
             <View
-                android:layout_width="2dp"
-                android:layout_height="20dp"
-                android:layout_gravity="center_horizontal|top"
-                android:background="?attr/colorPrimary" />
+                android:layout_width="3dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/playhead" />
         </FrameLayout>
 
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/settings"
-            style="?attr/materialIconButtonOutlinedStyle"
-            android:layout_width="wrap_content"
+        <HorizontalScrollView
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:contentDescription="@string/settings"
-            android:text="⚙&#xFE0E;"
-            android:textSize="20sp" />
-    </LinearLayout>
+            android:scrollbars="none">
 
-    <LinearLayout
+            <com.google.android.material.chip.ChipGroup
+                android:id="@+id/clips"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingHorizontal="8dp"
+                app:singleLine="true" />
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/open"
+                style="?attr/materialButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/open" />
+
+            <!-- Zoom wheel: turn it like a lens's focus ring; the centre mark shows the zoom level. -->
+            <FrameLayout
+                android:layout_width="0dp"
+                android:layout_height="52dp"
+                android:layout_marginHorizontal="8dp"
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/zoom_wheel"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:contentDescription="@string/zoom"
+                    android:fadingEdgeLength="64dp"
+                    android:overScrollMode="never"
+                    android:requiresFadingEdge="horizontal" />
+
+                <View
+                    android:layout_width="2dp"
+                    android:layout_height="20dp"
+                    android:layout_gravity="center_horizontal|top"
+                    android:background="?attr/colorPrimary" />
+            </FrameLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/settings"
+                style="?attr/materialIconButtonOutlinedStyle"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/settings"
+                android:text="⚙&#xFE0E;"
+                android:textSize="20sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:paddingHorizontal="8dp"
+            android:paddingBottom="8dp">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/mark"
+                android:layout_width="0dp"
+                android:layout_height="64dp"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:text="@string/set_in" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/export"
+                style="?attr/materialButtonTonalStyle"
+                android:layout_width="0dp"
+                android:layout_height="64dp"
+                android:layout_weight="1"
+                android:enabled="false"
+                android:text="@string/export" />
+        </LinearLayout>
+        </LinearLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/library"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingVertical="4dp"
+            android:visibility="gone" />
+    </FrameLayout>
+
+    <com.google.android.material.bottomnavigation.BottomNavigationView
+        android:id="@+id/tabs"
+        style="@style/Widget.Material3Expressive.BottomNavigationView"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="horizontal"
-        android:paddingHorizontal="8dp"
-        android:paddingBottom="8dp">
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/mark"
-            android:layout_width="0dp"
-            android:layout_height="64dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:text="@string/set_in" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/export"
-            style="?attr/materialButtonTonalStyle"
-            android:layout_width="0dp"
-            android:layout_height="64dp"
-            android:layout_weight="1"
-            android:enabled="false"
-            android:text="@string/export" />
-    </LinearLayout>
+        app:itemIconSize="28dp"
+        app:itemIconTint="@null"
+        app:labelVisibilityMode="labeled"
+        app:menu="@menu/tabs" />
 </LinearLayout>
