@@ -207,6 +207,7 @@ class MainActivity : AppCompatActivity() {
                 thumbs = p?.let { Thumbs(engine, { engine.input(this, u) }, it, tileWidth / 4 * 2, strip.height.coerceAtLeast(2) / 4 * 2) {
                     runOnUiThread { if (thumbs != null) showNewThumbs() } } }
                 if (p == null) problem = getString(R.string.failed_probe)
+                strip.adapter?.notifyDataSetChanged()
                 refresh()
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
                 if (p?.hasAudio == true) loadWave(u)
@@ -415,6 +416,8 @@ class MainActivity : AppCompatActivity() {
     internal fun mark() {
         if (pts.isEmpty()) return
         val f = currentFrame()
+        // A felt click: a light tick for IN, a firmer confirm when OUT closes a clip.
+        markButton.performHapticFeedback(if (session.pendingIn == null) android.view.HapticFeedbackConstants.CLOCK_TICK else android.view.HapticFeedbackConstants.CONFIRM)
         Log.i(TAG, session.mark(f)?.let { "OUT f$f: clip #${it.id} f${it.a}..f${it.b} (${it.b - it.a + 1} frames)" } ?: "IN f$f")
         refresh()
     }
@@ -442,7 +445,7 @@ class MainActivity : AppCompatActivity() {
         val selected = session.selection.size
         exportButton.isEnabled = selected > 0 && !exporting
         exportButton.text = if (selected > 1) getString(R.string.export_n, selected) else getString(R.string.export)
-        strip.adapter?.notifyDataSetChanged()
+        strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         showPosition()
     }
 
