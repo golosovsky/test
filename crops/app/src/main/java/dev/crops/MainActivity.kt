@@ -85,6 +85,7 @@ class MainActivity : AppCompatActivity() {
     internal var probe: Export.Probe? = null
     internal var timeline = Timeline(LongArray(0))
     internal var thumbs: Thumbs? = null
+    internal var wave: Wave? = null
     internal var lastInfo: String? = null
     internal var session = Session()
     internal var exporting = false
@@ -180,7 +181,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun open(u: Uri) {
         uri = u
-        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null
+        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
@@ -208,6 +209,7 @@ class MainActivity : AppCompatActivity() {
                 if (p == null) problem = getString(R.string.failed_probe)
                 refresh()
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
+                if (p?.hasAudio == true) loadWave(u)
             }
         }
     }
@@ -218,6 +220,7 @@ class MainActivity : AppCompatActivity() {
         strip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         strip.adapter = TileAdapter()
         strip.itemAnimator = null // tiles are rebound as exact frames arrive; no cross-fades
+        strip.addItemDecoration(Waveform()) // under the marks
         strip.addItemDecoration(Marks())
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
@@ -314,6 +317,59 @@ class MainActivity : AppCompatActivity() {
         centerOn(f)
         strip.post { requestThumbs() }
         refresh()
+    }
+
+    // ---- audio waveform -------------------------------------------------------------------------
+
+    /** The audio's envelope, decoded by FFmpeg straight into memory once per video (audio decodes fast). */
+    private fun loadWave(u: Uri) = thread(name = "wave") {
+        val started = now()
+        var w: Wave? = null
+        val ok = engine.stream(Export.waveArgs(engine.input(this, u))) { w = Wave.read(it) }
+        Log.i(TAG, "wave: ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+        runOnUiThread { if (uri == u && w != null) { wave = w; strip.invalidate() } }
+    }
+
+    /**
+     * The waveform across the bottom of the strip, like an editor's audio lane. Each pixel column shows
+     * the loudest moment in the stretch of video it covers, so it follows every zoom level and scroll.
+     */
+    private inner class Waveform : RecyclerView.ItemDecoration() {
+        private val paint = android.graphics.Paint().apply {
+            color = 0xF0FFFFFF.toInt(); strokeWidth = resources.displayMetrics.density * 1.5f
+        }
+        private val scrim = android.graphics.Paint().apply { color = 0x99000000.toInt() }
+        private var lines = FloatArray(0)
+
+        override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
+            val w = wave ?: return
+            val ref = rv.getChildAt(0) ?: return
+            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
+            val step = paint.strokeWidth * 2
+            // Its own lane along the bottom of the strip, darkened so it reads over any picture.
+            val top = rv.height * 0.62f; val bottom = rv.height * 0.86f
+            val mid = (top + bottom) / 2; val half = (bottom - top) / 2
+            val first = rv.getChildAt(0)!!; val lastChild = rv.getChildAt(rv.childCount - 1)!!
+            c.drawRect(first.left.toFloat().coerceAtLeast(0f), top, lastChild.right.toFloat().coerceAtMost(rv.width.toFloat()), bottom, scrim)
+            val cols = (rv.width / step).toInt() + 1
+            if (lines.size < cols * 4) lines = FloatArray(cols * 4)
+            var n = 0
+            fun timeAt(x: Float): Double? {
+                val pos = refTile + (x - ref.left) / ref.width
+                val tile = kotlin.math.floor(pos).toInt()
+                return if (tile < 0 || tile >= timeline.tileCount) null else timeline.msAt(tile, pos - tile)
+            }
+            var x = 0f
+            while (x < rv.width) {
+                val a = timeAt(x); val b = timeAt(x + step)
+                if (a != null && b != null) {
+                    val h = maxOf(0.5f, w.peak(a, b).toFloat() / w.loudest * half) // dB, relative to the loudest moment
+                    lines[n++] = x; lines[n++] = mid - h; lines[n++] = x; lines[n++] = mid + h
+                }
+                x += step
+            }
+            c.drawLines(lines, 0, n, paint)
+        }
     }
 
     // ---- file info ------------------------------------------------------------------------------

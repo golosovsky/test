@@ -56,6 +56,7 @@ class UiTest {
         var settings: Intent? = null
         ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
             waitUntil { a.probe != null }
+            waitUntil { a.wave != null } // the audio lane under the thumbnails
             settle(a); shot(a, "01_opened")
             assertAllTilesExact(a)
             assertEquals(0, a.currentFrame())

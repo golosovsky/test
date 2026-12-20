@@ -51,6 +51,11 @@ class Timeline(private val pts: LongArray) {
         if (perFrame) tile.coerceIn(0, pts.lastIndex)
         else Export.frameAt(pts, tile * stepMs + Math.round(fraction.coerceIn(0f, 1f).toDouble() * stepMs))
 
+    /** Video time (ms) at [fraction] (0..1) of the way across [tile]: the strip's x axis as time, for the waveform. */
+    fun msAt(tile: Int, fraction: Float): Double =
+        if (perFrame) pts[tile.coerceIn(0, pts.lastIndex)] / 1000.0 + fraction * Export.frameUs(pts) / 1000.0
+        else (tile + fraction.toDouble()) * stepMs
+
     /** Where the playhead must sit to show [frame]: tile index and fraction across it. Inverse of [frameAt]. */
     fun positionOf(frame: Int): Pair<Int, Float> = if (perFrame) frame to 0.5f else at(Export.ms(pts, frame))
 

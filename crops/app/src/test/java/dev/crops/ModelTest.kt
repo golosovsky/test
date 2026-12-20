@@ -12,6 +12,29 @@ class ModelTest {
     /** 142 frames at ~30 fps with ±1 tick jitter on a 1/90000 timebase, like the reference camera file. */
     private val pts = LongArray(142) { i -> (i * 1_000_000L * 3001 / 90_000) - (if (i % 7 == 3) 11 else 0) }.also { it[0] = 0 }
 
+    @Test fun waveformPeaksAgreeAtEveryZoom() {
+        // 3 s of silence at 8 kHz with one full-scale click at 1234.5 ms.
+        val pcm = ByteArray(3 * 8000 * 2)
+        val i = 9876 // 1234.5 ms
+        pcm[2 * i] = 0xFF.toByte(); pcm[2 * i + 1] = 0x7F
+        val w = Wave.read(pcm.inputStream())
+        assertEquals(3000, w.lengthMs)
+        assertEquals(255, w.peak(1234.0, 1235.0))
+        assertEquals(0, w.peak(1233.0, 1234.0))
+        assertEquals(0, w.peak(1235.0, 1240.0))
+        assertEquals(0, w.peak(0.0, 1200.0))
+        assertEquals(0, w.peak(1300.0, 3000.0))
+        for (span in listOf(1.0, 7.0, 40.0, 300.0, 3000.0)) assertEquals("span $span", 255, w.peak(1234.5 - span / 2, 1234.5 + span / 2))
+    }
+
+    @Test fun stripTimeMatchesFrames() {
+        val t = Timeline(pts)
+        for (l in Timeline.LEVELS.indices) {
+            t.zoomTo(l)
+            for (f in listOf(0, 17, pts.lastIndex)) t.positionOf(f).let { (tile, fr) -> assertEquals(pts[f] / 1000.0, t.msAt(tile, fr), if (t.perFrame) Export.frameUs(pts) / 1000.0 else 1.0) }
+        }
+    }
+
     @Test fun playerPositionsMapToFrames() {
         for (i in pts.indices) {
             assertEquals(i, Export.frameAt(pts, Export.ms(pts, i)))

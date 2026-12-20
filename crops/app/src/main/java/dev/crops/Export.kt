@@ -162,6 +162,16 @@ object Export {
                 "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb565le", PIPE)
     }
 
+    /**
+     * The audio track as an envelope for the strip: FFmpeg decodes it to 8 kHz mono 16-bit PCM into
+     * [PIPE] (in memory). `first_pts=0` pads any gap before the first audio sample, so sample time 0
+     * is video time 0 (phone audio often starts a few ms after the video).
+     */
+    fun waveArgs(input: String) = listOf("-hide_banner", "-benchmark", "-v", "info", "-i", input,
+        "-map", "0:a:0", "-af", "aresample=8000:async=1:first_pts=0", "-ac", "1", "-f", "s16le", PIPE)
+
+    const val WAVE_RATE = 8000
+
     /** Everything ffprobe knows about a file, for the (i) sheet. */
     fun infoArgs(url: String) = listOf("-v", "error", "-show_format", "-show_streams", "-of", "json", url)
 

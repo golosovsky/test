@@ -182,6 +182,18 @@ class ExportTest {
         assertTrue(hw, hw.endsWith("-f rawvideo -pix_fmt rgb565le pipe:1"))
     }
 
+    /** The strip's audio lane: FFmpeg's PCM through memory, aligned so 0 ms of audio is 0 ms of video. */
+    @Test fun waveformCoversTheClipAlignedToVideo() {
+        var w: Wave? = null
+        val t0 = System.currentTimeMillis()
+        assertTrue(engine.stream(Export.waveArgs(engine.once(DesktopEngine.video))) { w = Wave.read(it) })
+        val wave = w!!
+        println("wave: ${wave.lengthMs} ms in ${System.currentTimeMillis() - t0} ms; peaks 0-50 ms ${wave.peak(0.0, 50.0)}, 100 ms-end ${wave.peak(100.0, 4700.0)}")
+        assertEquals(4717.0, wave.lengthMs.toDouble(), 40.0)
+        assertEquals("camera audio starts 59 ms in: silence before it", 0, wave.peak(0.0, 50.0))
+        assertTrue("sound after it", wave.peak(100.0, 4700.0) > 60)
+    }
+
     @Test fun infoListsPathlessFileDetails() {
         val rows = Export.info(engine.ffprobe(Export.infoArgs(engine.once(DesktopEngine.video)))).toMap()
         rows.forEach { (k, v) -> println("$k: $v") }
