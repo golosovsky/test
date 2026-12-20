@@ -12,7 +12,7 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlin.concurrent.thread
 
-/** Settings > Storage: where Crops' bytes are, in Android's own settings list (AndroidX Preference). */
+/** Settings: Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -20,6 +20,9 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<MaterialToolbar>(R.id.toolbar).setNavigationOnClickListener { finish() }
     }
 }
+
+/** The changelog, on GitHub (the app has no network permission of its own; the browser opens it). */
+const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/gifted-cerf-835qw4/crops/CHANGELOG.md"
 
 class StorageFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
@@ -52,6 +55,17 @@ class StorageFragment : PreferenceFragmentCompat() {
         category("folders", R.string.storage_folders, r.folders)
         category("downloads", R.string.storage_downloads, r.downloads)
         category("memory", R.string.storage_memory, r.memory)
+        val about = PreferenceCategory(requireContext()).apply { key = "about"; setTitle(R.string.about); isIconSpaceReserved = false }
+        screen.addPreference(about)
+        about.addPreference(Preference(requireContext()).apply {
+            key = "version"; isIconSpaceReserved = false
+            title = getString(R.string.version, requireContext().packageManager.getPackageInfo(requireContext().packageName, 0).versionName)
+            setSummary(R.string.whats_new)
+            intent = Intent(Intent.ACTION_VIEW, Uri.parse(CHANGELOG))
+        })
+        about.addPreference(Preference(requireContext()).apply {
+            key = "ffmpeg"; title = Engine.instance.version(); isIconSpaceReserved = false; isSelectable = false
+        })
         screen.addPreference(Preference(requireContext()).apply {
             key = "app_info"; setTitle(R.string.app_info); isIconSpaceReserved = false
             intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", requireContext().packageName, null))

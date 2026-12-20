@@ -12,8 +12,9 @@ android {
         applicationId = "dev.crops"
         minSdk = 30
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        // One step per published APK; what changed is in CHANGELOG.md (Keep a Changelog + SemVer).
+        versionCode = 8
+        versionName = "0.7.0"
         // Galaxy S25 FE (and every current phone) is arm64 only: ship one FFmpeg slice.
         ndk { abiFilters += "arm64-v8a" }
     }

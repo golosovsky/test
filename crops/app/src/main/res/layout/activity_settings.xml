@@ -12,7 +12,7 @@
         android:layout_height="?attr/actionBarSize"
         app:navigationContentDescription="@string/back"
         app:navigationIcon="?attr/homeAsUpIndicator"
-        app:title="@string/storage" />
+        app:title="@string/settings" />
 
     <androidx.fragment.app.FragmentContainerView
         android:id="@+id/settings"
