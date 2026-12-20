@@ -31,6 +31,15 @@ class Thumbs(
         private set
     private var hardware = true
 
+    companion object {
+        /** The open video's thumbnails, for the storage screen. */
+        @Volatile var open: java.lang.ref.WeakReference<Thumbs>? = null
+    }
+    init { open = java.lang.ref.WeakReference(this) }
+
+    fun memoryBytes() = cache.size() * 1024L
+    fun frames() = cache.snapshot().size
+
     operator fun get(frame: Int): Bitmap? = cache.get(frame)
 
     /** Make sure frames [range] are in memory; while a run is busy, only the newest request waits. */

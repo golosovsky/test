@@ -95,6 +95,15 @@
             android:contentDescription="@string/zoom_in"
             android:text="+"
             android:textSize="20sp" />
+
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/settings"
+            style="?attr/materialIconButtonOutlinedStyle"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:contentDescription="@string/settings"
+            android:text="⚙&#xFE0E;"
+            android:textSize="20sp" />
     </LinearLayout>
 
     <LinearLayout

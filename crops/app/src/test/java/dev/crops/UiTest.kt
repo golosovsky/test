@@ -52,6 +52,7 @@ class UiTest {
     @Test fun scrubMarkSelectExport() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(DesktopEngine.video)),
             ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+        var settings: Intent? = null
         ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
             waitUntil { a.probe != null }
             settle(a); shot(a, "01_opened")
@@ -124,6 +125,25 @@ class UiTest {
             val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
             listOf("Crops ", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
+
+            a.findViewById<View>(R.id.settings).performClick()
+            settings = shadowOf(a).nextStartedActivity
+        }
+
+        // Settings > Storage, opened from the gear button while the video is still open.
+        val exports = FakeMediaStore.files.values.filter { it.parent!!.endsWith("Download/crops") }
+        ActivityScenario.launch<SettingsActivity>(settings!!).onActivity { s ->
+            val f = s.supportFragmentManager.findFragmentById(R.id.settings) as androidx.preference.PreferenceFragmentCompat
+            waitUntil { f.findPreference<androidx.preference.Preference>("downloads/Download/crops") != null }
+            settle(); shot(s, "08_storage")
+            fun summary(key: String) = f.findPreference<androidx.preference.Preference>(key)!!.summary.toString().also { println("$key: $it") }
+            val size = android.text.format.Formatter.formatShortFileSize(s, exports.sumOf { it.length() })
+            assertEquals("$size · 2 files · Exports", summary("downloads/Download/crops"))
+            assertTrue(summary("memory/Thumbnails").matches(Regex("[1-9].* · [1-9]\\d* frames, up to 64 MB")))
+            assertTrue(summary("phone/Free space").contains(" of "))
+            assertTrue(summary("folders/cache").contains("Android may clear it"))
+            assertTrue("export scratch is gone", f.findPreference<androidx.preference.Preference>("folders/cache/export") == null)
+            assertTrue(f.findPreference<androidx.preference.Preference>("app_info")!!.intent!!.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
         }
     }
 
@@ -174,7 +194,7 @@ class UiTest {
         idle()
     }
 
-    private fun shot(a: MainActivity, name: String) {
+    private fun shot(a: android.app.Activity, name: String) {
         File(screens, "$name.png").outputStream().use { a.window.decorView.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 

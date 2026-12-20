@@ -17,4 +17,17 @@
     <string name="saved">Saved %1$s (%2$.1f s)</string>
     <string name="failed">Export failed. Tap here to save and share the log.</string>
     <string name="share_log">Share Crops log</string>
+    <string name="settings">Settings</string>
+    <string name="back">Back</string>
+    <string name="storage">Storage</string>
+    <string name="storage_phone">Phone storage</string>
+    <string name="storage_app">Crops (as in Android Settings › Apps)</string>
+    <string name="storage_folders">Private folders</string>
+    <string name="storage_downloads">Shared folders</string>
+    <string name="storage_memory">Memory (freed when Crops closes)</string>
+    <string name="app_info">Android app info</string>
+    <plurals name="files">
+        <item quantity="one">%d file</item>
+        <item quantity="other">%d files</item>
+    </plurals>
 </resources>

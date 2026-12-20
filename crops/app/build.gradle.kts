@@ -48,6 +48,7 @@ dependencies {
     implementation("androidx.appcompat:appcompat:1.8.0")
     implementation("androidx.activity:activity:1.13.1")
     implementation("androidx.recyclerview:recyclerview:1.4.0")
+    implementation("androidx.preference:preference:1.2.1") // settings screens in Android's own list style
     implementation("androidx.core:core-ktx:1.20.0")
 
     testImplementation("junit:junit:4.13.2")

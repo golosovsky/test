@@ -117,6 +117,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.zoom_in).setOnClickListener { zoom(+1) }
         findViewById<View>(R.id.zoom_out).setOnClickListener { zoom(-1) }
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
+        findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
         markButton.setOnClickListener { mark() }
         exportButton.setOnClickListener { export() }
         status.setOnClickListener { shareLog() }

@@ -36,8 +36,12 @@ class FakeMediaStore : ContentProvider() {
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
         ParcelFileDescriptor.open(files.getValue(uri), ParcelFileDescriptor.parseMode(mode))
 
+    /** One file: its name. The collection: every file's folder and size (the app filters to Download/crops). */
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sort: String?) =
-        MatrixCursor(arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)).apply { addRow(arrayOf(files.getValue(uri).name)) }
+        files[uri]?.let { MatrixCursor(arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)).apply { addRow(arrayOf(it.name)) } }
+            ?: MatrixCursor(arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE)).apply {
+                files.values.forEach { addRow(arrayOf<Any>(it.parentFile!!.relativeTo(root).path + "/", it.length())) }
+            }
 
     override fun getType(uri: Uri): String? = null
     override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int = error("app tried to modify $uri")
