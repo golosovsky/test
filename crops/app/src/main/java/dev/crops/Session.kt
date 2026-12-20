@@ -49,8 +49,6 @@ class Session {
 
     fun selectedClips() = selection.mapNotNull { id -> clips.find { it.id == id } }
 
-    fun clipsTouching(first: Int, last: Int) = clips.filter { it.a <= last && it.b >= first }
-
     private fun toggle(id: Int) {
         if (!selection.remove(id)) selection += id
         if (selection.isEmpty()) multi = false

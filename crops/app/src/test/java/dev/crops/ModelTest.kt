@@ -37,6 +37,21 @@ class ModelTest {
         assertEquals(pts.size, t.tileCount)
     }
 
+    /** Marks are drawn over exactly their frames: zoomed out a mark starts right at the playhead. */
+    @Test fun marksStartAtThePlayheadAtEveryZoomLevel() {
+        val t = Timeline(pts)
+        while (t.zoom(-1)) Unit
+        fun x(p: Pair<Int, Float>) = p.first + p.second.toDouble()
+        do {
+            for (f in pts.indices) {
+                val head = x(t.positionOf(f))
+                assertTrue("level ${t.levelLabel()} frame $f: playhead inside its frame", x(t.edge(f)) <= head && head < x(t.edge(f + 1)))
+                if (!t.perFrame) assertEquals("level ${t.levelLabel()} frame $f", head, x(t.edge(f)), 1e-9)
+            }
+        } while (t.zoom(+1))
+        assertEquals(t.edge(3).first, 3); assertEquals(0f, t.edge(3).second) // one frame per tile: whole tile
+    }
+
     @Test fun zoomLevelsGoFromMinutesToSingleFrames() {
         val t = Timeline(pts)
         assertEquals("1 s", t.levelLabel())

@@ -47,11 +47,22 @@ class Timeline(private val pts: LongArray) {
         else Export.frameAt(pts, tile * stepMs + Math.round(fraction.coerceIn(0f, 1f).toDouble() * stepMs))
 
     /** Where the playhead must sit to show [frame]: tile index and fraction across it. Inverse of [frameAt]. */
-    fun positionOf(frame: Int): Pair<Int, Float> {
-        if (perFrame) return frame to 0.5f
-        val t = Export.ms(pts, frame)
-        val tile = (t / stepMs).toInt()
-        return tile to (t - tile * stepMs).toFloat() / stepMs
+    fun positionOf(frame: Int): Pair<Int, Float> = if (perFrame) frame to 0.5f else at(Export.ms(pts, frame))
+
+    /**
+     * Left edge of [frame] on the strip; frame f spans edge(f)..edge(f + 1), and f = pts.size is the end
+     * of the video. Zoomed out, edge(f) is exactly where the playhead sits on f, so a mark starts at the
+     * white line; at one frame per tile it is the tile's left side.
+     */
+    fun edge(frame: Int): Pair<Int, Float> = when {
+        perFrame -> frame to 0f
+        frame < pts.size -> at(Export.ms(pts, frame))
+        else -> at((pts.last() + Export.frameUs(pts)) / 1000)
+    }
+
+    private fun at(ms: Long): Pair<Int, Float> {
+        val tile = (ms / stepMs).toInt()
+        return tile to (ms - tile * stepMs).toFloat() / stepMs
     }
 
     /** Label for a zoom level, e.g. "1 s per tile". */

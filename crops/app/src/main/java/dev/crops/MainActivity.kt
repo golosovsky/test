@@ -160,6 +160,7 @@ class MainActivity : AppCompatActivity() {
     private fun setUpStrip() {
         strip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         strip.adapter = TileAdapter()
+        strip.addItemDecoration(Marks())
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
             val pad = (r - l) / 2
@@ -395,20 +396,37 @@ class MainActivity : AppCompatActivity() {
                 videoFrameOption(if (!timeline.perFrame && timeline.stepMs >= 2_000) OPTION_CLOSEST_SYNC else OPTION_CLOSEST)
                 listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbnail at ${pts[first]} us", r.throwable) })
             }
-            val inPending = session.pendingIn?.let { it in first..last } == true
-            val touching = session.clipsTouching(first, last)
-            h.label.text = when {
-                inPending -> "IN"
-                touching.isNotEmpty() -> touching.joinToString(",") { "#${it.id}" }
-                timeline.perFrame || timeline.stepMs < 1_000 -> "f$first"
-                else -> fmt(Export.ms(pts, first), withMs = false)
-            }
-            h.itemView.foreground = when {
-                inPending -> getDrawable(R.drawable.tile_pending)
-                touching.isNotEmpty() -> getDrawable(R.drawable.tile_clip)
-                else -> null
-            }
+            h.label.text = if (timeline.perFrame || timeline.stepMs < 1_000) "f$first" else fmt(Export.ms(pts, first), withMs = false)
             h.itemView.setOnClickListener { player.seekTo(Export.ms(pts, first)) }
+        }
+    }
+
+    /**
+     * Clips and the pending IN, drawn over the strip at their exact frames (RecyclerView's own overlay
+     * hook). All tiles are equally wide, so any visible tile gives the x of any strip position.
+     */
+    private inner class Marks : RecyclerView.ItemDecoration() {
+        private val clipMark = getDrawable(R.drawable.mark_clip)!!
+        private val inMark = getDrawable(R.drawable.mark_in)!!
+        private val minWidth = 2 * resources.displayMetrics.density
+        private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE
+            textSize = 11 * resources.displayMetrics.scaledDensity
+            setShadowLayer(3f, 0f, 0f, android.graphics.Color.BLACK)
+        }
+
+        override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
+            val ref = rv.getChildAt(0) ?: return
+            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
+            fun x(p: Pair<Int, Float>) = ref.left + (p.first - refTile + p.second) * ref.width
+            fun draw(a: Int, b: Int, mark: android.graphics.drawable.Drawable, text: String) {
+                val l = x(timeline.edge(a)); val r = maxOf(x(timeline.edge(b + 1)), l + minWidth)
+                if (r < 0 || l > rv.width) return
+                mark.setBounds(l.toInt(), 0, r.toInt(), rv.height); mark.draw(c)
+                c.drawText(text, maxOf(l, 0f) + minWidth, label.textSize + minWidth, label)
+            }
+            for (clip in session.clips) draw(clip.a, clip.b, clipMark, "#${clip.id}")
+            session.pendingIn?.let { draw(it, it, inMark, "IN") }
         }
     }
 
