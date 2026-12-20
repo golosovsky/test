@@ -80,27 +80,35 @@ object Export {
 
     /**
      * One FFmpeg run for any number of clips: each clip is its own trimmed input of the same file, the
-     * concat filter joins them in pick order, and a single encoder writes the result. No temp files,
-     * and A/V sync is exact at every join (nothing is re-muxed).
+     * concat filter joins them in pick order, and a single encoder writes the result. A/V sync is exact
+     * at every join (no intermediate parts).
      *
      * YouTube recommended upload settings (SDR 1080p): H.264 High, AAC-LC 48 kHz stereo 384 kbps,
      * moov atom first, 8 Mbps up to 30 fps / 12 Mbps above, never upscaled.
      * hardware = MediaCodec decode + encode; otherwise software decode + libx264 (fallback).
      */
-    /**
-     * The export as FFmpeg runs, in order. Camera files carry a rotation flag (portrait = -90°) that the
-     * concat filter drops, so a rotated source is encoded to [tmp] and then stream-copied (no re-encode)
-     * to [out] with the flag restored by -display_rotation. Unrotated sources go straight to [out].
-     */
-    fun exportCommands(url: String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, tmp: String) =
-        if (probe.rotation == 0) listOf(encodeArgs(url, probe, clips, hardware, out))
-        else listOf(
-            encodeArgs(url, probe, clips, hardware, tmp, faststart = false),
-            listOf("-y", "-hide_banner", "-display_rotation:v:0", "${probe.rotation}", "-i", tmp,
-                "-map", "0", "-c", "copy", "-movflags", "+faststart", out),
-        )
+    /** FFmpeg runs, in order, and the finished file they leave in the scratch folder. */
+    class Job(val commands: List<List<String>>, val result: String)
 
-    fun encodeArgs(url: String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true): List<String> {
+    /**
+     * The export as FFmpeg runs. Every output is inside [scratchDir] (the app's private cache): FFmpeg
+     * never writes to shared storage. The finished file is then copied out by [Publish] as a new file.
+     * Camera files carry a rotation flag (portrait = -90°) that the concat filter drops, so a rotated
+     * source is encoded and then stream-copied (no re-encode) with the flag restored by -display_rotation.
+     * [input] gives a fresh read-only URL of the source for each FFmpeg input (see Engine.input).
+     */
+    fun exportJob(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, scratchDir: String): Job {
+        val encoded = "$scratchDir/encoded.mp4"
+        if (probe.rotation == 0) return Job(listOf(encodeArgs(input, probe, clips, hardware, encoded)), encoded)
+        val final = "$scratchDir/final.mp4"
+        return Job(listOf(
+            encodeArgs(input, probe, clips, hardware, encoded, faststart = false),
+            listOf("-y", "-hide_banner", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
+                "-map", "0", "-c", "copy", "-movflags", "+faststart", final),
+        ), final)
+    }
+
+    fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true): List<String> {
         val pts = probe.pts; val shortSide = probe.shortSide; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
         val fps = probe.fps
         val high = fps > 31
@@ -117,7 +125,7 @@ object Export {
             // Camera files are landscape-coded with a rotation flag. Don't rotate pixels: no per-frame
             // transpose, and for 1080p sources the scale is a no-op, so MediaCodec decode feeds MediaCodec
             // encode directly. The flag is put back on the output (see exportCommands).
-            args += listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", url)
+            args += listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", input())
         }
         val a = if (hasAudio) 1 else 0
         val graph = clips.indices.joinToString("") { i -> "[$i:v:0]" + if (hasAudio) "[$i:a:0]" else "" } +

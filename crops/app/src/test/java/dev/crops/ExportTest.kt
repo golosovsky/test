@@ -31,7 +31,7 @@ class ExportTest {
             assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
             engine = DesktopEngine(DesktopEngine.ffDir)
             val v = DesktopEngine.video
-            probe = Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(v)), engine.ffprobe(Export.probeFramesArgs(v)))!!
+            probe = Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(engine.once(v))), engine.ffprobe(Export.probeFramesArgs(engine.once(v))))!!
             source = gray(v)
             println("source: ${probe.pts.size} frames, %.3f fps, short side ${probe.shortSide}, ${probe.hwDecoder}, audio=${probe.hasAudio}".format(probe.fps))
         }
@@ -70,9 +70,13 @@ class ExportTest {
             times.zipWithNext { x, y -> assertTrue("gap %.4f..%.4f".format(x, y), y - x in 0.030..0.037) }
         }
 
-        fun encode(clips: List<IntRange>, out: File) =
-            Export.exportCommands(DesktopEngine.video, probe, clips, hardware = false, out = out.path, tmp = "${out.path}.tmp.mp4")
-                .forEach { engine.run("ffmpeg", it) }
+        /** Run the app's export job (software path) and move its result to [out]. */
+        fun encode(clips: List<IntRange>, out: File) {
+            val scratch = File(work, "scratch").apply { deleteRecursively(); mkdirs() }
+            val job = Export.exportJob({ engine.once(DesktopEngine.video) }, probe, clips, hardware = false, scratchDir = scratch.path)
+            job.commands.forEach { engine.run("ffmpeg", it) }
+            out.delete(); check(File(job.result).renameTo(out))
+        }
     }
 
     @Test fun probeReadsTheCameraFile() {
@@ -136,12 +140,30 @@ class ExportTest {
 
     /** Hardware path (phone only): MediaCodec decode + encode with the flags the app relies on. */
     @Test fun hardwareCommandLine() {
-        val cmds = Export.exportCommands("saf:1.mp4", probe, listOf(10..20, 40..45), hardware = true, out = "o.mp4", tmp = "t.mp4")
+        var n = 0
+        val job = Export.exportJob({ "saf:${++n}.mp4" }, probe, listOf(10..20, 40..45), hardware = true, scratchDir = "/cache/export")
+        val cmds = job.commands
         val line = cmds[0].joinToString(" ")
         println(line); println(cmds[1].joinToString(" "))
-        assertEquals("-y -hide_banner -display_rotation:v:0 -90 -i t.mp4 -map 0 -c copy -movflags +faststart o.mp4", cmds[1].joinToString(" "))
+        assertEquals("-y -hide_banner -display_rotation:v:0 -90 -i /cache/export/encoded.mp4 -map 0 -c copy -movflags +faststart /cache/export/final.mp4", cmds[1].joinToString(" "))
+        assertEquals("/cache/export/final.mp4", job.result)
         assertTrue(line.startsWith("-y -hide_banner -c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss "))
+        assertTrue("one fresh input per clip", line.contains("-i saf:1.mp4") && line.contains("-i saf:2.mp4"))
         listOf("-c:v h264_mediacodec", "-profile:v high", "-bitrate_mode vbr", "-b:v 8000000", "-g 30", "format=nv12",
             "concat=n=2:v=1:a=1", "-c:a aac -b:a 384k -ar 48000 -ac 2").forEach { assertTrue(it, line.contains(it)) }
+    }
+
+    /** FFmpeg writes only into the scratch folder, whatever the clips, path or rotation. */
+    @Test fun ffmpegOnlyWritesToScratch() {
+        for (rot in listOf(0, -90)) for (hw in listOf(true, false)) {
+            val p = Export.Probe(probe.pts, 1080, "hevc_mediacodec", true, rot)
+            val job = Export.exportJob({ "saf:x.mp4" }, p, listOf(0..5, 9..9, 3..7), hw, "/data/cache/export")
+            assertTrue(job.result.startsWith("/data/cache/export/"))
+            for (c in job.commands) {
+                assertTrue("output ${c.last()}", c.last().startsWith("/data/cache/export/"))
+                // every other path-like argument is an input
+                c.dropLast(1).filter { it.startsWith("/") }.forEach { assertEquals("-i", c[c.indexOf(it) - 1]) }
+            }
+        }
     }
 }

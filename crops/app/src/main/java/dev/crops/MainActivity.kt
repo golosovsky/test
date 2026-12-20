@@ -60,6 +60,8 @@ class MainActivity : AppCompatActivity() {
     internal var timeline = Timeline(LongArray(0))
     internal var session = Session()
     internal var exporting = false
+    /** Last thing that went wrong; stays on the status line until the next success. */
+    internal var problem: String? = null
     internal var lastExport: File? = null
     private val pts get() = probe?.pts ?: LongArray(0)
 
@@ -112,7 +114,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun open(u: Uri) {
         uri = u
-        probe = null; timeline = Timeline(LongArray(0)); session = Session()
+        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.')?.replace(Regex("[^\\w.-]+"), "_")
@@ -120,13 +122,19 @@ class MainActivity : AppCompatActivity() {
         player.setMediaItem(MediaItem.fromUri(u))
         player.prepare()
         status.text = getString(R.string.probing)
-        thread {
-            val url = engine.input(this, u)
-            val p = Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(url)), engine.ffprobe(Export.probeFramesArgs(url)))
+        thread(name = "probe") {
+            // A fresh input URL for each run: FFmpegKit's SAF ids are single-use.
+            val p = runCatching {
+                Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(engine.input(this, u))),
+                    engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
+            }.getOrNull()
             runOnUiThread {
+                if (uri != u) return@runOnUiThread
                 probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
-                if (p == null) status.text = getString(R.string.failed_probe) else { refresh(); centerOn(currentFrame()) }
+                if (p == null) problem = getString(R.string.failed_probe)
+                refresh()
+                if (p != null) centerOn(currentFrame())
             }
         }
     }
@@ -255,6 +263,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPosition() {
         if (exporting) return
         status.text = when {
+            problem != null -> problem
             uri == null -> getString(R.string.hint_open)
             pts.isEmpty() -> getString(R.string.probing)
             else -> currentFrame().let { f ->
@@ -272,6 +281,7 @@ class MainActivity : AppCompatActivity() {
         val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "crops").apply { mkdirs() }
         val stamp = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
         val out = File(dir, Export.fileName(baseName, stamp, chosen.map { it.id }))
+        problem = null
         val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
         exporting = true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -281,17 +291,18 @@ class MainActivity : AppCompatActivity() {
         refresh()
         thread {
             val started = System.currentTimeMillis()
-            val url = engine.input(this, src)
             val onProgress = { ms: Long -> runOnUiThread { progress.setProgressCompat((ms * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
-            // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
-            val tmp = File(cacheDir, "export.mp4")
+            // FFmpeg only writes into the app's private cache; the result is then copied out as a new file.
+            val scratch = File(cacheDir, "export").apply { deleteRecursively(); mkdirs() }
             val ok = runCatching {
-                listOf(true, false).any { hw ->
-                    Export.exportCommands(url, p, chosen.map { it.frames }, hw, out.path, tmp.path).all { engine.ffmpeg(it, onProgress) }
+                // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
+                val result = listOf(true, false).firstNotNullOfOrNull { hw ->
+                    val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path)
+                    File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
                 }
+                result != null && run { java.nio.file.Files.copy(result.toPath(), out.toPath()); true } // throws if out exists
             }.getOrDefault(false)
-            tmp.delete()
-            if (!ok) out.delete()
+            scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0
             runOnUiThread {
                 exporting = false
@@ -300,6 +311,7 @@ class MainActivity : AppCompatActivity() {
                 progress.visibility = View.GONE
                 refresh()
                 val msg = if (ok) getString(R.string.saved, "Download/crops/${out.name}", secs) else getString(R.string.failed)
+                problem = msg.takeIf { !ok }
                 status.text = msg
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }

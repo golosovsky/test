@@ -12,7 +12,10 @@ import com.antonkarpenko.ffmpegkit.ReturnCode
  * In tests: a desktop FFmpeg 9.1 binary, so UI tests run the very same command lines end to end.
  */
 interface Engine {
-    /** Turn a picked document into something FFmpeg can open. */
+    /**
+     * A read-only URL for the picked document, good for ONE FFmpeg input: FFmpegKit forgets a SAF id
+     * once FFmpeg closes it. Ask again for every -i and every run. (The test engine enforces this.)
+     */
     fun input(context: Context, uri: Uri): String
     fun ffprobe(args: List<String>): String
     fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean
