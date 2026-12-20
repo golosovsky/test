@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Crops</string>
+    <string name="open">Open</string>
+    <string name="set_in">Set IN</string>
+    <string name="set_out">Set OUT (IN %1$s)</string>
+    <string name="export">Export</string>
+    <string name="export_n">Export %1$d joined</string>
+    <string name="probing">Reading video…</string>
+    <string name="hint_open">Open a video to start.</string>
+    <string name="zoom_label">1 tile = %1$s s · length %2$s · pinch the strip to zoom · tap a tile to jump · long-press a clip to multi-select</string>
+    <string name="exporting">Exporting %1$s…</string>
+    <string name="saved">Saved %1$s (%2$.1f s)</string>
+    <string name="failed">Export failed. Check logcat tag \"crops\".</string>
+</resources>
