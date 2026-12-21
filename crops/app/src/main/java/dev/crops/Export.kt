@@ -54,7 +54,7 @@ object Export {
     fun firstFrameFrom(pts: LongArray, timeMs: Long) = countBelow(pts, timeMs * 1000).coerceAtMost(pts.size - 1)
 
     /** How many frames are before [us] (pts is sorted and distinct). */
-    private fun countBelow(pts: LongArray, us: Long) = pts.binarySearch(us).let { if (it >= 0) it else -it - 1 }
+    internal fun countBelow(pts: LongArray, us: Long) = pts.binarySearch(us).let { if (it >= 0) it else -it - 1 }
 
     fun frameUs(pts: LongArray) = if (pts.size > 1) (pts.last() - pts.first()) / (pts.size - 1) else 33_333L
 

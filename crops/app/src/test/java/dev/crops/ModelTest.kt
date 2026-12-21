@@ -35,6 +35,17 @@ class ModelTest {
         }
     }
 
+    @Test fun lanePositionsRoundTripTime() {
+        val t = Timeline(pts)
+        for (l in Timeline.LEVELS.indices) {
+            t.zoomTo(l)
+            for (ms in listOf(0.0, 12.5, 1001.0, 2345.6, pts.last() / 1000.0)) {
+                val pos = t.posAtMs(ms)
+                assertEquals("level $l at $ms ms", ms, t.msAt(pos.toInt(), (pos - pos.toInt()).toFloat()), 0.05)
+            }
+        }
+    }
+
     @Test fun playerPositionsMapToFrames() {
         for (i in pts.indices) {
             assertEquals(i, Export.frameAt(pts, Export.ms(pts, i)))

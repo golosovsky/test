@@ -56,6 +56,14 @@ class Timeline(private val pts: LongArray) {
         if (perFrame) pts[tile.coerceIn(0, pts.lastIndex)] / 1000.0 + fraction * Export.frameUs(pts) / 1000.0
         else (tile + fraction.toDouble()) * stepMs
 
+    /** Inverse of [msAt]: the strip position (tile + fraction) of video time [ms], so drawings can be pinned to time. */
+    fun posAtMs(ms: Double): Double =
+        if (!perFrame) ms / stepMs
+        else {
+            val f = (Export.countBelow(pts, (ms * 1000).toLong() + 1) - 1).coerceIn(0, pts.lastIndex)
+            f + ((ms - pts[f] / 1000.0) / (Export.frameUs(pts) / 1000.0)).coerceIn(0.0, 0.999)
+        }
+
     /** Where the playhead must sit to show [frame]: tile index and fraction across it. Inverse of [frameAt]. */
     fun positionOf(frame: Int): Pair<Int, Float> = if (perFrame) frame to 0.5f else at(Export.ms(pts, frame))
 
