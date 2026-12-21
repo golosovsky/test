@@ -81,6 +81,27 @@
         android:fontFeatureSettings="tnum"
         android:textAppearance="?attr/textAppearanceBodySmall" />
 
+    <!-- Studio's two steps, only in its tab: pick clips, then arrange them. -->
+    <com.google.android.material.tabs.TabLayout
+        android:id="@+id/studio_steps"
+        android:layout_width="match_parent"
+        android:layout_height="40dp"
+        android:background="@android:color/transparent"
+        android:visibility="gone"
+        app:tabGravity="fill"
+        app:tabMode="fixed">
+
+        <com.google.android.material.tabs.TabItem
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/studio_select" />
+
+        <com.google.android.material.tabs.TabItem
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="@string/studio_edit" />
+    </com.google.android.material.tabs.TabLayout>
+
     <!-- Below the player: the editor, or the Viewing room / Logs list in the same space (same height, no jump). -->
     <FrameLayout
         android:layout_width="match_parent"
@@ -209,6 +230,49 @@
             android:clipToPadding="false"
             android:paddingVertical="4dp"
             android:visibility="gone" />
+
+        <!-- Studio, step 2: the timeline of the new video (its rows scroll), the zoom ring and play. -->
+        <LinearLayout
+            android:id="@+id/studio_panel"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:orientation="vertical"
+            android:visibility="gone">
+
+            <dev.crops.StudioTimeline
+                android:id="@+id/studio_timeline"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:contentDescription="@string/studio_timeline" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingHorizontal="8dp">
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/studio_play"
+                    style="?attr/materialIconButtonFilledStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:contentDescription="@string/play"
+                    app:icon="@drawable/ic_play"
+                    app:iconSize="26dp" />
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/studio_zoom"
+                    android:layout_width="0dp"
+                    android:layout_height="36dp"
+                    android:layout_marginStart="8dp"
+                    android:layout_weight="1"
+                    android:clipToPadding="false"
+                    android:contentDescription="@string/zoom"
+                    android:scrollbars="none" />
+            </LinearLayout>
+        </LinearLayout>
 
         <!-- Compress tab: the presets, then the compressed videos. -->
         <androidx.recyclerview.widget.RecyclerView

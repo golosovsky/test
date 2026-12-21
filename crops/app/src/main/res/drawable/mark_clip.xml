@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- A clip on the scrub strip: drawn from the start of its IN frame to the end of its OUT frame. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#7740C4FF" />
-</shape>
