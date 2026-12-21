@@ -27,7 +27,10 @@
     <string name="studio_black">black</string>
     <string name="studio_mixing">mixing sound…</string>
     <string name="studio_no_sound">Sound mix failed: playing silently. Details in the Logs tab.</string>
-    <string name="studio_timeline">Studio timeline: drag sideways to scrub, up or down for more clips</string>
+    <string name="studio_source">f%1$d of the original · %2$s</string>
+    <string name="discard">Discard</string>
+    <string name="apply">Apply</string>
+    <string name="studio_timeline">Studio timeline: drag sideways to scrub, up or down for more clips; long-press a clip to move it, double-tap to trim it</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
     <string name="tab_compress">Compress</string>

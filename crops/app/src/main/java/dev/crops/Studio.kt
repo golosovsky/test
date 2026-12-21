@@ -206,30 +206,30 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         return args + listOf("-filter_complex", graph.toString(), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
     }
 
-    /**
-     * Cut the mix into one WAV per run, sample-exact, so each run plays with its own complete sound file. (Clipping one
-     * long file at every cut would not be: ExoPlayer clips PCM only to whole buffers of up to 100 ms.)
-     */
-    fun splitMix(pcm: InputStream, dir: File): List<File> = runs().mapIndexed { i, r ->
-        val bytes = (sample(r.to) - sample(r.from)) * FRAME_BYTES
-        File(dir, "$i.wav").apply {
-            outputStream().buffered(1 shl 16).use { out ->
-                out.write(wavHeader(bytes))
-                val buf = ByteArray(1 shl 16); var left = bytes
-                while (left > 0) {
-                    val n = pcm.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
-                    check(n > 0) { "the mix ended $left bytes early in run $i" }
-                    out.write(buf, 0, n); left -= n
-                }
-            }
-        }
-    }
-
     companion object {
         const val RATE = 48_000
         const val FRAME_BYTES = 4 // stereo, 16-bit
 
         fun sample(us: Long) = Math.round(us * RATE / 1e6)
+
+        /**
+         * Cut the mix into one WAV per run, sample-exact, so each run plays with its own complete sound file. (Clipping one
+         * long file at every cut would not be: ExoPlayer clips PCM only to whole buffers of up to 100 ms.)
+         */
+        fun splitMix(runs: List<Run>, pcm: InputStream, dir: File): List<File> = runs.mapIndexed { i, r ->
+            val bytes = (sample(r.to) - sample(r.from)) * FRAME_BYTES
+            File(dir, "$i.wav").apply {
+                outputStream().buffered(1 shl 16).use { out ->
+                    out.write(wavHeader(bytes))
+                    val buf = ByteArray(1 shl 16); var left = bytes
+                    while (left > 0) {
+                        val n = pcm.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
+                        check(n > 0) { "the mix ended $left bytes early in run $i" }
+                        out.write(buf, 0, n); left -= n
+                    }
+                }
+            }
+        }
 
         private fun wavHeader(bytes: Long): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt((36 + bytes).toInt()).put("WAVEfmt ".toByteArray()).putInt(16)

@@ -4,7 +4,9 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.os.SystemClock
 import android.util.AttributeSet
+import android.util.Log
 import android.view.GestureDetector
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -16,9 +18,11 @@ import kotlin.math.roundToInt
 
 /**
  * The Studio timeline: a time ruler, one row per block (video bar over audio bar with its waveform, in the clip's
- * colour), and the white line in the centre through all of it. Dragging sideways scrubs, up and down scrolls the rows.
- * Gestures, flings and pinches are Android's (GestureDetector, OverScroller, ScaleGestureDetector); only what is on
- * screen is drawn, so 20 rows cost what the visible ones do.
+ * colour), and the white line in the centre through all of it. Each row starts with an eye and a speaker: tap to hide its
+ * picture or mute its sound. Dragging sideways scrubs, up and down scrolls the rows; a tap selects a pair; a long press
+ * picks it up to move along the timeline or to another row; a double tap opens it for trimming, with a handle on each end
+ * of its picture and its sound. Taps, drags, flings and pinches are recognised by Android (GestureDetector, OverScroller,
+ * ScaleGestureDetector); only what is on screen is drawn, so 20 rows cost what the visible ones do.
  */
 class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, attrs) {
 
@@ -26,11 +30,25 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     var onScrubStart: () -> Unit = {}
     var onScrub: (Long) -> Unit = {}
     var onScrubEnd: () -> Unit = {}
-    /** A pinch asks for one zoom step. */
-    var onPinch: (Int) -> Unit = {}
+    /** A pinch zooms by this factor. */
+    var onPinch: (Float) -> Unit = {}
+
+    /** The timeline changed: a line for the log saying how. */
+    var onEdited: (String) -> Unit = {}
+    /** While a handle is dragged: the source time (µs) at it, then null when the finger lifts. */
+    var onHandle: (Long?) -> Unit = {}
+    /** A pair was picked up. */
+    var onPickUp: () -> Unit = {}
+    /** Trimming began or ended. */
+    var onTrimming: (Boolean) -> Unit = {}
 
     var studio: Studio? = null
-        set(v) { field = v; follow?.cancel(); rowScroll = 0; shown = -1; invalidate() }
+        set(v) { field = v; follow?.cancel(); rowScroll = 0; shown = -1; selected = null; if (trimming != null) { trimming = null; onTrimming(false) }; invalidate() }
+    /** The selected pair, and the one open for trimming. */
+    var selected: Int? = null
+        private set
+    var trimming: Int? = null
+        private set
     var wave: Wave? = null
         set(v) { field = v; invalidate() }
     /** Timeline time under the white line. */
@@ -47,13 +65,29 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     /** One block: 18 dp of video and 20 dp of audio, tall enough together for a finger. */
     val rowHeight = (44 * d).toInt()
     private val barGap = 1 * d
-    private val videoHeight = 18 * d
+    /** How much taller the row being trimmed is. */
+    val trimExtra = (44 * d).toInt()
+    /** The eye and speaker column. */
+    val gutter = (72 * d).toInt()
 
-    private fun maxRowScroll() = ((studio?.blocks?.size ?: 0) * rowHeight + rulerHeight - height).coerceAtLeast(0)
+    private fun trimRow() = trimming?.let { id -> studio?.blocks?.indexOfFirst { it.id == id } } ?: -1
+    /** A row's top within the rows, before scrolling. */
+    private fun rowTop(i: Int) = i * rowHeight + if (trimRow() in 0 until i) trimExtra else 0
+    private fun rowHeight(i: Int) = rowHeight + if (i == trimRow()) trimExtra else 0
+    private fun maxRowScroll() = (rowTop(studio?.blocks?.size ?: 0) + rulerHeight - height).coerceAtLeast(0)
+    /** The row at screen [y], or the nearest one. */
+    private fun rowAt(y: Float): Int {
+        val inRows = y - rulerHeight + rowScroll; val n = studio?.blocks?.size ?: 0
+        return (0 until n).lastOrNull { rowTop(it) <= inRows } ?: 0
+    }
+    /** Where a row is on screen, top and bottom. */
+    internal fun rowOnScreen(i: Int) = (rulerHeight + rowTop(i) - rowScroll).toFloat().let { it to it + rowHeight(i) }
+    /** Where picture turns into sound within a row. */
+    private fun split(i: Int) = d + (rowHeight(i) - 4 * d) * 0.46f
 
     fun show(us: Long) {
         val t = us.coerceIn(0, studio?.length ?: 0)
-        if (t != position) { position = t; invalidate(); followClip() }
+        if (t != position) { position = t; invalidate(); if (drag != Drag.MOVE && drag != Drag.TRIM) followClip() }
     }
 
     private var shown = -1
@@ -65,7 +99,8 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
         val id = s.runs()[s.runIndexAt(position)].block?.id ?: return
         if (id == shown) return
         shown = id
-        val top = s.blocks.indexOfFirst { it.id == id } * rowHeight
+        val row = s.blocks.indexOfFirst { it.id == id }
+        val top = rowTop(row); val rowHeight = rowHeight(row)
         val space = height - rulerHeight
         if (space <= 0) return
         val to = when { top < rowScroll -> top; top + rowHeight > rowScroll + space -> top + rowHeight - space; else -> return }
@@ -75,7 +110,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
 
     // ---- touch --------------------------------------------------------------------------------------
 
-    private enum class Drag { NONE, SCRUB, ROWS }
+    private enum class Drag { NONE, SCRUB, ROWS, MOVE, TRIM }
     private var drag = Drag.NONE
     private val fling = OverScroller(context)
     private var flingX = 0
@@ -102,12 +137,21 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     }
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
-        override fun onDown(e: MotionEvent): Boolean {
-            follow?.cancel()
-            if (!fling.isFinished) { fling.forceFinished(true); endDrag() }
+        override fun onDown(e: MotionEvent) = true
+        override fun onSingleTapUp(e: MotionEvent): Boolean {
+            if (toggled(e)) return true
+            val b = blockAt(e.x, e.y)
+            if (b?.id != selected) { selected = b?.id; if (b != null) haptics.play(Feel.RIDGE); invalidate(); Log.i(TAG, "studio select ${b?.let { "#${it.id}" } ?: "nothing"}") }
             return true
         }
+        override fun onDoubleTap(e: MotionEvent): Boolean {
+            if (toggled(e)) return true
+            blockAt(e.x, e.y)?.let { startTrim(it.id) }
+            return true
+        }
+        override fun onLongPress(e: MotionEvent) { blockAt(e.x, e.y)?.let { pickUp(it, e) } }
         override fun onScroll(e1: MotionEvent?, e2: MotionEvent, dx: Float, dy: Float): Boolean {
+            if (drag == Drag.MOVE) return true
             if (drag == Drag.NONE) { // the first movement decides; the drag then keeps to it
                 drag = if (abs(dx) >= abs(dy)) Drag.SCRUB else Drag.ROWS
                 if (drag == Drag.SCRUB) { exact = position.toDouble(); onScrubStart() } else exactRow = rowScroll.toFloat()
@@ -124,22 +168,208 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
             postInvalidateOnAnimation()
             return true
         }
-    }).apply { setIsLongpressEnabled(false) }
-
-    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-        private var acc = 1f
-        override fun onScaleBegin(s: ScaleGestureDetector): Boolean { acc = 1f; return true }
-        override fun onScale(s: ScaleGestureDetector): Boolean { // the same steps as on the Crops strip
-            acc *= s.scaleFactor
-            if (acc > 1.35f) { onPinch(+1); acc = 1f } else if (acc < 0.74f) { onPinch(-1); acc = 1f }
-            return true
-        }
     })
 
-    @android.annotation.SuppressLint("ClickableViewAccessibility") // nothing to click yet
+    // ---- editing --------------------------------------------------------------------------------------
+
+    internal val haptics = Haptics(this)
+    private val slop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    private val reach = 14 * d
+    private fun timeAt(x: Float) = position + ((x - width / 2f) / scale).toLong()
+    /** How close edges catch: the same distance on screen at every zoom. */
+    private val catchUs get() = (9 * d / scale).toLong()
+
+    /** The pair under a finger, a little around it included. */
+    private fun blockAt(x: Float, y: Float): Studio.Block? {
+        val s = studio ?: return null
+        if (x < gutter || y < rulerHeight || s.blocks.isEmpty()) return null
+        val i = rowAt(y); val b = s.blocks[i]
+        return b.takeIf { y < rowOnScreen(i).second && x >= xOf(s.start(b)) - reach && x <= xOf(s.end(b)) + reach }
+    }
+
+    /** A tap on a row's eye or speaker. */
+    private fun toggled(e: MotionEvent): Boolean {
+        val s = studio ?: return false
+        if (e.x >= gutter || e.y < rulerHeight || s.blocks.isEmpty()) return false
+        val i = rowAt(e.y); val b = s.blocks[i]
+        if (e.y >= rowOnScreen(i).second) return false
+        val eye = e.x < gutter / 2
+        if (eye) s.toggleVideo(b.id) else s.toggleAudio(b.id)
+        haptics.play(Feel.DETENT)
+        invalidate()
+        val now = s.block(b.id)
+        onEdited("#${b.id} " + if (eye) (if (now.seen) "picture shown" else "picture hidden") else if (now.heard) "sound on" else "sound muted")
+        return true
+    }
+
+    // One drag of a pair or a handle. Both follow the finger's time, so they keep up while the timeline scrolls under it.
+    private var held = 0                       // clip id
+    private var grip: Studio.Edge? = null      // the handle, when trimming
+    private var grab = 0L                      // finger time minus the thing's time
+    private var downX = 0f; private var downY = 0f; private var fingerX = 0f; private var fingerY = 0f
+    private var moved = false
+    private var caught: Long? = null
+    private var walled = false
+    private var startedAs = ""
+
+    private fun describe(b: Studio.Block) = studio!!.run { "row ${blocks.indexOf(b) + 1}, picture ${videoFrom(b) / 1000}..${videoTo(b) / 1000} ms (f${b.video.first}..f${b.video.last}), sound ${audioFrom(b) / 1000}..${audioTo(b) / 1000} ms" }
+
+    private fun pickUp(b: Studio.Block, e: MotionEvent) {
+        selected = b.id
+        hold(Drag.MOVE, b, e.x, e.y)
+        grab = timeAt(e.x) - b.offset
+        haptics.play(Feel.GRAB)
+        onPickUp()
+        parent?.requestDisallowInterceptTouchEvent(true)
+        invalidate()
+    }
+
+    private fun hold(what: Drag, b: Studio.Block, x: Float, y: Float) {
+        drag = what; held = b.id; downX = x; downY = y; fingerX = x; fingerY = y; moved = false; caught = null; walled = true; startedAs = describe(b)
+    }
+
+    /** The finger is at [x], [y]: bring the pair or the handle there. */
+    private fun follow(x: Float, y: Float) {
+        fingerX = x; fingerY = y
+        if (!moved) {
+            if (abs(x - downX) < slop && abs(y - downY) < slop) return
+            moved = true; walled = false; scrolledAt = SystemClock.uptimeMillis(); postOnAnimation(edgeScroll)
+        }
+        val s = studio ?: return
+        val was = s.block(held)
+        val now: Long?; val wall: Boolean
+        if (drag == Drag.MOVE) {
+            now = s.place(held, timeAt(x) - grab, position, catchUs)
+            wall = s.start(s.block(held)) == 0L
+            val row = rowAt(y)
+            if (row != s.blocks.indexOfFirst { it.id == held }) { s.toRow(held, row); haptics.play(Feel.DETENT) }
+        } else {
+            val g = grip!!
+            now = s.trim(held, g, timeAt(x) - grab, position, catchUs)
+            val b = s.block(held)
+            wall = s.atWall(b, g)
+            if (b.video != was.video && now == null) tick()
+            onHandle(when (g) { Studio.Edge.VIDEO_IN -> s.pts[b.video.first]; Studio.Edge.VIDEO_OUT -> s.pts[b.video.last]; Studio.Edge.AUDIO_IN -> b.audioFrom; Studio.Edge.AUDIO_OUT -> b.audioTo })
+        }
+        if (wall && !walled) haptics.play(Feel.STOP) else if (now != null && now != caught) haptics.play(Feel.DETENT)
+        caught = now; walled = wall
+        invalidate()
+    }
+
+    private var tickedAt = 0L
+    private fun tick() { val t = SystemClock.uptimeMillis(); if (t - tickedAt >= 12) { tickedAt = t; haptics.play(Feel.RIDGE) } }
+
+    /** Holding a pair or a handle near the side scrolls the timeline, near the top or bottom the rows; faster further out. */
+    private var scrolledAt = 0L
+    private val edgeScroll = object : Runnable {
+        override fun run() {
+            if (drag != Drag.MOVE && drag != Drag.TRIM) return
+            val t = SystemClock.uptimeMillis(); val dt = (t - scrolledAt).coerceAtMost(50); scrolledAt = t
+            val zone = 44 * d
+            fun push(at: Float, from: Float, to: Float) = when { at < from + zone -> maxOf(-1f, (at - from - zone) / zone); at > to - zone -> minOf(1f, (at - to + zone) / zone); else -> 0f }
+            val px = push(fingerX, gutter.toFloat(), width.toFloat()) * 900 * d * dt / 1000
+            val py = if (drag == Drag.MOVE) push(fingerY, rulerHeight.toFloat(), height.toFloat()) * 400 * d * dt / 1000 else 0f
+            val at = position; val row = rowScroll
+            if (px != 0f) show(position + (px / scale).toLong())
+            if (py != 0f) { scrollRows((rowScroll + py).roundToInt()) }
+            if (position != at || rowScroll != row) follow(fingerX, fingerY)
+            postOnAnimation(this)
+        }
+    }
+
+    private fun letGo() {
+        val was = drag; val s = studio ?: return
+        drag = Drag.NONE; grip = null
+        removeCallbacks(edgeScroll)
+        if (moved) { // everything shifts right if a trim reached before 0; the picture under the white line stays put
+            val shift = s.settle()
+            position = (position + shift).coerceIn(0, s.length)
+            onEdited("#$held ${if (was == Drag.MOVE) "moved" else "trimmed"} from $startedAs to ${describe(s.block(held))}" + if (shift > 0) ", all ${shift / 1000} ms later" else "")
+        }
+        if (was == Drag.TRIM) onHandle(null)
+        rowScroll = rowScroll.coerceIn(0, maxRowScroll())
+        invalidate()
+    }
+
+    private var before = emptyList<Studio.Block>()
+    private var beforeAt = 0L
+
+    private fun startTrim(id: Int) {
+        if (trimming == id) return
+        if (trimming != null) endTrim(true)
+        val s = studio ?: return
+        before = s.blocks; beforeAt = position
+        selected = id; trimming = id
+        haptics.play(Feel.GRAB)
+        val i = trimRow(); val space = height - rulerHeight // the taller row stays in sight
+        scrollRows(rowScroll.coerceIn(minOf(rowTop(i) + rowHeight(i) - space, rowTop(i)), rowTop(i)))
+        Log.i(TAG, "studio trim #$id: ${describe(s.block(id))}")
+        onTrimming(true)
+        invalidate()
+    }
+
+    /** Leave trimming, keeping what was done ([apply]) or going back to how it was. */
+    fun endTrim(apply: Boolean) {
+        val id = trimming ?: return; val s = studio ?: return
+        trimming = null
+        val changed = s.blocks != before
+        if (!apply && changed) { s.restore(before); position = beforeAt.coerceIn(0, s.length) }
+        rowScroll = rowScroll.coerceIn(0, maxRowScroll())
+        haptics.play(Feel.DETENT)
+        onTrimming(false)
+        invalidate()
+        Log.i(TAG, "studio trim #$id ${if (apply) "applied" else "discarded"}${if (changed) "" else ", nothing changed"}")
+        if (!apply && changed) onEdited("#$id trim undone")
+    }
+
+    /** The handle a finger at [x], [y] takes: the nearest end of the bar it is on. */
+    private fun gripAt(x: Float, y: Float): Studio.Edge? {
+        val s = studio ?: return null
+        val i = trimRow()
+        if (i < 0 || x < gutter) return null
+        val (top, bottom) = rowOnScreen(i)
+        if (y < maxOf(top, rulerHeight.toFloat()) || y >= bottom) return null
+        val b = s.blocks[i]; val video = y < top + split(i)
+        val (l, r) = if (video) Studio.Edge.VIDEO_IN to Studio.Edge.VIDEO_OUT else Studio.Edge.AUDIO_IN to Studio.Edge.AUDIO_OUT
+        val xl = xOf(s.edge(b, l)); val xr = xOf(s.edge(b, r))
+        val e = if (x < (xl + xr) / 2) l else r
+        return e.takeIf { abs(x - if (e == l) xl else xr) <= 28 * d }
+    }
+
+    private val pinch = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+        override fun onScale(s: ScaleGestureDetector): Boolean { onPinch(s.scaleFactor); return true }
+    }).apply { isQuickScaleEnabled = false } // double-tap is for trimming
+
+    @android.annotation.SuppressLint("ClickableViewAccessibility") // taps go through GestureDetector
     override fun onTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) {
+            follow?.cancel()
+            if (!fling.isFinished) { fling.forceFinished(true); endDrag() }
+            grip = gripAt(e.x, e.y)
+            // Only pairs can be picked up: elsewhere, resting before a drag still scrubs.
+            gestures.setIsLongpressEnabled(trimming == null && blockAt(e.x, e.y) != null)
+        }
+        if (drag == Drag.MOVE || drag == Drag.TRIM) {
+            when (e.actionMasked) { MotionEvent.ACTION_MOVE -> follow(e.x, e.y); MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> letGo() }
+            return true
+        }
+        val g = grip
+        if (g != null && e.pointerCount == 1) { // a handle: no other gesture starts on it
+            when (e.actionMasked) {
+                MotionEvent.ACTION_DOWN -> { downX = e.x; downY = e.y }
+                MotionEvent.ACTION_MOVE -> if (abs(e.x - downX) >= slop) studio!!.let { s ->
+                    val b = s.block(trimming!!)
+                    grab = timeAt(downX) - s.edge(b, g)
+                    hold(Drag.TRIM, b, downX, downY)
+                    haptics.play(Feel.GRAB)
+                    follow(e.x, e.y)
+                }
+                else -> grip = null
+            }
+            if (e.actionMasked != MotionEvent.ACTION_DOWN) return true
+        }
         pinch.onTouchEvent(e)
-        if (!pinch.isInProgress) gestures.onTouchEvent(e)
+        if (g == null && !pinch.isInProgress) gestures.onTouchEvent(e)
         if ((e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) && fling.isFinished) endDrag()
         return true
     }
@@ -164,7 +394,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     private val waveform = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.5f * d }
     private val playhead = Paint().apply { color = Color.WHITE }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 9.5f * resources.displayMetrics.scaledDensity; fontFeatureSettings = "tnum" }
-    private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6000000.toInt(); textSize = 11 * resources.displayMetrics.scaledDensity; isFakeBoldText = true }
+    private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6000000.toInt(); textSize = 11 * resources.displayMetrics.scaledDensity; isFakeBoldText = true; strokeWidth = 1.5f * d }
     private var lines = FloatArray(512)
     /** Clip ids drawn last time, for tests: only the rows on screen. */
     internal val drawn = ArrayList<Int>()
@@ -177,11 +407,12 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
         val s = studio ?: return
         val w = width.toFloat(); val h = height.toFloat()
         c.save(); c.clipRect(0f, rulerHeight.toFloat(), w, h)
-        val first = rowScroll / rowHeight
-        for (i in first..minOf(s.blocks.lastIndex, (rowScroll + height - rulerHeight) / rowHeight)) {
-            val top = (rulerHeight + i * rowHeight - rowScroll).toFloat()
-            c.drawRect(0f, top, w, top + rowHeight - 2 * d, lane)
-            drawBlock(c, s, s.blocks[i], top + d)
+        for (i in rowAt(rulerHeight.toFloat())..s.blocks.lastIndex) {
+            val (top, bottom) = rowOnScreen(i)
+            if (top >= h) break
+            c.drawRect(0f, top, w, bottom - 2 * d, lane)
+            drawBlock(c, s, s.blocks[i], top + d, top + split(i), bottom - 3 * d)
+            drawGutter(c, s.blocks[i], top, bottom - 2 * d)
             drawn += s.blocks[i].id
         }
         c.restore()
@@ -189,22 +420,47 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
         c.drawRect(w / 2 - 1.5f * d, 0f, w / 2 + 1.5f * d, h, playhead)
     }
 
-    private fun drawBlock(c: Canvas, s: Studio, b: Studio.Block, top: Float) {
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2 * d; color = Color.WHITE }
+    private val eye = icon(R.drawable.ic_eye); private val eyeOff = icon(R.drawable.ic_eye_off)
+    private val sound = icon(R.drawable.ic_sound); private val soundOff = icon(R.drawable.ic_sound_off)
+    private fun icon(id: Int) = context.getDrawable(id)!!.mutate()
+
+    /** A row's eye and speaker, dimmed when off, with the clip's colour down the side. */
+    private fun drawGutter(c: Canvas, b: Studio.Block, top: Float, bottom: Float) {
+        c.drawRect(0f, top, gutter.toFloat(), bottom, band)
+        fill.color = Studio.color(b.id); c.drawRect(0f, top, 3 * d, bottom, fill)
+        val size = (22 * d).toInt(); val y = ((top + bottom) / 2 - size / 2).toInt()
+        for ((k, on) in arrayOf(b.seen, b.heard).withIndex()) {
+            val i = if (k == 0) (if (on) eye else eyeOff) else if (on) sound else soundOff
+            val x = (gutter * (1 + 2 * k) / 4f + d - size / 2).toInt()
+            i.alpha = if (on) 255 else 110
+            i.setBounds(x, y, x + size, y + size); i.draw(c)
+        }
+    }
+
+    private fun drawBlock(c: Canvas, s: Studio, b: Studio.Block, top: Float, mid: Float, bottom: Float) {
         val color = Studio.color(b.id)
-        val mid = top + videoHeight; val bottom = top + rowHeight - 4 * d
-        fun bar(from: Long, to: Long, y0: Float, y1: Float, color: Int): Boolean {
+        val dim = if (trimming != null && trimming != b.id) 0.35f else 1f
+        fun bar(from: Long, to: Long, y0: Float, y1: Float, color: Int, on: Boolean): Boolean {
             // Kept near the screen: Canvas loses precision with bars millions of px wide.
             val l = maxOf(xOf(from), -8 * d); val r = minOf(maxOf(xOf(to), xOf(from) + 2 * d), width + 8 * d)
             if (r <= l) return false
-            fill.color = color
+            fill.color = color; fill.alpha = (255 * dim * if (on) 1f else 0.25f).toInt()
             c.drawRoundRect(l, y0, r, y1, 4 * d, 4 * d, fill)
+            if (selected == b.id) { val e = outline.strokeWidth / 2; c.drawRoundRect(l + e, y0 + e, maxOf(r - e, l + e), y1 - e, 3 * d, 3 * d, outline) }
+            if (trimming == b.id) for (x in floatArrayOf(xOf(from), xOf(to))) { // the handles
+                val h = (y1 - y0) * 0.14f
+                c.drawRoundRect(x - 5 * d, y0 + h, x + 5 * d, y1 - h, 5 * d, 5 * d, playhead)
+                c.drawLine(x, y0 + 2.4f * h, x, y1 - 2.4f * h, name)
+            }
             return true
         }
-        if (bar(s.videoFrom(b), s.videoTo(b), top, mid, color)) {
-            val l = maxOf(xOf(s.videoFrom(b)), 0f); val r = xOf(s.videoTo(b)); val label = "#${b.id}"
-            if (r - l > name.measureText(label) + 8 * d) c.drawText(label, l + 5 * d, mid - 5 * d, name)
+        if (bar(s.videoFrom(b), s.videoTo(b), top, mid, color, b.seen)) {
+            val l = maxOf(xOf(s.videoFrom(b)), gutter.toFloat()) + if (trimming == b.id) 6 * d else 0f
+            val r = xOf(s.videoTo(b)); val label = "#${b.id}"
+            if (r - l > name.measureText(label) + 8 * d) c.drawText(label, l + 5 * d, (top + mid) / 2 + name.textSize * 0.36f, name)
         }
-        if (bar(s.audioFrom(b), s.audioTo(b), mid + barGap, bottom, darker(color))) drawWave(c, s, b, mid + barGap, bottom, color)
+        if (bar(s.audioFrom(b), s.audioTo(b), mid + barGap, bottom, darker(color), b.heard) && b.heard) drawWave(c, s, b, mid + barGap, bottom, color)
     }
 
     /** The source's peaks, on a time grid fixed to the source so bars slide with the clip and never shimmer. */
@@ -225,6 +481,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
             lines[n++] = x; lines[n++] = mid - v; lines[n++] = x; lines[n++] = mid + v
         }
         waveform.color = color
+        if (trimming != null && trimming != b.id) waveform.alpha = 90
         c.drawLines(lines, 0, n, waveform)
     }
 

@@ -170,11 +170,15 @@ class MainActivity : AppCompatActivity() {
 
         setUpStrip()
         wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.size) { zoomTo(it) }
-        wheel.show(timeline.level)
-        findViewById<RecyclerView>(R.id.zoom_wheel).addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        wheel.show(timeline.zoom)
+        for (id in intArrayOf(R.id.zoom_wheel, R.id.studio_zoom)) findViewById<RecyclerView>(id).addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING) frameLog.set("wheel", "turning")
-                else if (state == RecyclerView.SCROLL_STATE_IDLE) { frameLog.clear("wheel"); frameLog.flush() }
+                else if (state == RecyclerView.SCROLL_STATE_IDLE) {
+                    val w = if (rv.id == R.id.zoom_wheel) wheel else studioWheel
+                    Log.i(TAG, "zoom at %.2f, haptics so far %s".format(Locale.US, w.zoom, w.felt))
+                    frameLog.clear("wheel"); frameLog.flush()
+                }
             }
         })
         setUpStudio()
@@ -203,6 +207,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         frameLog.stop()
+        mixer.shutdown()
         mixRun++ // a mix still running throws its result away
         studioPlayer?.exo?.release()
         player.release()
@@ -260,7 +265,12 @@ class MainActivity : AppCompatActivity() {
     // ---- scrub strip --------------------------------------------------------------------------
 
     private fun setUpStrip() {
-        strip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
+        strip.layoutManager = object : LinearLayoutManager(this, HORIZONTAL, false) {
+            override fun measureChildWithMargins(child: View, widthUsed: Int, heightUsed: Int) { // the zoom sets the tiles' width
+                child.layoutParams.width = tileWidth(getPosition(child))
+                super.measureChildWithMargins(child, widthUsed, heightUsed)
+            }
+        }
         strip.adapter = TileAdapter()
         strip.itemAnimator = null // tiles are rebound as exact frames arrive; no cross-fades
         strip.addItemDecoration(lane) // under the marks
@@ -295,13 +305,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
-            private var acc = 1f
-            override fun onScaleBegin(d: ScaleGestureDetector): Boolean { acc = 1f; return true }
-            override fun onScale(d: ScaleGestureDetector): Boolean {
-                acc *= d.scaleFactor
-                if (acc > 1.35f) { zoom(+1); acc = 1f } else if (acc < 0.74f) { zoom(-1); acc = 1f }
-                return true
-            }
+            override fun onScale(d: ScaleGestureDetector): Boolean { pinchZoom(timeline.zoom, d.scaleFactor).let { zoomTo(it); wheel.follow(it) }; return true }
         })
         strip.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
             override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
@@ -331,7 +335,7 @@ class MainActivity : AppCompatActivity() {
     internal fun centerOn(frame: Int) {
         if (pts.isEmpty()) return
         val (tile, fraction) = timeline.positionOf(frame)
-        (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(tile, -(fraction * tileWidth).roundToInt())
+        (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(tile, -(fraction * tilePx).roundToInt())
     }
 
     private val followPlayback = object : Runnable {
@@ -349,18 +353,32 @@ class MainActivity : AppCompatActivity() {
         if (target != player.currentPosition) player.seekTo(target)
     }
 
-    /** Pinch: one zoom step; the wheel turns along. */
-    private fun zoom(delta: Int) { zoomTo(timeline.level + delta); wheel.show(timeline.level) }
+    /** The strip's tile width at the current zoom, exact. Whole tiles differ by a pixel so that the strip stays exact. */
+    private val tilePx get() = tileWidth * timeline.tileScale
+    private fun tileWidth(i: Int) = Math.round((i + 1) * tilePx).toInt() - Math.round(i * tilePx).toInt()
 
-    internal fun zoomTo(level: Int) {
+    /** Screen x of the strip's position 0, from any tile on screen: position p is at this + p * [tilePx]. */
+    private fun stripOrigin(rv: RecyclerView): Double? {
+        val ref = rv.getChildAt(0) ?: return null
+        val tile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return null
+        return if (ref.width == 0 || timeline.tileCount == 0) null else ref.left - Math.round(tile * tilePx).toDouble()
+    }
+
+    /** The zoom after pinching by [factor] from [z]. */
+    private fun pinchZoom(z: Float, factor: Float) = Export.frameUs(pts).let { Timeline.zoomFor(Timeline.tileUs(z, it) / factor, it) }
+
+    /** Zoom the strip, a little on every frame while the ring turns. New tiles are only needed when the level changes. */
+    internal fun zoomTo(z: Float) {
+        if (pts.isEmpty()) { timeline.zoomTo(z); return }
         val f = currentFrame()
         val from = timeline.level
-        if (!timeline.zoomTo(level.coerceIn(0, Timeline.LEVELS.lastIndex))) return
-        Log.i(TAG, "zoom ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
-        strip.adapter?.notifyDataSetChanged()
+        if (timeline.zoomTo(z)) {
+            Log.i(TAG, "zoom ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
+            strip.adapter?.notifyDataSetChanged()
+            strip.post { requestThumbs() }
+            showPosition()
+        }
         centerOn(f)
-        strip.post { requestThumbs() }
-        refresh()
     }
 
     // ---- audio lane ---------------------------------------------------------------------------
@@ -428,14 +446,13 @@ class MainActivity : AppCompatActivity() {
 
         override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
             drawn.clear()
-            val ref = rv.getChildAt(0) ?: return
-            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
-            if (ref.width == 0 || timeline.tileCount == 0) return
+            val x0 = stripOrigin(rv) ?: return
+            val tilePx = tilePx
             val top = rv.height * 0.5f; val bottom = rv.height * 0.8f // above the time labels
             val eventsTop = rv.height * 0.3f // events are mostly ground, so their spikes may reach higher
-            fun xOf(ms: Double) = (ref.left + (timeline.posAtMs(ms) - refTile) * ref.width).toFloat()
+            fun xOf(ms: Double) = (x0 + timeline.posAtMs(ms) * tilePx).toFloat()
             fun msAtX(x: Float): Double {
-                val pos = (refTile + (x - ref.left) / ref.width.toDouble()).coerceIn(0.0, timeline.tileCount - 0.001)
+                val pos = ((x - x0) / tilePx).coerceIn(0.0, timeline.tileCount - 0.001)
                 return timeline.msAt(pos.toInt(), (pos - pos.toInt()).toFloat())
             }
             val t0 = msAtX(0f); val t1 = msAtX(rv.width.toFloat())
@@ -443,11 +460,11 @@ class MainActivity : AppCompatActivity() {
             val style = laneStyle()
             val events = style == LANE_EVENTS
             val area = style == LANE_AREA || events
-            if (style == LANE_BARS) { drawBars(c, rv, ::xOf, t0, t1, top, bottom, ref.width); return }
+            if (style == LANE_BARS) { drawBars(c, rv, ::xOf, t0, t1, top, bottom); return }
             if (!area) {
                 val w = wave ?: return
                 // A time grid fixed per zoom level (~2 dp apart), so each point always measures the same audio.
-                val step = gridStep(2 * d, ref.width)
+                val step = gridStep(2 * d)
                 val i0 = kotlin.math.floor(t0 / step).toLong() - 4; val i1 = kotlin.math.ceil(t1 / step).toLong() + 4
                 val raw = (i0..i1).map { i -> if (i < 0 || i * step >= w.lengthMs) 0f else w.peak(i * step, (i + 1) * step).toFloat() / w.loudest }
                 for (k in 2 until raw.size - 2) { // a light 5-point average: a pencil line, not a seismograph
@@ -484,15 +501,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         /** Milliseconds per [px] at this zoom level: the same at every scroll position, so a grid of it stays put. */
-        private fun gridStep(px: Float, tileWidth: Int): Double {
+        private fun gridStep(px: Float): Double {
             val msPerTile = if (timeline.perFrame) Export.frameUs(this@MainActivity.pts) / 1000.0 else timeline.stepMs.toDouble()
-            return maxOf(1.0, px * msPerTile / tileWidth)
+            return maxOf(1.0, px * msPerTile / tilePx)
         }
 
         /** Mirrored bars, one per 3 dp of a fixed time grid: the classic waveform look, pinned like the line. */
-        private fun drawBars(c: android.graphics.Canvas, rv: RecyclerView, xOf: (Double) -> Float, t0: Double, t1: Double, top: Float, bottom: Float, tileWidth: Int) {
+        private fun drawBars(c: android.graphics.Canvas, rv: RecyclerView, xOf: (Double) -> Float, t0: Double, t1: Double, top: Float, bottom: Float) {
             val w = wave ?: return
-            val step = gridStep(3 * d, tileWidth)
+            val step = gridStep(3 * d)
             val mid = (top + bottom) / 2; val half = (bottom - top) / 2
             c.drawRect(maxOf(0f, xOf(0.0)), top, minOf(rv.width.toFloat(), xOf(w.lengthMs.toDouble())), bottom, scrim)
             val i0 = maxOf(0L, kotlin.math.floor(t0 / step).toLong() - 1); val i1 = kotlin.math.ceil(t1 / step).toLong() + 1
@@ -905,7 +922,17 @@ class MainActivity : AppCompatActivity() {
         })
         studioWheel = ZoomWheel(findViewById(R.id.studio_zoom), Timeline.LEVELS.size) { zoomStudio(it) }
         playButton.setOnClickListener { playStudio() }
-        studioTimeline.onPinch = { delta -> zoomStudio((studioWheel.level + delta).coerceIn(0, Timeline.LEVELS.lastIndex)); studioWheel.show(studioLevel) }
+        studioTimeline.onPinch = { factor -> pinchZoom(studioZoom, factor).let { zoomStudio(it); studioWheel.follow(it) } }
+        studioTimeline.onEdited = ::studioEdited
+        studioTimeline.onHandle = ::showSource
+        studioTimeline.onPickUp = { studioPlayer?.exo?.pause() }
+        studioTimeline.onTrimming = { on ->
+            findViewById<View>(R.id.studio_trim).visibility = if (on) View.VISIBLE else View.GONE
+            backDiscards.isEnabled = on
+        }
+        findViewById<View>(R.id.studio_apply).setOnClickListener { studioTimeline.endTrim(true) }
+        findViewById<View>(R.id.studio_discard).setOnClickListener { studioTimeline.endTrim(false) }
+        onBackPressedDispatcher.addCallback(this, backDiscards)
         studioTimeline.onScrubStart = {
             studioScrubbing = true; studioSeeks = 0
             frameLog.set("studio", "scrub, ${studio?.blocks?.size} clips")
@@ -917,6 +944,39 @@ class MainActivity : AppCompatActivity() {
             studioPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(studioTimeline.position) }
             Log.i(TAG, "studio scrub to ${studioTimeline.position / 1000} ms, $studioSeeks seeks")
             frameLog.clear("studio"); frameLog.flush()
+        }
+    }
+
+    /** Back leaves trimming before it leaves the app. */
+    private val backDiscards = object : androidx.activity.OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() = studioTimeline.endTrim(false)
+    }
+
+    /** The timeline was changed: play the new cuts at once, and their sound as soon as FFmpeg has mixed it. */
+    private fun studioEdited(what: String) {
+        val s = studio ?: return; val src = uri ?: return
+        Log.i(TAG, "studio edit: $what; now ${s.length / 1000} ms, ${s.runs().size} runs: " +
+            s.runs().joinToString { r -> (r.block?.let { "#${it.id}" } ?: "black") + " ${r.from / 1000}..${r.to / 1000}" })
+        val started = now()
+        studioPlayer!!.load(src, s, null, studioTimeline.position)
+        mixStudio(src, s, probe?.hasAudio == true)
+        showStudioPosition()
+        Log.i(TAG, "studio edit: preview reloaded in ${now() - started} ms")
+    }
+
+    /** While a handle is dragged the preview shows the source's own frame there, from the Crops player; then Studio's again. */
+    private var cropsAt = -1L
+    private fun showSource(us: Long?) {
+        if (us != null) {
+            if (cropsAt < 0) { cropsAt = player.currentPosition; studioPlayer?.exo?.pause(); player.isScrubbingModeEnabled = true; playerView.player = player }
+            val f = (Export.countBelow(pts, us + 1) - 1).coerceIn(0, pts.lastIndex)
+            Export.ms(pts, f).let { if (it != player.currentPosition) player.seekTo(it) }
+            status.text = getString(R.string.studio_source, f, fmt(us / 1000))
+        } else if (cropsAt >= 0) {
+            player.isScrubbingModeEnabled = false
+            player.seekTo(cropsAt); cropsAt = -1
+            if (arranging) playerView.player = studioPlayer?.exo
+            showStudioPosition()
         }
     }
 
@@ -937,21 +997,25 @@ class MainActivity : AppCompatActivity() {
         arranging = true
         if (clips.map { it.id } != studioOrder) {
             studioOrder = clips.map { it.id }
-            val s = Studio(p.pts, clips)
+            // Picks changed: a timeline already worked on keeps its edits, else it is laid out afresh.
+            studioTimeline.endTrim(true)
+            val kept = studio?.takeIf { it.edited }?.also { it.sync(clips) }
+            val s = kept ?: Studio(p.pts, clips)
             studio = s
             Log.i(TAG, "studio: ${clips.joinToString { "#${it.id} f${it.a}..f${it.b}" }}, ${s.length / 1000} ms, ${s.runs().size} runs")
             if (studioPlayer == null) studioPlayer = StudioPlayer(this, ::onStudioPlaying)
+            if (kept != null) Log.i(TAG, "studio: edits kept, rows ${s.blocks.joinToString { "#${it.id}" }}")
             studioTimeline.studio = s; studioTimeline.wave = wave; studioTimeline.show(0)
             // The finest zoom that still shows the whole new video at once.
             val span = (resources.displayMetrics.widthPixels / 2).toDouble()
-            zoomStudio(Timeline.LEVELS.indices.lastOrNull { s.length * pxPerUs(it) <= span } ?: 0)
+            zoomStudio(Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
             studioPlayer!!.load(src, s, null, 0)
             mixStudio(src, s, p.hasAudio)
             if (p.hasAudio) loadLane(src, "peaks") // the rows' waveforms
         }
         studioSteps.getTabAt(1)?.select()
         showStudioStep()
-        studioWheel.show(studioLevel)
+        studioWheel.show(studioZoom)
         showStudioPosition()
     }
 
@@ -987,20 +1051,26 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** FFmpeg mixes every clip's sound through memory into one WAV per run; until then the picture plays silently. */
+    private val mixer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "studio-mix") }
+
     private fun mixStudio(src: Uri, s: Studio, hasAudio: Boolean) {
         val run = ++mixRun
         mixed = !hasAudio
         if (!hasAudio) return
-        thread(name = "studio-mix") {
+        if (s.blocks.none { it.heard }) { mixed = true; Log.i(TAG, "studio mix: everything is muted"); return }
+        val args = s.mixArgs { engine.input(this, src) } // of the timeline as it is now, before any further edit
+        val runs = s.runs()
+        mixer.execute {
+            if (run != mixRun) { Log.i(TAG, "studio mix $run skipped: edited again"); return@execute }
             val started = now()
             val dir = File(cacheDir, "studio/$run").apply { mkdirs() }
             var files: List<File>? = null
-            val ok = runCatching { engine.stream(s.mixArgs { engine.input(this, src) }) { files = s.splitMix(it, dir) } }
+            val ok = runCatching { engine.stream(args) { files = Studio.splitMix(runs, it, dir) } }
                 .onFailure { Log.e(TAG, "studio mix", it) }.getOrDefault(false)
             val sound = files.takeIf { ok }
-            Log.i(TAG, "studio mix ${if (sound != null) "ready" else "FAILED"}: ${s.blocks.size} clips, ${s.length / 1000} ms of sound in ${now() - started} ms")
+            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: ${s.blocks.count { it.heard }} sounds, ${runs.size} runs in ${now() - started} ms")
             runOnUiThread {
-                if (run != mixRun) { dir.deleteRecursively(); return@runOnUiThread }
+                if (run != mixRun || isDestroyed) { dir.deleteRecursively(); return@runOnUiThread }
                 mixed = true
                 if (sound == null) { Toast.makeText(this, R.string.studio_no_sound, Toast.LENGTH_LONG).show() }
                 else {
@@ -1012,16 +1082,15 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    internal var studioLevel = Timeline.DEFAULT_LEVEL
+    internal var studioZoom = Timeline.DEFAULT_LEVEL.toFloat()
         private set
 
-    /** The same zoom levels as the strip: how much video one 56 dp tile covers. */
-    private fun pxPerUs(level: Int) = tileWidth / (Timeline.LEVELS[level] * 1000.0).let { if (it == 0.0) Export.frameUs(pts).toDouble() else it }
+    /** The same ring as the strip's: how much video 56 dp cover. */
+    private fun pxPerUs(z: Float) = tileWidth / Timeline.tileUs(z, Export.frameUs(pts))
 
-    private fun zoomStudio(level: Int) {
-        studioLevel = level
-        studioTimeline.scale = pxPerUs(level)
-        showStudioPosition()
+    private fun zoomStudio(z: Float) {
+        studioZoom = z
+        studioTimeline.scale = pxPerUs(z)
     }
 
     private fun playStudio() {
@@ -1244,9 +1313,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
             drawn.clear()
-            val ref = rv.getChildAt(0) ?: return
-            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
-            if (ref.width == 0 || timeline.tileCount == 0) return
+            val x0 = stripOrigin(rv) ?: return
+            val tilePx = tilePx
             val top = rv.height - height; val bottom = rv.height.toFloat(); val w = rv.width.toFloat()
             c.drawRect(0f, top, w, bottom, band)
             val baseline = bottom - 3 * d
@@ -1256,7 +1324,7 @@ class MainActivity : AppCompatActivity() {
                 lines[n++] = x; lines[n++] = top; lines[n++] = x; lines[n++] = if (major) bottom else top + 4 * d
             }
             if (timeline.perFrame) { // one tick per frame; labels every few frames, at each frame's exact time
-                val every = Ruler.framesPerLabel(ref.width.toFloat(), minLabelPx)
+                val every = Ruler.framesPerLabel(tilePx.toFloat(), minLabelPx)
                 for (i in 0 until rv.childCount) {
                     val v = rv.getChildAt(i); val frame = rv.getChildAdapterPosition(v).takeIf { it >= 0 } ?: continue
                     val x = v.left.toFloat(); val major = frame % every == 0
@@ -1265,12 +1333,12 @@ class MainActivity : AppCompatActivity() {
                 }
             } else {
                 val step = timeline.stepMs
-                val msPerPx = step.toDouble() / ref.width
+                val msPerPx = step / tilePx
                 val major = Ruler.majorMs(msPerPx, minLabelPx); val minor = Ruler.minorMs(major); val decimals = Ruler.decimals(major)
                 val endMs = (pts.last() + Export.frameUs(pts)) / 1000
-                fun xOf(ms: Long) = (ref.left + (ms.toDouble() / step - refTile) * ref.width).toFloat()
-                val t0 = ((refTile + (0 - ref.left) / ref.width.toDouble()) * step).toLong().coerceAtLeast(0)
-                val t1 = minOf(endMs, ((refTile + (w - ref.left) / ref.width.toDouble()) * step).toLong() + minor)
+                fun xOf(ms: Long) = (x0 + ms.toDouble() / step * tilePx).toFloat()
+                val t0 = (-x0 / tilePx * step).toLong().coerceAtLeast(0)
+                val t1 = minOf(endMs, ((w - x0) / tilePx * step).toLong() + minor)
                 var t = t0 / minor * minor
                 while (t <= t1) {
                     val x = xOf(t); val isMajor = t % major == 0L
@@ -1300,9 +1368,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
-            val ref = rv.getChildAt(0) ?: return
-            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
-            fun x(p: Pair<Int, Float>) = ref.left + (p.first - refTile + p.second) * ref.width
+            val x0 = stripOrigin(rv) ?: return
+            val tilePx = tilePx
+            fun x(p: Pair<Int, Float>) = (x0 + (p.first + p.second.toDouble()) * tilePx).toFloat()
             fun draw(a: Int, b: Int, text: String, paint: (Float, Float) -> Unit) {
                 val l = x(timeline.edge(a)); val r = maxOf(x(timeline.edge(b + 1)), l + minWidth)
                 if (r < 0 || l > rv.width) return

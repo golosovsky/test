@@ -14,6 +14,20 @@ class Timeline(private val pts: LongArray) {
 
         /** Short name of a zoom level, e.g. "1 min", "500 ms", "frame". */
         fun label(level: Int) = LEVELS[level].let { when { it == 0L -> "frame"; it >= 60_000 -> "${it / 60_000} min"; it >= 1_000 -> "${it / 1_000} s"; else -> "$it ms" } }
+
+        /** µs of video per 56 dp at zoom [z], anywhere between the levels: equal turns of the ring zoom by equal ratios. */
+        fun tileUs(z: Float, frameUs: Long): Double {
+            fun us(l: Int) = if (LEVELS[l] == 0L) frameUs.toDouble() else LEVELS[l] * 1000.0
+            val lo = z.toInt().coerceIn(0, LEVELS.lastIndex - 1)
+            return us(lo) * Math.pow(us(lo + 1) / us(lo), (z - lo).toDouble())
+        }
+
+        /** The zoom that shows [us] of video per 56 dp: the inverse of [tileUs], within the ring's ends. */
+        fun zoomFor(us: Double, frameUs: Long): Float {
+            var lo = 0f; var hi = LEVELS.lastIndex.toFloat()
+            repeat(24) { val mid = (lo + hi) / 2; if (tileUs(mid, frameUs) > us) lo = mid else hi = mid }
+            return hi
+        }
     }
 
     var level = DEFAULT_LEVEL
@@ -26,8 +40,21 @@ class Timeline(private val pts: LongArray) {
     fun zoom(delta: Int): Boolean {
         val next = (level + delta).coerceIn(0, LEVELS.lastIndex)
         if (next == level) return false
-        level = next
+        level = next; zoom = next.toFloat()
         return true
+    }
+
+    /** Continuous zoom: [level] is the nearest one, and its tiles stretch or shrink by [tileScale] in between. */
+    var zoom = DEFAULT_LEVEL.toFloat()
+        private set
+    val tileScale get() = if (pts.isEmpty()) 1.0 else Export.frameUs(pts).let { tileUs(level.toFloat(), it) / tileUs(zoom, it) }
+
+    /** Returns whether the tiles now stand for another stretch of time. */
+    fun zoomTo(z: Float): Boolean {
+        zoom = z.coerceIn(0f, LEVELS.lastIndex.toFloat())
+        val was = level
+        level = Math.round(zoom)
+        return level != was
     }
 
     fun zoomTo(target: Int) = zoom(target - level)

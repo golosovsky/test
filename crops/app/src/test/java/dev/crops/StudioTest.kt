@@ -164,7 +164,7 @@ class StudioTest {
         }
         val dir = File(System.getProperty("java.io.tmpdir"), "crops-studio-mix").apply { deleteRecursively(); mkdirs() }
         var files = emptyList<File>()
-        assertTrue(e.stream(s.mixArgs { e.once(v) }) { files = s.splitMix(it, dir) })
+        assertTrue(e.stream(s.mixArgs { e.once(v) }) { files = Studio.splitMix(s.runs(), it, dir) })
         assertEquals(s.runs().size, files.size)
         val got = shorts(files.map { it.readBytes().drop(44).toByteArray() }.reduce { a, b -> a + b })
         assertEquals(want.size, got.size)

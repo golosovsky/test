@@ -5,48 +5,43 @@ import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
-import android.os.Build
 import android.os.SystemClock
-import android.os.VibrationAttributes
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
-import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EdgeEffect
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.LinearSnapHelper
 import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /**
  * Zoom as a knurled ring seen from the side, like a lens's focus ring or a watch crown. No numbers: the ruler on the
- * strip shows the scale. Everything that moves is Android's: RecyclerView scrolls and flings, LinearSnapHelper lands
- * on a detent (one per zoom level), the system's stretch overscroll is the rubber band at either end, and its
+ * strip shows the scale. The zoom follows the ring continuously, frame by frame. Everything that moves is Android's:
+ * RecyclerView scrolls and flings, the system's stretch overscroll is the rubber band at either end, and its
  * EdgeEffect reports the pull there. Drawn here: the ridges, projected onto a cylinder (they crowd and darken towards
  * the sides) and rolling with the scroll.
  *
- * Feel: a faint tick per ridge crossing the centre, a firm click per detent, a soft thud at either end. Vibrator
- * composition primitives where the phone has them (Galaxy phones do), else the system haptic constants; both follow
- * the phone's touch-feedback setting. Finger right to left = finer (more detail).
+ * Feel ([Haptics]): a crisp tick per ridge crossing the centre, a full click per detent (one per zoom level), a thud
+ * at either end. Finger right to left = finer (more detail).
  */
-class ZoomWheel(private val rv: RecyclerView, private val count: Int, private val onLevel: (Int) -> Unit) {
+class ZoomWheel(private val rv: RecyclerView, private val count: Int, private val onZoom: (Float) -> Unit) {
     private val lm = LinearLayoutManager(rv.context, LinearLayoutManager.HORIZONTAL, false)
-    private val snap = LinearSnapHelper()
     private val detentPx = rv.resources.getDimensionPixelSize(R.dimen.wheel_step)
     private val d = rv.resources.displayMetrics.density
-    var level = -1
+    /** Where the ring stands, in detents: any value, not just whole ones. */
+    var zoom = -1f
         private set
+    val level get() = zoom.roundToInt()
 
     init {
         rv.layoutManager = lm
         rv.adapter = Detents()
         rv.itemAnimator = null
-        snap.attachToRecyclerView(rv)
         rv.addItemDecoration(Ring())
         rv.overScrollMode = View.OVER_SCROLL_ALWAYS
         rv.edgeEffectFactory = object : RecyclerView.EdgeEffectFactory() { // the system's stretch, plus a thud when it starts
@@ -65,44 +60,58 @@ class ZoomWheel(private val rv: RecyclerView, private val count: Int, private va
         // Side padding lets the first and last detent reach the centre mark.
         rv.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
             val pad = (r - l - detentPx) / 2
-            if (v.paddingLeft != pad) { v.setPadding(pad, 0, pad, 0); show(level) }
+            if (v.paddingLeft != pad) { v.setPadding(pad, 0, pad, 0); v.post { show(zoom) } } // after this layout pass, which would ignore it
         }
         rv.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrolled(rv: RecyclerView, dx: Int, dy: Int) {
                 if (dx == 0) return
                 ridgeTick()
-                val pos = snap.findSnapView(lm)?.let(rv::getChildAdapterPosition)?.takeIf { it >= 0 } ?: return
-                if (pos == level) return
-                level = pos
-                feel(Feel.DETENT)
-                onLevel(pos)
+                val at = rolled(); val near = (at.toFloat() / detentPx).roundToInt()
+                val z = (if (abs(at - near * detentPx) <= ON) near.toFloat() else at.toFloat() / detentPx).coerceIn(0f, count - 1f)
+                if (z == zoom) return
+                turned(z)
+                onZoom(z)
+            }
+            override fun onScrollStateChanged(rv: RecyclerView, state: Int) { // a light magnet: stopping right next to a detent lands on it
+                val off = level * detentPx - rolled()
+                if (state == RecyclerView.SCROLL_STATE_IDLE && abs(off) > ON && abs(off) < detentPx * MAGNET) rv.smoothScrollBy(off, 0)
             }
         })
     }
 
-    /** Turn to [level] without reporting it back (pinch zoom, first layout). */
-    fun show(level: Int) {
-        if (level < 0) return
-        this.level = level
-        lm.scrollToPositionWithOffset(level, 0)
+    /** A click for every detent passed or reached on the way to [z]. */
+    private fun turned(z: Float) {
+        val passed = if (z > zoom) floor(z) > floor(zoom) else ceil(z) < ceil(zoom)
+        zoom = z
+        if (passed) feel(Feel.DETENT)
+    }
+
+    /** Turn to [z] without reporting it back (first layout, opening a video). */
+    fun show(z: Float) {
+        if (z < 0) return
+        zoom = z
+        val whole = floor(z).toInt()
+        lm.scrollToPositionWithOffset(whole, -((z - whole) * detentPx).roundToInt())
         lastRidge = Int.MIN_VALUE
     }
 
+    /** A pinch turns the ring along, clicks included. */
+    fun follow(z: Float) { turned(z); show(z) }
+
     /** How far the ring has rolled, in px (level × detent when settled). */
     private fun rolled(): Int {
-        val first = lm.findFirstVisibleItemPosition().takeIf { it >= 0 } ?: return level * detentPx
-        val v = lm.findViewByPosition(first) ?: return level * detentPx
+        val first = lm.findFirstVisibleItemPosition().takeIf { it >= 0 } ?: return (zoom * detentPx).roundToInt()
+        val v = lm.findViewByPosition(first) ?: return (zoom * detentPx).roundToInt()
         return first * detentPx + (rv.paddingLeft - v.left)
     }
 
     // ---- haptics -----------------------------------------------------------------------------------
 
-    private enum class Feel { RIDGE, DETENT, STOP }
     private val ridgePx get() = detentPx / RIDGES
     private var lastRidge = Int.MIN_VALUE
     private var lastRidgeAt = 0L
 
-    /** A faint tick per ridge crossing the centre, at most one per 12 ms (a fast spin purrs instead of buzzing). */
+    /** A tick per ridge crossing the centre, at most one per 12 ms (a fast spin purrs instead of buzzing). */
     private fun ridgeTick() {
         val r = Math.floorDiv(rolled(), ridgePx.coerceAtLeast(1))
         if (r == lastRidge) return
@@ -114,37 +123,11 @@ class ZoomWheel(private val rv: RecyclerView, private val count: Int, private va
         feel(Feel.RIDGE)
     }
 
-    private val vibrator: Vibrator? by lazy {
-        if (Build.VERSION.SDK_INT >= 31) rv.context.getSystemService(VibratorManager::class.java)?.defaultVibrator else null
-    }
-    /** Built once, so turning allocates nothing; null where the phone lacks these primitives. */
-    private val effects: Map<Feel, VibrationEffect>? by lazy {
-        val v = vibrator
-        if (Build.VERSION.SDK_INT < 33 || v == null || !v.hasVibrator() || !v.areAllPrimitivesSupported(VibrationEffect.Composition.PRIMITIVE_LOW_TICK,
-                VibrationEffect.Composition.PRIMITIVE_CLICK, VibrationEffect.Composition.PRIMITIVE_THUD)) null
-        else mapOf(
-            Feel.RIDGE to VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_LOW_TICK, 0.45f).compose(),
-            Feel.DETENT to VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_CLICK, 0.85f).compose(),
-            Feel.STOP to VibrationEffect.startComposition().addPrimitive(VibrationEffect.Composition.PRIMITIVE_THUD, 0.7f).compose(),
-        )
-    }
-    private val touch by lazy { if (Build.VERSION.SDK_INT >= 33) VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH) else null }
-
+    private val haptics = Haptics(rv)
     /** The last haptic and how many of each, for tests (Robolectric has no motor). */
-    internal var lastFeel: String? = null
-        private set
-    internal val felt = HashMap<String, Int>()
-
-    private fun feel(f: Feel) {
-        lastFeel = f.name; felt[f.name] = (felt[f.name] ?: 0) + 1
-        val e = effects?.get(f)
-        if (e != null && Build.VERSION.SDK_INT >= 33) { vibrator!!.vibrate(e, touch!!); return }
-        rv.performHapticFeedback(when (f) {
-            Feel.RIDGE -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_FREQUENT_TICK else HapticFeedbackConstants.TEXT_HANDLE_MOVE
-            Feel.DETENT -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
-            Feel.STOP -> if (Build.VERSION.SDK_INT >= 34) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.LONG_PRESS
-        })
-    }
+    internal val lastFeel get() = haptics.last
+    internal val felt get() = haptics.felt
+    private fun feel(f: Feel) = haptics.play(f)
 
     // ---- the detents: empty, one per zoom level; tapping one turns to it ---------------------------
 
@@ -213,5 +196,10 @@ class ZoomWheel(private val rv: RecyclerView, private val count: Int, private va
         }
     }
 
-    private companion object { const val RIDGES = 6 }
+    private companion object {
+        const val RIDGES = 10
+        const val MAGNET = 0.15f
+        /** This close (px) counts as on the detent: with odd widths the ring's end is a pixel short of the last one. */
+        const val ON = 2
+    }
 }

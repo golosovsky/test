@@ -356,8 +356,11 @@ class UiTest {
     }
 
     /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */
-    private fun turnWheel(a: MainActivity, detents: Int) =
-        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step).toFloat(), clock = true)
+    private fun turnWheel(a: MainActivity, detents: Int) { // the ring stays where it is let go: add what Android's touch slop swallows
+        val slop = 18 * a.resources.displayMetrics.density * Integer.signum(detents)
+        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step) - slop, clock = true)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) // the magnet, when it stopped next to a detent
+    }
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 

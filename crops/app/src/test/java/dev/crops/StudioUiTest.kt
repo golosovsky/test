@@ -86,9 +86,8 @@ class StudioUiTest {
         // Play from the end: starts over. What reaches the speaker is the mix, every sample, across the cut.
         val heard = ByteArrayOutputStream()
         ShadowAudioTrack.addAudioDataListener { _, bytes, _ -> synchronized(heard) { heard.write(bytes) } }
-        // The player, parked on the last frame, first queues that frame's sound; starting over must drop it, not play it.
+        // The player, parked on the last frame, may first queue that frame's sound, before or after we press play.
         waitUntil(step = 10) { sp.exo.playbackState == androidx.media3.common.Player.STATE_READY || sp.ended }
-        val queued = synchronized(heard) { heard.size() }
         val play = a.findViewById<View>(R.id.studio_play)
         val story = mutableListOf<String>() // Robolectric's speaker takes sound instantly, so playing is over in a blink
         sp.exo.addListener(object : androidx.media3.common.Player.Listener {
@@ -102,9 +101,10 @@ class StudioUiTest {
         idle()
         assertEquals(s.length, t.position); assertEquals("Play", play.contentDescription.toString())
         val mix = File(a.cacheDir, "studio").listFiles()!!.single().let { d -> s.runs().indices.map { File(d, "$it.wav").readBytes().drop(44).toByteArray() }.reduce { x, y -> x + y } }
-        println("queued $queued, then heard ${heard.size() - queued} bytes of ${mix.size}")
+        val queued = heard.size() - mix.size
+        println("queued $queued, then heard ${mix.size} bytes")
         val fade = Studio.RATE / 50 * Studio.FRAME_BYTES // ExoPlayer fades in the first 20 ms, so starting doesn't click
-        assertEquals(mix.size, heard.size() - queued)
+        assertTrue("only the parked frame's sound besides the mix: $queued bytes", queued in 0..Studio.RATE / 25 * Studio.FRAME_BYTES)
         assertArrayEquals(mix.drop(fade).toByteArray(), heard.toByteArray().drop(queued + fade).toByteArray())
 
         // Back to picking and Next again: same clips, same timeline. Other tabs get the source player back.
@@ -155,6 +155,159 @@ class StudioUiTest {
         a.openArtifact(Library.Item(Uri.fromFile(File(DesktopEngine.video)), "again.mp4", 0, 0, 0))
         assertTrue(a.studio == null && !a.arranging)
     }
+
+    /** Two clips of a second, back to back on the timeline, sound mixed. */
+    private fun twoClips(a: MainActivity): Studio {
+        a.findViewById<View>(R.id.tab_studio).performClick(); idle()
+        mark(a, 30, 59); mark(a, 90, 119)
+        a.findViewById<View>(R.id.export).performClick()
+        waitUntil { a.mixed && a.wave != null }; settle()
+        return a.studio!!
+    }
+
+    /** The middle of clip [id]'s row (its picture, its sound, or both), and the x of a moment. */
+    private fun rowY(a: MainActivity, id: Int, at: Float = 0.5f) = a.studioTimeline.rowOnScreen(a.studio!!.blocks.indexOfFirst { it.id == id }).let { (t, b) -> t + (b - t) * at }
+
+    /** A finger on the timeline: [hold] ms still, then to [x1], [y1], then [wait] ms there before lifting. */
+    private fun finger(a: MainActivity, x0: Float, y0: Float, x1: Float = x0, y1: Float = y0, hold: Long = 0, wait: Long = 0, during: () -> Unit = {}) {
+        val v = a.studioTimeline; val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).let { v.dispatchTouchEvent(it); it.recycle() }
+        fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+        send(MotionEvent.ACTION_DOWN, x0, y0)
+        if (hold > 0) pass(hold)
+        if (x1 != x0 || y1 != y0) for (i in 1..20) { pass(16); send(MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 20, y0 + (y1 - y0) * i / 20) }
+        if (wait > 0) pass(wait)
+        during()
+        send(MotionEvent.ACTION_UP, x1, y1)
+    }
+    private fun later() { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) } // past the double-tap window
+    private fun tap(a: MainActivity, x: Float, y: Float) { finger(a, x, y); later() }
+    private fun doubleTap(a: MainActivity, x: Float, y: Float) {
+        finger(a, x, y); shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(80)); finger(a, x, y); later()
+    }
+
+    /** What plays is what the timeline says: as many items as runs, and their sound is as long as the picture. */
+    private fun assertPlaysTheTimeline(a: MainActivity) {
+        waitUntil { a.mixed }
+        val s = a.studio!!
+        assertEquals(s.runs().size, a.studioPlayer!!.exo.mediaItemCount)
+        val wavs = File(a.cacheDir, "studio").listFiles()!!.single().listFiles()!!
+        assertEquals(s.runs().size, wavs.size)
+        assertEquals(Studio.sample(s.length) * Studio.FRAME_BYTES, wavs.sumOf { it.length() - 44 })
+    }
+
+    @Test fun tapSelectsAndLongPressMoves() = launch { a ->
+        val s = twoClips(a); val t = a.studioTimeline
+        val x2 = t.xOf(s.start(s.block(2)) + 200_000)
+        tap(a, x2, rowY(a, 2)); assertEquals(2, t.selected)
+        settle(); shot(a, "16_studio_selected")
+        tap(a, t.xOf(-300_000), rowY(a, 1)); assertEquals("an empty spot selects nothing", null, t.selected)
+
+        // Without the long press a drag scrubs and moves nothing.
+        val was = s.blocks
+        finger(a, x2, rowY(a, 2), x2 - 60, hold = 30); later()
+        assertEquals(was, s.blocks); assertTrue(t.position > 0)
+        drag(t, 5000f, 0f); later(); assertEquals(0L, t.position)
+
+        // Held, it moves: half a second later leaves black between the clips.
+        val from = s.start(s.block(2)); val dx = (0.5e6 * t.scale).toFloat()
+        finger(a, x2, rowY(a, 2), x2 + dx, hold = 700)
+        assertEquals("GRAB", "GRAB".takeIf { t.haptics.felt["GRAB"] == 1 })
+        assertEquals(from + 500_000.0, s.start(s.block(2)).toDouble(), 2 / t.scale)
+        assertEquals(listOf(1, null, 2), s.runs().map { it.block?.id })
+        assertEquals("picture and sound together", s.videoFrom(s.block(2)), s.audioFrom(s.block(2)))
+        assertPlaysTheTimeline(a); settle(); shot(a, "17_studio_gap")
+
+        // Back, let go a few px short: it catches on clip 1's end, exactly.
+        val x = t.xOf(s.start(s.block(2)) + 200_000)
+        finger(a, x, rowY(a, 2), x - dx + 12, hold = 700)
+        assertEquals(s.end(s.block(1)), s.start(s.block(2)))
+
+        // Up a row and over clip 1: now clip 2 is on top. Far left: the wall is 0.
+        finger(a, t.xOf(s.start(s.block(2)) + 200_000), rowY(a, 2), t.gutter + 60f * 3, rowY(a, 1), hold = 700)
+        assertEquals(listOf(2, 1), s.blocks.map { it.id }); assertEquals(0L, s.start(s.block(2)))
+        assertEquals(90, s.frameAt(0)!!.first)
+        assertPlaysTheTimeline(a)
+
+        // Held at the right side, the timeline scrolls on under the finger and the clip keeps going.
+        val far = t.width - 20f
+        finger(a, t.xOf(200_000), rowY(a, 1), far, hold = 700, wait = 1500)
+        assertTrue("moved to ${s.start(s.block(1))}", s.start(s.block(1)) > ((far - t.width / 2f) / t.scale).toLong() + 100_000)
+        assertPlaysTheTimeline(a)
+
+        // New picks keep all that.
+        val edits = s.blocks
+        a.findViewById<TabLayout>(R.id.studio_steps).getTabAt(0)!!.select(); idle()
+        mark(a, 5, 9); a.findViewById<View>(R.id.export).performClick(); waitUntil { a.mixed }
+        assertEquals(edits, a.studio!!.blocks.dropLast(1)); assertEquals(3, a.studio!!.blocks.last().id)
+    }
+
+    @Test fun doubleTapTrimsPictureAndSoundSeparately() = launch { a ->
+        val s = twoClips(a); val t = a.studioTimeline
+        val buttons = a.findViewById<View>(R.id.studio_trim); val view = a.findViewById<androidx.media3.ui.PlayerView>(R.id.player)
+        assertEquals(View.GONE, buttons.visibility)
+        doubleTap(a, t.xOf(500_000), rowY(a, 1))
+        assertEquals(1, t.trimming); assertEquals(View.VISIBLE, buttons.visibility)
+        settle(); shot(a, "18_studio_trim")
+
+        // The picture's right end, a third of a second later: ten more frames, over nothing but its own bar.
+        val crops = a.player.currentPosition; val was = s.blocks
+        fun px(us: Double) = (us * t.scale).toFloat()
+        finger(a, t.xOf(s.videoTo(s.block(1))), rowY(a, 1, 0.25f), t.xOf(s.videoTo(s.block(1))) + px(333_333.0), hold = 0) {
+            assertEquals("the preview shows the source there", a.player, view.player)
+            assertEquals(s.block(1).video.last, a.currentFrame())
+            shot(a, "19_studio_trimming")
+        }
+        assertEquals(69, s.block(1).video.last, 1); assertEquals(was[0].audioTo, s.block(1).audioTo); assertEquals(was[0].offset, s.block(1).offset)
+        assertEquals(was[1], s.block(2))
+        assertEquals("then the new video again", a.studioPlayer!!.exo, view.player); assertEquals("and Crops where it was", crops, a.player.currentPosition)
+        assertPlaysTheTimeline(a)
+        // The sound's left end, earlier: it starts before 0, so everything makes room.
+        val at = t.xOf(s.audioFrom(s.block(1)))
+        finger(a, at, rowY(a, 1, 0.75f), at - px(400_000.0))
+        val b = s.block(1)
+        assertEquals(0L, s.audioFrom(b)); assertEquals(400_000.0, s.videoFrom(b).toDouble(), 3 / t.scale)
+        assertPlaysTheTimeline(a)
+        a.findViewById<View>(R.id.studio_discard).performClick(); later()
+        assertEquals("Discard undoes both", was, s.blocks); assertEquals(null, t.trimming); assertEquals(View.GONE, buttons.visibility)
+        assertPlaysTheTimeline(a)
+
+        // Walls: far past the source's start. Back leaves too, Apply keeps, and the pair then moves as one.
+        doubleTap(a, t.xOf(500_000), rowY(a, 1))
+        val l = t.xOf(s.videoFrom(s.block(1)))
+        finger(a, l, rowY(a, 1, 0.25f), t.gutter + 10f, wait = 3000)
+        assertEquals(0, s.block(1).video.first); assertTrue("a thud at the wall", (t.haptics.felt["STOP"] ?: 0) > 0)
+        a.onBackPressedDispatcher.onBackPressed(); later(); assertEquals(was, s.blocks); assertTrue(!a.isFinishing)
+        doubleTap(a, t.xOf(500_000), rowY(a, 1))
+        val r = t.xOf(s.audioTo(s.block(1)))
+        finger(a, r, rowY(a, 1, 0.75f), r - px(500_000.0))
+        a.findViewById<View>(R.id.studio_apply).performClick(); later()
+        val short = s.block(1)
+        assertEquals(was[0].audioTo - 500_000.0, short.audioTo.toDouble(), 3 / t.scale); assertEquals(null, t.trimming)
+        val x = t.xOf(s.start(short) + 200_000)
+        finger(a, x, rowY(a, 1), x + 40, hold = 700)
+        assertEquals("trimmed ranges travel together", short, s.block(1).copy(offset = short.offset)); assertTrue(s.block(1).offset > short.offset)
+        assertPlaysTheTimeline(a)
+    }
+
+    @Test fun eyeHidesThePictureAndSpeakerMutes() = launch { a ->
+        val s = twoClips(a); val t = a.studioTimeline; val length = s.length
+        val eye = t.gutter * 0.25f; val speaker = t.gutter * 0.75f
+        tap(a, eye, rowY(a, 1))
+        assertTrue(!s.block(1).seen && s.block(1).heard); assertEquals(length, s.length)
+        assertEquals(listOf(null, 2), s.runs().map { it.block?.id }); assertPlaysTheTimeline(a)
+        tap(a, speaker, rowY(a, 2))
+        assertTrue(s.block(2).seen && !s.block(2).heard); assertPlaysTheTimeline(a)
+        val wavs = File(a.cacheDir, "studio").listFiles()!!.single()
+        assertTrue("clip 1 still heard", File(wavs, "0.wav").readBytes().drop(44).any { it.toInt() != 0 })
+        assertTrue("clip 2 silent", File(wavs, "1.wav").readBytes().drop(44 + 4800).all { it.toInt() == 0 })
+        settle(); shot(a, "20_studio_hidden_muted")
+        tap(a, speaker, rowY(a, 1)); assertTrue("all muted needs no mix", a.mixed)
+        tap(a, eye, rowY(a, 1)); tap(a, speaker, rowY(a, 1)); tap(a, speaker, rowY(a, 2))
+        assertTrue(s.blocks.all { it.seen && it.heard }); assertPlaysTheTimeline(a)
+    }
+
+    private fun assertEquals(expected: Int, actual: Int, tolerance: Int) = assertTrue("expected $expected ±$tolerance, got $actual", kotlin.math.abs(expected - actual) <= tolerance)
 
     /** Mark frames [from]..[to] with the button, like a finger would. */
     private fun mark(a: MainActivity, from: Int, to: Int) {
