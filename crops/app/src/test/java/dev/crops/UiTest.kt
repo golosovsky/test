@@ -125,6 +125,17 @@ class UiTest {
             assertTrue("clip 2 after clip 1: $in2..$out2", in2 > out1 && out2 > in2)
             settle(a); shot(a, "05_two_clips_zoomed_out"); assertAllTilesExact(a)
 
+            // Zoom moves continuously: a fraction of a notch changes the scale a little, around the same frame.
+            fun edgeOf2() = a.strip.let { r -> r.getChildAt(0).let { v -> v.left - r.getChildAdapterPosition(v) * v.width } }
+            val here = a.currentFrame(); val t0 = System.nanoTime(); var steps = 0; var origin = edgeOf2()
+            for (k in 1..40) {
+                a.zoomTo(Timeline.DEFAULT_LEVEL + k / 100f); a.strip.measureAndLayout(); steps++
+                assertEquals(here, a.frameUnderPlayhead()!!, 1) // stays under the white line
+                assertTrue("a small step, not a jump: $origin to ${edgeOf2()}", origin - edgeOf2() in -4..40); origin = edgeOf2()
+            }
+            println("zoom: %.2f ms per step".format((System.nanoTime() - t0) / 1e6 / steps))
+            a.zoomTo(Timeline.DEFAULT_LEVEL.toFloat()); settle(a)
+
             // Long-press #2 (becomes ①), then tap #1 (②): export joins them in that order.
             val chips = a.findViewById<ChipGroup>(R.id.clips)
             (chips.getChildAt(1) as Chip).performLongClick()
@@ -320,7 +331,7 @@ class UiTest {
                 assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.12.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.13.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }
@@ -353,6 +364,11 @@ class UiTest {
             assertTrue("tile for frame $frame shows its exact thumbnail (cached: ${a.thumbs!![frame] != null}, shown: $shown)",
                 shown != null && shown === a.thumbs!![frame])
         }
+    }
+
+    private fun View.measureAndLayout() {
+        measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY))
+        layout(left, top, right, bottom)
     }
 
     /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */

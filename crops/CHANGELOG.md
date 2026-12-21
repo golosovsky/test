@@ -4,6 +4,24 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.13.0] - 2026-12-21
+
+### Added
+- **Studio: editing.** Tap a clip to select it. Hold it to move it along the timeline or to another row. Double-tap to trim: handles on both ends of its picture and of its sound, with Discard and Apply (Back discards). While trimming, the preview shows the original's frame at the handle. Clips and handles catch on other clips' edges, the start and the white line, with a click; a thud marks the end of the source. Holding near a side scrolls the timeline.
+- **Studio: eye and speaker on every row** hide a clip's picture or mute its sound. Nothing moves when they are switched.
+- Going back to Select and picking other clips keeps the edits already made.
+- The log has a line for every Studio edit with the resulting cuts, how long the preview and the mix took, and how far ahead of each cut the next decoder started.
+
+### Changed
+- **Zoom is continuous**, on the strip and in Studio, by ring or pinch; it used to jump from level to level.
+- **The ring is felt more:** more ridges, a crisper tick for each, full-strength clicks and thuds.
+- **All buttons are on one line** and the preview is taller. Open 📂 and Settings ⚙ moved next to the file name.
+- Copied logs that are too long lose Android's own lines first, not the app's.
+
+### Fixed
+- Studio's picture froze at cuts (up to 1.3 s on the phone): one decoder had to catch up from the previous keyframe after each cut. A second one now does that ahead of time (ExoPlayer's pre-warming). To be confirmed on the phone.
+- The zoom ring could start more than a notch away from the actual zoom.
+
 ## [0.12.0] - 2026-12-21
 
 ### Added

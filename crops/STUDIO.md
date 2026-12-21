@@ -1,6 +1,6 @@
 # Studio: plan
 
-Status: **steps 1 and 2 are built (0.12.0)**: model, Select → Next, playable timeline. Next: gestures. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
+Status: **steps 1 to 3 are built (0.13.0)**: model, Select → Next, playable timeline, gestures. Next: export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
 
 ## What it does
 
@@ -25,13 +25,14 @@ picked clips in pick order, or all of them in the order they were made if none a
 | Tap a pair | select both bars |
 | Long-press and drag | move the pair along the timeline; up or down moves it to another row, and higher rows cover lower ones |
 | Double-tap | trim mode: the row grows, and each bar gets a left and a right handle |
-| Discard / Apply | leave trim mode |
+| Discard / Apply, Back | leave trim mode |
+| Tap a row's eye / speaker | hide its picture / mute its sound; nothing moves |
 
 - Trimming shows the frame under the finger in the preview, and stops at the start and end of the source video.
 - Moving stops when the pair's earliest edge, video or audio, reaches 0.
-- Moves and trims snap to the frames, to the other crops' edges and to the white line, with a haptic tick. Without this, placing by finger
+- Trimmed pictures land on frames, and moves and trims snap to the other crops' edges and to the white line, with a haptic tick. Without this, placing by finger
   would leave one-frame black slivers.
-- The first crop sits at 0, so it would have no room to grow left. Trim mode allows it, and **Apply** shifts the whole timeline right.
+- The first crop sits at 0, so it would have no room to grow left. Trim mode allows it: when the finger lifts, the whole timeline shifts right.
 
 ## Model (`Studio.kt`, no Android)
 
@@ -77,8 +78,9 @@ be proven. Today's "Export N joined" opens one input per clip in the same way, s
 
 ## Not known until it runs on the phone
 
-- Whether the picture hitches at cuts (the `studio play:` log lines tell): a cut that isn't on a keyframe makes the decoder catch up. If it does, fall back to a small
-  all-keyframe proxy made by FFmpeg.
+- 0.12.0 froze for 1250 ms at one cut and 150 ms at another: the only decoder was flushed and caught up from the previous keyframe. 0.13.0 warms up
+  a second decoder up to 10 s ahead (`experimentalSetEnableMediaCodecVideoRendererPrewarming`); with a pretend decoder the wait at the cut fell from
+  147–207 ms to 15–22 ms. The `studio play:` log lines tell how it does on the phone. If it isn't enough: a small all-keyframe proxy made by FFmpeg.
 - How many MediaCodec decoders the S25 FE opens at once (sets the batch size; the `codec` log lines say `up to N at once`).
 - Frame times while dragging with 20 rows (`FrameLog`).
 
@@ -87,8 +89,8 @@ be proven. Today's "Export N joined" opens one input per clip in the same way, s
 Each step ends with tests, a commit and an APK.
 
 1. **Done. Model:** `Studio.kt` with moves, trims, walls, snapping, flattening and colours.
-2. **Done, to be tried on the phone. Preview:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
-3. **Gestures:** select, move, trim, Discard / Apply, vertical scrolling, waveforms.
+2. **Done. Preview:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
+3. **Done, to be tried on the phone. Gestures:** select, move, trim, Discard / Apply, vertical scrolling, waveforms.
 4. **Export:** batches, audio mix, progress, dates and origin. Snapshots of a Studio video come from that video itself at first.
 
 ## Tests

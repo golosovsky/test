@@ -135,6 +135,23 @@ class ModelTest {
         assertEquals(t.edge(3).first, 3); assertEquals(0f, t.edge(3).second) // one frame per tile: whole tile
     }
 
+    @Test fun zoomIsContinuousBetweenTheLevels() {
+        val t = Timeline(LongArray(3000) { it * 33_333L })
+        var last = Double.MAX_VALUE
+        for (k in 0..900) {
+            val z = k / 100f
+            t.zoomTo(z)
+            val us = Timeline.tileUs(z, 33_333)
+            assertTrue("finer with every step", us < last); last = us
+            assertEquals(z, Timeline.zoomFor(us, 33_333), 0.001f)
+            // The tiles of the level shown, stretched, cover exactly that much time per 56 dp.
+            val tile = if (t.perFrame) 33_333.0 else t.stepMs * 1000.0
+            assertEquals(1.0, tile / t.tileScale / us, 1e-6)
+            assertTrue("tiles stay near their size: ${t.tileScale}", t.tileScale in 0.5..1.8)
+        }
+        assertEquals(Timeline.LEVELS.lastIndex, t.level); assertEquals(1.0, t.tileScale, 1e-9)
+    }
+
     @Test fun zoomLevelsGoFromMinutesToSingleFrames() {
         val t = Timeline(pts)
         assertEquals("1 s", t.levelLabel())
