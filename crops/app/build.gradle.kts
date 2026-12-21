@@ -54,6 +54,7 @@ dependencies {
     implementation("androidx.preference:preference:1.2.1") // settings screens in Android's own list style
     implementation("androidx.metrics:metrics-performance:1.0.0") // JankStats: frame timing in the log
     implementation("androidx.core:core-ktx:1.20.0")
+    implementation("androidx.exifinterface:exifinterface:1.4.2") // snapshots' EXIF (already in the APK through Media3; same version)
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20261213") // the real org.json for plain-JVM tests (Android has it built in)
