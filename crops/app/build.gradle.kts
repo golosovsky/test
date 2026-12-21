@@ -13,8 +13,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // One step per published APK; what changed is in CHANGELOG.md (Keep a Changelog + SemVer).
-        versionCode = 11
-        versionName = "0.10.0"
+        versionCode = 12
+        versionName = "0.10.1"
         // Galaxy S25 FE (and every current phone) is arm64 only: ship one FFmpeg slice.
         ndk { abiFilters += "arm64-v8a" }
     }

@@ -72,9 +72,10 @@ object Storage {
         val byFolder = sortedMapOf<String, MutableList<Long>>()
         runCatching {
             context.contentResolver.query(MediaStore.Downloads.EXTERNAL_CONTENT_URI,
-                arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE),
+                arrayOf(MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns._ID),
                 "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("Download/crops/%"), null)?.use { c ->
-                while (c.moveToNext()) byFolder.getOrPut(c.getString(0).trimEnd('/')) { mutableListOf() } += c.getLong(1)
+                while (c.moveToNext()) byFolder.getOrPut(c.getString(0).trimEnd('/')) { mutableListOf() } +=
+                    Library.sizeOf(context, android.content.ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(2)), c.getLong(1))
             }
         }.onFailure { Log.w(TAG, "storage: downloads unavailable: $it") }
         if ("Download/crops" !in byFolder) byFolder["Download/crops"] = mutableListOf()

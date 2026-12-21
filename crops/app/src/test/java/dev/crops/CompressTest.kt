@@ -65,7 +65,7 @@ class CompressTest {
             val v = ExportTest.probe(out.path, "stream=codec_name,codec_tag_string,pix_fmt,width,height:stream_side_data=rotation", "v:0")
             val hevc = preset.id != "h264q" && preset.id != "yt1080"
             listOf("codec_name=${if (hevc) "hevc" else "h264"}", "width=1920", "height=1080", "rotation=-90",
-                "pix_fmt=${if (preset.id == "dark10") "yuv420p10le" else "yuv420p"}").forEach { assertTrue("${preset.id}: $it in\n$v", v.contains(it)) }
+                "pix_fmt=${if (hevc) "yuv420p10le" else "yuv420p"}").forEach { assertTrue("${preset.id}: $it in\n$v", v.contains(it)) }
             if (hevc) assertTrue("${preset.id}: hvc1 tag", v.contains("codec_tag_string=hvc1"))
             val a = ExportTest.probe(out.path, "stream=codec_name,bit_rate", "a:0")
             assertTrue("${preset.id}: audio copied ($a)", a.contains("codec_name=aac") && Regex("bit_rate=25\\d{4}").containsMatchIn(a))
@@ -90,6 +90,14 @@ class CompressTest {
             "-c:a copy", "-map_metadata 0 -movflags +faststart /cache/compress/encoded.mp4").forEach { assertTrue(it, line.contains(it)) }
         val sw = Compress.args("saf:2.mp4", probe, Compress.preset("hevc"), hwDecode = false, out = "o.mp4").joinToString(" ")
         assertTrue(sw, sw.contains("-noautorotate -i saf:2.mp4") && !sw.contains("mediacodec") && !sw.contains("nv12"))
+    }
+
+    /** The phone's x265 is 10-bit only and rejects "-profile:v main" (seen on the phone: "Invalid or incompatible profile set: main"). */
+    @Test fun x265IsAlwaysTenBitLikeThePhonesBuild() {
+        for (p in Compress.PRESETS) {
+            val v = p.video(probe)
+            if ("libx265" in v) assertTrue("${p.id}: $v", v.containsAll(listOf("main10", "yuv420p10le")) && "main" !in v && "yuv420p" !in v)
+        }
     }
 
     @Test fun hdrKeepsTenBitAndSkipsEightBitPresets() {

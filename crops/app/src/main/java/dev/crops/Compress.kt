@@ -30,44 +30,52 @@ object Compress {
         val unavailable: (Export.Probe) -> String? = { null },
     )
 
-    private fun x265(crf: Int, tenBit: Boolean, extra: String = "") = { p: Export.Probe ->
-        val ten = tenBit || p.hdr // HDR stays 10-bit; libx265 carries its colour tags over from the decoder
-        listOf("-c:v", "libx265", "-preset", "fast", "-crf", "$crf", "-profile:v", if (ten) "main10" else "main",
-            "-pix_fmt", if (ten) "yuv420p10le" else "yuv420p", "-tag:v", "hvc1", // hvc1: what Apple, Samsung and Google players expect
+    /**
+     * x265 is always 10-bit (Main 10): the phone's FFmpegKit build carries a 10-bit-only x265 ("[noasm] 10bit" in
+     * its libavcodec), which refuses "-profile:v main" outright. Measured on the three test clips, 10-bit at the
+     * same CRF is as small and as sharp as 8-bit (and bands less in skies and shadows). Main 10 plays on every
+     * phone that plays HEVC at all. HDR keeps its colour tags: libx265 takes them over from the decoder.
+     */
+    private fun x265(crf: Int, extra: String = "") = { _: Export.Probe ->
+        listOf("-c:v", "libx265", "-preset", "fast", "-crf", "$crf", "-profile:v", "main10",
+            "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", // hvc1: what Apple, Samsung and Google players expect
             "-x265-params", "log-level=warning" + extra)
     }
+
+    /** The phone's x265 has no NEON code: 4.4× slower than with it (13.1 → 3.0 fps on the same desktop core count). */
+    private const val NOASM = "On this phone x265 runs without its NEON code (how FFmpegKit builds it): expect well under real time; long videos take many minutes"
 
     private val sdrOnly = { p: Export.Probe -> if (p.hdr) "HDR video: H.264 here is 8-bit SDR and would wash it out. Use an HEVC preset." else null }
 
     /** Ordered by how useful they are day to day: the first is the recommendation. */
     val PRESETS = listOf(
-        Preset("hevc", "HEVC balanced",
-            "x265 at constant quality 24: the smallest file that still looks like the original on a phone.",
-            listOf("4–6× smaller (16–24% of the original)", "Looks identical at phone size; zoomed 2×, only the finest twigs soften a hair", "Plays on every phone since ~2016, Samsung Gallery, YouTube, WhatsApp"),
-            listOf("Software encode: the slowest after Low light (about 0.6× real time on a desktop CPU; a phone is slower)", "Old Windows PCs need the free HEVC extension"),
-            "16–24% · SSIM 0.980–0.982 · 18–22 fps desktop",
-            false, x265(24, tenBit = false)),
         Preset("hevchw", "HEVC hardware",
-            "The phone's own HEVC encoder chip at 7 Mbit/s (10.5 above 30 fps): seconds, not minutes, and cool.",
+            "The phone's own HEVC encoder chip at 7 Mbit/s (10.5 above 30 fps): the fast one, and cool. Works on this phone.",
             listOf("Many times faster than software, barely uses the battery", "Half the size of the camera's file"),
-            listOf("Bigger than HEVC balanced: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; only measurable on the phone"),
+            listOf("Bigger than HEVC balanced: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; check a result zoomed in"),
             "~50% (fixed bit rate) · measured on the phone only",
             true, { p ->
                 listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
                     "-b:v", if (p.fps > 31) "10500000" else "7000000", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
             }, { p -> if (p.hdr) "HDR video: the hardware path here is 8-bit. Use HEVC balanced (10-bit for HDR)." else null }),
-        Preset("dark10", "Low light (HEVC 10-bit)",
-            "x265 at quality 24 in 10-bit, with x265's dark-scene AQ (aq-mode 3): no banding in night skies and shadows.",
-            listOf("10-bit and the dark-scene bias stop banding and blocking in gradients and shadows", "About as small as HEVC balanced (18–25%)"),
-            listOf("About 30% slower than HEVC balanced", "10-bit HEVC (Main 10): fine on current phones, not on some old TVs and players"),
+        Preset("hevc", "HEVC balanced",
+            "x265 at constant quality 24: the smallest file that still looks like the original on a phone.",
+            listOf("4–6× smaller (16–24% of the original)", "Looks identical at phone size; zoomed 2×, only the finest twigs soften a hair", "Plays on every phone since ~2016, Samsung Gallery, YouTube, WhatsApp"),
+            listOf(NOASM, "Old Windows PCs need the free HEVC extension"),
+            "15–24% · SSIM 0.979–0.982 · 10-bit · 10–13 fps desktop, ~3 without NEON",
+            false, x265(24)),
+        Preset("dark10", "Low light (HEVC)",
+            "HEVC balanced plus x265's dark-scene AQ (aq-mode 3): more bits where it's dark, so night skies and shadows don't block up.",
+            listOf("The dark-scene bias keeps gradients and shadows clean in night video", "About as small as HEVC balanced (18–25%)"),
+            listOf("Slower than HEVC balanced", NOASM),
             "18–25% · SSIM 0.980–0.982 · 13–16 fps desktop",
-            false, x265(24, tenBit = true, extra = ":aq-mode=3")),
+            false, x265(24, extra = ":aq-mode=3")),
         Preset("hevc26", "HEVC smaller",
             "x265 at quality 26: a third smaller again than balanced, for long videos you keep but rarely watch.",
-            listOf("6–9× smaller (11–17%)", "Same speed as HEVC balanced"),
-            listOf("Zoomed in 2×, foliage and fine texture are a little softer; at phone size it still looks the same"),
-            "11–17% · SSIM 0.975–0.979 · 20–23 fps desktop",
-            false, x265(26, tenBit = false)),
+            listOf("6–9× smaller (11–17%)", "A little faster than HEVC balanced"),
+            listOf("Zoomed in 2×, foliage and fine texture are a little softer; at phone size it still looks the same", NOASM),
+            "11–17% · SSIM 0.975–0.979 · 10-bit · 12–15 fps desktop",
+            false, x265(26)),
         Preset("h264q", "H.264 quick",
             "x264 veryfast at quality 21: three times smaller in a few seconds, and it plays absolutely everywhere.",
             listOf("The fastest software preset: ~2× real time on a desktop CPU", "H.264 plays on anything, including old PCs, TVs and browsers"),

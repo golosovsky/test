@@ -4,6 +4,19 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.10.1] - 2026-12-21
+
+### Fixed
+- The x265 presets (HEVC balanced, Low light, HEVC smaller) failed on the phone with "Invalid or incompatible profile set: main": the phone's x265 is built for 10-bit only. They now always encode HEVC Main 10 (same size and quality as 8-bit, measured on all three test clips).
+- A new log, export or compressed file showed **0 B** until Android's media scanner caught up; the size now comes from the file itself. The same fix applies to Settings › Storage.
+
+### Added
+- The **Viewing room** has two sections: **Exports** (`Download/crops`) and **Compressed** (`Download/crops/compressed`). A finished compression puts a badge on its tab.
+
+### Changed
+- **HEVC hardware** comes first and is the recommended preset: the phone's x265 has no NEON code, so software HEVC runs about 4.4× slower than on a normal build, and the presets now say so.
+- "Low light (HEVC 10-bit)" is now "Low light (HEVC)", since every HEVC software preset is 10-bit.
+
 ## [0.10.0] - 2026-12-21
 
 ### Added

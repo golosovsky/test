@@ -682,14 +682,20 @@ class MainActivity : AppCompatActivity() {
 
     private fun tabName(id: Int) = when (id) { R.id.tab_compress -> "compress"; R.id.tab_viewing -> "viewing room"; R.id.tab_logs -> "logs"; else -> "crops" }
 
-    /** Viewing room: every export, newest first; tap plays it in the same player as the source. */
+    /** Viewing room: two sections, exports (Download/crops) then compressed videos (Download/crops/compressed), newest first; tap plays. */
     internal fun showExports() {
-        val files = runCatching { Library.files(this, "crops") }.onFailure { Log.e(TAG, "exports", it) }.getOrDefault(emptyList())
-        rows.rows = files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
-            .ifEmpty { listOf(Library.Row(getString(R.string.no_exports), getString(R.string.no_exports_details))) }
+        fun list(folder: String) = runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList())
+        val exports = list("crops")
+        val compressed = list(Compress.FOLDER)
+        fun section(title: String, files: List<Library.Item>, empty: String, emptyDetails: String) =
+            listOf(Library.Row(title, "", header = true)) +
+                files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
+                    .ifEmpty { listOf(Library.Row(empty, emptyDetails)) }
+        rows.rows = section(getString(R.string.exports_section, exports.size), exports, getString(R.string.no_exports), getString(R.string.no_exports_details)) +
+            section(getString(R.string.compressed_section, compressed.size), compressed, getString(R.string.no_compressed), getString(R.string.no_compressed_viewing))
         rows.active = playing
-        status.text = if (playing == null) resources.getQuantityString(R.plurals.exports, files.size, files.size) else status.text
-        Log.i(TAG, "viewing room: ${files.size} exports")
+        if (playing == null) status.text = getString(R.string.viewing_hint)
+        Log.i(TAG, "viewing room: ${exports.size} exports, ${compressed.size} compressed")
     }
 
     private fun play(f: Library.Item) {
@@ -834,6 +840,7 @@ class MainActivity : AppCompatActivity() {
                     else -> getString(R.string.compress_failed)
                 }
                 if (tab == R.id.tab_compress) { showCompress(); status.text = msg }
+                if (saved != null && tab != R.id.tab_viewing) tabs.getOrCreateBadge(R.id.tab_viewing).let { it.number = it.number + 1 } // listed there too
                 refresh()
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }

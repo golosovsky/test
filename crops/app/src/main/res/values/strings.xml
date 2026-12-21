@@ -34,10 +34,10 @@
     <string name="less">▾ Pros, cons and FFmpeg flags</string>
     <string name="tab_viewing">Viewing room</string>
     <string name="tab_logs">Logs</string>
-    <plurals name="exports">
-        <item quantity="one">%d export in Download/crops · tap to play</item>
-        <item quantity="other">%d exports in Download/crops · tap to play</item>
-    </plurals>
+    <string name="exports_section">Exports (%d) · Download/crops</string>
+    <string name="compressed_section">Compressed (%d) · Download/crops/compressed</string>
+    <string name="no_compressed_viewing">In Compress: pick a preset. Each result is a new file.</string>
+    <string name="viewing_hint">Tap a video to play it</string>
     <string name="no_exports">No exports yet</string>
     <string name="no_exports_details">In Crops: mark IN and OUT, select clips, then Export.</string>
     <string name="playing">Playing %1$s</string>

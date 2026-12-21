@@ -166,8 +166,10 @@ class UiTest {
             a.findViewById<View>(R.id.tab_viewing).performClick(); idle()
             assertTrue(a.tabs.getBadge(R.id.tab_viewing) == null)
             val rows = a.library.adapter as Library.Adapter
-            assertEquals("newest first", listOf(again.name, out.name), rows.rows.map { it.title })
-            a.library.findViewHolderForAdapterPosition(1)!!.itemView.performClick(); idle()
+            assertEquals("two sections, newest first", listOf(a.getString(R.string.exports_section, 2), again.name, out.name,
+                a.getString(R.string.compressed_section, 0), a.getString(R.string.no_compressed)), rows.rows.map { it.title })
+            assertTrue("real sizes, not MediaStore's 0 before its scan", rows.rows[1].details.contains(android.text.format.Formatter.formatShortFileSize(a, again.length())))
+            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick(); idle()
             assertEquals(a.lastExport!!.let { FakeMediaStore.files.entries.first { e -> e.value == out }.key }, a.playing)
             assertEquals(a.playing, a.player.currentMediaItem!!.localConfiguration!!.uri)
             settle(); shot(a, "08_viewing_room")
@@ -207,6 +209,11 @@ class UiTest {
             a.compressList.scrollToPosition(0); idle()
             settle(); shot(a, "08d_compressed")
             val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
+            // The Viewing room lists it too, in its own section (badge until visited).
+            assertEquals(1, a.tabs.getBadge(R.id.tab_viewing)!!.number)
+            a.findViewById<View>(R.id.tab_viewing).performClick(); idle()
+            assertEquals(listOf(a.getString(R.string.compressed_section, 1), small.name), rows.rows.drop(3).map { it.title })
+            settle(); shot(a, "08e_viewing_two_sections")
             listOf("compress hevc (HEVC balanced)", "compress: trying MediaCodec decoding", "compress: cancel requested", "compress hevc CANCELLED", "compress h264q saved")
                 .forEach { assertTrue("log has '$it'", clog.contains(it)) }
 
@@ -220,6 +227,7 @@ class UiTest {
             a.library.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
             waitUntil { rows.itemCount == 3 }
             assertTrue(rows.rows[2].title, Regex("crops_\\d{8}-\\d{6}\\.log").matches(rows.rows[2].title))
+            assertTrue("saved log shows its size: ${rows.rows[2].details}", !rows.rows[2].details.startsWith("0 B"))
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
             a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
             waitUntil { clip().contains("export saved") }
@@ -255,7 +263,7 @@ class UiTest {
                 assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.10.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.10.1", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }

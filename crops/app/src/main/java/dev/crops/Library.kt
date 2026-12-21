@@ -24,8 +24,9 @@ import coil3.video.videoFramePercent
 object Library {
     data class Item(val uri: Uri, val name: String, val size: Long, val addedMs: Long, val durationMs: Long)
 
-    /** One row: [video] rows show a frame of it; [onClick] null = informational (empty state). */
-    data class Row(val title: String, val details: String, val video: Uri? = null, val key: Uri? = null, val onClick: (() -> Unit)? = null)
+    /** One row: [video] rows show a frame of it; [onClick] null = informational (empty state); [header] = a section title. */
+    data class Row(val title: String, val details: String, val video: Uri? = null, val key: Uri? = null,
+                   val header: Boolean = false, val onClick: (() -> Unit)? = null)
 
     /** Files in Download/[folder] (not its subfolders), newest first. */
     fun files(context: Context, folder: String): List<Item> {
@@ -35,12 +36,20 @@ object Library {
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
             MediaStore.MediaColumns.DATE_ADDED, MediaStore.MediaColumns.DURATION, MediaStore.MediaColumns.RELATIVE_PATH,
         ), "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ?", arrayOf("$path/%"), null)?.use { c ->
-            while (c.moveToNext()) if (c.getString(5).trimEnd('/') == path) out += Item(
-                ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0)),
-                c.getString(1), c.getLong(2), c.getLong(3) * 1000, c.getLong(4))
+            while (c.moveToNext()) if (c.getString(5).trimEnd('/') == path) {
+                val uri = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, c.getLong(0))
+                out += Item(uri, c.getString(1), sizeOf(context, uri, c.getLong(2)), c.getLong(3) * 1000, c.getLong(4))
+            }
         }
         return out.sortedWith(compareByDescending<Item> { it.addedMs }.thenByDescending { ContentUris.parseId(it.uri) })
     }
+
+    /**
+     * MediaStore fills SIZE in only when its scanner gets to a file, some time after we wrote it: until then it
+     * reads 0 (a just-saved log showed "0 B"). Then ask the file itself: one fstat, only for those rows.
+     */
+    fun sizeOf(context: Context, uri: Uri, mediaStoreSize: Long): Long = mediaStoreSize.takeIf { it > 0 }
+        ?: runCatching { context.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize.coerceAtLeast(0) } }.getOrNull() ?: 0
 
     /** "0:04 · 1.6 MB · Dec 20, 21:40": locale-aware, as Android's own apps show it. */
     fun details(context: Context, f: Item) = listOfNotNull(
@@ -81,6 +90,12 @@ object Library {
             val row = rows[position]
             h.title.text = row.title
             h.details.text = row.details
+            // A section title: smaller, in the accent colour, no details line; rows are recycled, so set both ways.
+            h.title.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall.takeIf { row.header }
+                ?: com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
+            if (row.header) h.title.setTextColor(com.google.android.material.color.MaterialColors.getColor(h.title, androidx.appcompat.R.attr.colorPrimary))
+            h.details.visibility = if (row.header || row.details.isEmpty()) View.GONE else View.VISIBLE
+            h.itemView.minimumHeight = if (row.header) (40 * h.itemView.resources.displayMetrics.density).toInt() else (64 * h.itemView.resources.displayMetrics.density).toInt()
             h.thumb.visibility = if (row.video != null) View.VISIBLE else View.GONE
             row.video?.let { h.thumb.load(it) { videoFramePercent(0.5) } }
             h.itemView.isActivated = row.key != null && row.key == active

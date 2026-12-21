@@ -46,7 +46,7 @@ class FakeMediaStore : ContentProvider() {
     private fun column(name: String, u: Uri, f: File): Any = when (name) {
         MediaStore.MediaColumns._ID -> ContentUris.parseId(u)
         MediaStore.MediaColumns.DISPLAY_NAME -> f.name
-        MediaStore.MediaColumns.SIZE -> f.length()
+        MediaStore.MediaColumns.SIZE -> 0L // like the phone before its media scanner reaches a new file (the app must cope)
         MediaStore.MediaColumns.DATE_ADDED -> f.lastModified() / 1000
         MediaStore.MediaColumns.DURATION -> 0L
         MediaStore.MediaColumns.RELATIVE_PATH -> f.parentFile!!.relativeTo(root).path + "/"
