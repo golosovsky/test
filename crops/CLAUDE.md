@@ -11,9 +11,8 @@ crops/tools/setup.sh      # JDK 21, Android SDK 37.2, desktop FFmpeg 9.1 (pinned
 ```
 
 Then `cd crops && ./gradlew testDebugUnitTest` runs every test, FFmpeg ones included, against the same FFmpeg release
-the phone runs. The reference clips are not in git (public repository): if `setup.sh` reports them missing, ask the
-owner for the Google Drive folder and put them in `crops/testdata/` (names and md5s in DEVICE.md). Without them the
-FFmpeg-backed tests are skipped, not failed: say so when reporting results.
+the phone runs, on the reference clips in `crops/testdata/` (committed; details in DEVICE.md). APKs are signed
+with `crops/signing/crops-debug.keystore`, so any machine's build installs over the phone's copy.
 
 ## Ground rules from the owner
 

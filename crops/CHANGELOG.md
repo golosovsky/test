@@ -14,6 +14,7 @@ Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 ### Added
 - `tools/setup.sh`: one command for the whole toolchain (JDK 21, Android SDK, desktop FFmpeg 9.1 pinned by lock file, hyperfine/perf), so every machine and session tests against the phone's FFmpeg release. Gradle finds it and the reference clip without environment variables.
 - [DEVICE.md](DEVICE.md): everything known about the S25 FE from its files and logs, for end-to-end testing.
+- The three S25 FE reference clips (`testdata/`) and the signing key (`signing/crops-debug.keystore`) are in the repository: every machine runs the same tests and builds APKs that install as updates.
 - Tests now run on FFmpeg 9.1 (was 6.1 on the build machine); the old audio-bitrate failure is gone.
 
 ## [0.11.0] - 2026-12-21

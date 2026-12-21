@@ -19,13 +19,26 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
 
+    signingConfigs {
+        // The key every Crops APK so far was signed with, kept in the repo so any machine builds an APK that
+        // installs over the one on the phone (a different key forces an uninstall). Android's standard debug key
+        // format and passwords; the certificate SHA-256 is in DEVICE.md.
+        create("crops") {
+            storeFile = rootProject.file("signing/crops-debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
+    }
+
     buildTypes {
+        debug { signingConfig = signingConfigs.getByName("crops") }
         release {
             // No R8: the APK is ~95% FFmpeg .so files anyway, and FFmpegKit's JNI callbacks and
             // Coil's ServiceLoader-registered video decoder then work with zero keep rules.
             isMinifyEnabled = false
-            // Sideloaded personal app: sign with the local debug key so the APK installs directly.
-            signingConfig = signingConfigs.getByName("debug")
+            // Sideloaded personal app: signed with the repo's key so the APK installs directly, from any machine.
+            signingConfig = signingConfigs.getByName("crops")
         }
     }
 }

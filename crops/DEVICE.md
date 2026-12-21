@@ -74,9 +74,8 @@ Desktop tests use the same release: conda-forge `ffmpeg 9.1.0 gpl_h6aad29e_902` 
 
 ## Reference clips
 
-Shot on this phone by the owner for tests and benchmarks; kept out of git (the repository is public). Put them in
-`crops/testdata/` (git-ignored); `tools/setup.sh` checks them by md5. Source: the owner's Google Drive folder
-(ask the owner for the link; a session with the Google Drive connector can then download them by name).
+Shot on this phone by the owner for tests and benchmarks, committed in `crops/testdata/` (the owner chose to
+publish them with the repository). `tools/setup.sh` checks their md5s.
 
 | File | Bytes | md5 | Content |
 |---|---|---|---|
@@ -94,7 +93,7 @@ Shot on this phone by the owner for tests and benchmarks; kept out of git (the r
 
 ## Signing
 
-The APK is signed with the debug key of the machine that built it. The current APK's certificate SHA-256 is
+Every APK is signed with `signing/crops-debug.keystore` (committed; standard debug-key passwords, alias
+`androiddebugkey`), whatever machine builds it. Certificate SHA-256:
 `9745b2426053847c4680504f9c6451aca655a5c73bf0de014ef8f8f10c93b82c`
-(`apksigner verify --print-certs crops/Crops.apk`). An APK signed with another key will not install over it:
-uninstall first (the app keeps no data).
+(`apksigner verify --print-certs crops/Crops.apk`), the same as 0.10.1–0.11.1 on the phone.

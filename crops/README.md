@@ -135,7 +135,7 @@ crops/tools/setup.sh                 # once per machine/session: JDK 21, Android
 cd crops && ./gradlew testDebugUnitTest
 ```
 
-`tools/setup.sh` installs the desktop FFmpeg the tests use: **9.1, the phone's own release**, pinned package by package (`tools/env/ffmpeg-9.1-linux-64.lock`, conda-forge) into `.tools/ffmpeg/bin`. Gradle finds it and the reference clip `testdata/20261220_210543.mp4` by itself; `FFMPEG_DIR` and `CROPS_TEST_VIDEO` still override them.
+`tools/setup.sh` installs the desktop FFmpeg the tests use: **9.1, the phone's own release**, pinned package by package (`tools/env/ffmpeg-9.1-linux-64.lock`, conda-forge) into `.tools/ffmpeg/bin`. Gradle finds it and the reference clip `testdata/20261220_210543.mp4` (the three S25 FE clips are committed in `testdata/`) by itself; `FFMPEG_DIR` and `CROPS_TEST_VIDEO` still override them.
 
 Tests run in parallel: one JVM per test class, and the cut checks on separate threads (about 27 s for the whole suite on 4 CPUs).
 
@@ -233,4 +233,4 @@ App and tab icons: 🌾 "sheaf of rice", 🎦 "cinema" and 🪵 "wood" from [Not
 crops/tools/setup.sh && cd crops && ./gradlew assembleRelease   # JDK 21 + Android SDK (platform 37.2)
 ```
 
-The APK is signed with the build machine's debug key. If a future build comes from a different machine, uninstall the old app first. The app keeps no data, so nothing is lost.
+The APK is signed with the key in `signing/crops-debug.keystore`, so a build from any machine installs as an update.

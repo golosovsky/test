@@ -13,8 +13,7 @@
 #                               conda-forge build gpl_h6aad29e_902 with libx264 164.3095 and libx265 3.5, installed
 #                               from the exact lock file tools/env/ffmpeg-9.1-linux-64.lock (every package + md5)
 #   hyperfine, perf             apt, for tools/profile.py (optional: failures only warn)
-#   reference videos            crops/testdata/*.mp4: see crops/DEVICE.md ("Reference clips") for where they come
-#                               from; the script checks their md5s and says which are missing
+#   reference videos            crops/testdata/*.mp4 are committed; the script checks their md5s
 #
 # Gradle picks crops/.tools/ffmpeg/bin and crops/testdata/20261220_210543.mp4 up by itself (app/build.gradle.kts),
 # so afterwards plain `./gradlew testDebugUnitTest` runs the whole suite, FFmpeg tests included.
