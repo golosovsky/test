@@ -23,13 +23,15 @@ object Export {
                 /** Set when this video is one of Crops' own artifacts: what it was made from. */
                 val origin: Origin? = null,
                 /** Written by Android's MP4 writer (tag com.android.version): creation_time is when recording stopped. */
-                val androidRecorder: Boolean = false) {
+                val androidRecorder: Boolean = false,
+                /** The picture's size as stored (before the rotation flag), and its colour tags as setparams options. */
+                val width: Int = 1920, val height: Int = 1080, val color: String = "") {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
     }
 
     fun probeStreamsArgs(url: String) =
-        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_transfer,pix_fmt:stream_side_data=rotation:format_tags", "-of", "json", url)
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_range,color_space,color_primaries,color_transfer,pix_fmt:stream_side_data=rotation:format_tags", "-of", "json", url)
 
     /**
      * [streams]: ffprobe's JSON, read with Android's built-in org.json. The hardware decoder is simply
@@ -51,7 +53,9 @@ object Export {
             audio != null, Math.round(rotation).toInt(), audio?.optString("codec_name").orEmpty(), hdr,
             Taken.parse(tags?.optString("creation_time")), Taken.utcOffsetMinutes(tags?.optString("com.samsung.android.utc_offset")),
             Regex("p1[0-6]|p010|p016").containsMatchIn(pixFmt), Origin.decode(tags?.optString("comment")),
-            tags?.has("com.android.version") == true)
+            tags?.has("com.android.version") == true, video.optInt("width", 1920), video.optInt("height", 1080),
+            listOf("range" to "color_range", "colorspace" to "color_space", "color_primaries" to "color_primaries", "color_trc" to "color_transfer")
+                .mapNotNull { (option, key) -> video.optString(key).takeIf { it.isNotEmpty() && it != "unknown" }?.let { "$option=$it" } }.joinToString(":"))
     }
 
     /**
@@ -120,7 +124,11 @@ object Export {
      * hardware = MediaCodec decode + encode; otherwise software decode + libx264 (fallback).
      */
     /** FFmpeg runs, in order, and the finished file they leave in the scratch folder. */
-    class Job(val commands: List<List<String>>, val result: String)
+    class Job(val commands: List<List<String>>, val result: String,
+              /** Progress already made (ms of finished video) when each command starts. */
+              val startsMs: List<Long> = commands.map { 0L },
+              /** Small text files the commands read, by path. */
+              val texts: Map<String, String> = emptyMap())
 
     /**
      * The export as FFmpeg runs. Every output is inside [scratchDir] (the app's private cache): FFmpeg
@@ -146,15 +154,7 @@ object Export {
 
     fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true,
                    meta: List<String> = emptyList()): List<String> {
-        val pts = probe.pts; val shortSide = probe.shortSide; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
-        val fps = probe.fps
-        val high = fps > 31
-        val bitrate = when {
-            minOf(shortSide, 1080L) >= 1080 -> if (high) 12_000_000 else 8_000_000
-            minOf(shortSide, 1080L) >= 720 -> if (high) 7_500_000 else 5_000_000
-            else -> if (high) 4_000_000 else 2_500_000
-        }
-        val gop = Math.round(fps).toInt().coerceAtLeast(1)
+        val pts = probe.pts; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
         val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info") // -benchmark: FFmpeg reports its CPU/real time and peak memory
         for (c in clips) {
             val (start, duration) = window(pts, c.first, c.last)
@@ -172,19 +172,37 @@ object Export {
         args += listOf("-filter_complex", graph, "-map", "[v]")
         if (hasAudio) args += listOf("-map", "[ca]")
         args += listOf("-fps_mode", "passthrough")
-        args += if (hardware) listOf(
-            "-c:v", "h264_mediacodec", "-ndk_codec", "1", "-profile:v", "high",
-            "-bitrate_mode", "vbr", "-b:v", "$bitrate", "-g", "$gop",
-        ) else listOf(
-            "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
-            "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "2",
-        )
-        if (hasAudio) args += listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2")
+        args += videoEncoder(probe, hardware)
+        if (hasAudio) args += AUDIO_ENCODER
         args += meta
         if (faststart) args += listOf("-movflags", "+faststart")
         args += out
         return args
     }
+
+    /** YouTube's recommended bitrates, on the phone's encoder or libx264. [bFrames]: only libx264 makes them. */
+    fun videoEncoder(probe: Probe, hardware: Boolean, bFrames: Int = 2): List<String> {
+        val fps = probe.fps; val high = fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
+        val bitrate = when {
+            shortSide >= 1080 -> if (high) 12_000_000 else 8_000_000
+            shortSide >= 720 -> if (high) 7_500_000 else 5_000_000
+            else -> if (high) 4_000_000 else 2_500_000
+        }
+        val gop = Math.round(fps).toInt().coerceAtLeast(1)
+        return if (hardware) listOf(
+            "-c:v", "h264_mediacodec", "-ndk_codec", "1", "-profile:v", "high",
+            "-bitrate_mode", "vbr", "-b:v", "$bitrate", "-g", "$gop",
+        ) else listOf(
+            "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
+            "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "$bFrames",
+        )
+    }
+
+    /**
+     * AAC as YouTube recommends it. twoloop: FFmpeg 9.1's new default coder (nmr) never returns on some sounds at 384 kbps
+     * (27 of 60 random mixes of the camera clips; none with twoloop, nor with nmr up to 320 kbps).
+     */
+    val AUDIO_ENCODER = listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2", "-aac_coder", "twoloop")
 
     /** Output placeholder for [thumbArgs]: the engine points it at an in-memory pipe. */
     const val PIPE = "pipe:1"
@@ -267,6 +285,9 @@ object Export {
     /** Output name: original name + export timestamp + clip ids in pick order. */
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"
+
+    /** The same for a Studio video. */
+    fun studioName(baseName: String, stamp: String) = "${baseName}_studio_$stamp.mp4"
 
     internal fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
 }

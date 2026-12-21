@@ -24,6 +24,7 @@ class ExportTest {
         lateinit var probe: Export.Probe
         val work = File(System.getProperty("java.io.tmpdir"), "crops-test").apply { mkdirs() }
         private lateinit var source: List<ByteArray>
+        val sourceFrames get() = source
         private const val W = 64
         private const val H = 36
 

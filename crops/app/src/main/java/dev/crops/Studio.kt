@@ -192,23 +192,91 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
      * Every unmuted block's audio at its place, summed at full level and limited below clipping, exactly [length] long: 48 kHz
      * stereo 16-bit into [Export.PIPE]. [input] gives a fresh URL per FFmpeg input ([Engine.input]).
      */
-    fun mixArgs(input: () -> String): List<String> {
-        val args = mutableListOf("-hide_banner", "-benchmark", "-v", "info")
-        val graph = StringBuilder()
-        val heard = blocks.filter { it.heard }
+    fun mixArgs(input: () -> String): List<String> = listOf("-hide_banner", "-benchmark", "-v", "info") + soundInputs(input) +
+        listOf("-filter_complex", soundGraph(0), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
+
+    private val heard get() = blocks.filter { it.heard }
+
+    private fun soundInputs(input: () -> String) = heard.flatMap { listOf("-ss", Export.sec(it.audioFrom), "-t", Export.sec(it.audioTo - it.audioFrom), "-vn", "-i", input()) }
+
+    /** The mix as a filtergraph ending in [a], its sounds being FFmpeg's inputs from number [first] on. */
+    private fun soundGraph(first: Int): String {
+        val heard = heard
         require(heard.isNotEmpty()) { "everything is muted: nothing to mix" }
-        heard.forEachIndexed { i, b ->
-            args += listOf("-ss", Export.sec(b.audioFrom), "-t", Export.sec(b.audioTo - b.audioFrom), "-vn", "-i", input())
-            graph.append("[$i:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay=${sample(audioFrom(b))}S:all=1[a$i];")
+        return heard.withIndex().joinToString("") { (i, b) ->
+            "[${first + i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay=${sample(audioFrom(b))}S:all=1[a$i];"
+        } + heard.indices.joinToString("") { "[a$it]" } +
+            "amix=inputs=${heard.size}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0:latency=1,apad,atrim=end_sample=${sample(length)}[a]"
+    }
+
+    // ---- export -----------------------------------------------------------------------------------------
+
+    /**
+     * A stretch of the exported picture: source [frames], or black when null, on screen [from]..<[to]. The first frame
+     * appears at [from] (a cut may fall in the middle of one), every other at source time + [offset].
+     */
+    data class Shot(val frames: IntRange?, val offset: Long, val from: Long, val to: Long)
+
+    /** [runs] as whole frames. Anything on screen for less than [SLIVER_US] is left out and its neighbour fills in: no eye or player shows it. */
+    fun shots(): List<Shot> {
+        val kept = runs().filter { it.to - it.from >= SLIVER_US }
+        return kept.mapIndexed { i, r ->
+            val from = if (i == 0) 0L else r.from; val to = kept.getOrNull(i + 1)?.from ?: length
+            val b = r.block ?: return@mapIndexed Shot(null, 0, from, to)
+            val first = (Export.countBelow(pts, r.from + SLIVER_US - b.offset + 1) - 1).coerceIn(b.video)
+            val last = (Export.countBelow(pts, r.to - SLIVER_US - b.offset + 1) - 1).coerceIn(first, b.video.last)
+            Shot(first..last, b.offset, from, to)
         }
-        graph.append(heard.indices.joinToString("") { "[a$it]" })
-            .append("amix=inputs=${heard.size}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0:latency=1,apad,atrim=end_sample=${sample(length)}[a]")
-        return args + listOf("-filter_complex", graph.toString(), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
+    }
+
+    /**
+     * The new video as FFmpeg runs, all inside [scratchDir] like [Export.exportJob]: the picture in batches of [batch] shots,
+     * then one last run that joins the batches without re-encoding, mixes the sound and restores the camera's rotation flag.
+     * Batches because every shot is an input with its own decoder: 20 in one run took 1.4 GB, and a phone has few hardware decoders.
+     * No B-frames: each batch then decodes and shows its frames in the same order, so batches join on the exact tick.
+     */
+    fun exportJob(input: () -> String, probe: Export.Probe, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList(), batch: Int = BATCH): Export.Job {
+        val quiet = listOf("-y", "-hide_banner", "-benchmark", "-v", "info")
+        val format = if (hardware) "nv12" else "yuv420p"
+        val batches = shots().chunked(batch)
+        val pictures = batches.mapIndexed { n, shots ->
+            val start = tick(shots.first().from)
+            val inputs = mutableListOf<String>(); var k = 0
+            val graph = shots.withIndex().joinToString("") { (i, shot) ->
+                val at = tick(shot.from) - start
+                if (shot.frames == null) {
+                    "color=c=black:s=${probe.width}x${probe.height}:r=${Math.round(probe.fps * 1000)}/1000:d=${Export.sec(maxOf(1, shot.to - shot.from - SLIVER_US))}," +
+                        "format=$format,setsar=1,${if (probe.color.isEmpty()) "" else "setparams=${probe.color},"}settb=1/$TICKS,setpts=PTS+$at[s$i];"
+                } else {
+                    val (from, duration) = Export.window(pts, shot.frames.first, shot.frames.last)
+                    if (hardware) inputs += listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1")
+                    inputs += listOf("-noautorotate", "-ss", Export.sec(from), "-t", Export.sec(duration), "-an", "-i", input())
+                    "[${k++}:v:0]format=$format,setsar=1,settb=1/$TICKS,setpts='if(eq(N,0),$at,PTS-STARTPTS+(${tick(shot.offset + pts[shot.frames.first]) - start}))'[s$i];"
+                }
+            } + shots.indices.joinToString("") { "[s$it]" } + "interleave=n=${shots.size},${Export.FIT_1080}[v]"
+            quiet + inputs + listOf("-filter_complex", graph, "-map", "[v]", "-fps_mode", "passthrough", "-enc_time_base:v", "1:$TICKS") +
+                Export.videoEncoder(probe, hardware, bFrames = 0) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
+        }
+        // Each batch lasts exactly until the next one starts, whatever its own file says.
+        val list = "ffconcat version 1.0\n" + batches.withIndex().joinToString("") { (n, s) ->
+            "file part$n.mp4\nduration ${Export.sec(Math.round((tick(s.last().to) - tick(s.first().from)) * 1e6 / TICKS))}\n"
+        }
+        val sound = probe.hasAudio && heard.isNotEmpty()
+        val join = quiet + (if (probe.rotation != 0) listOf("-display_rotation:v:0", "${probe.rotation}") else emptyList()) +
+            listOf("-f", "concat", "-i", "$scratchDir/parts.txt") + (if (sound) soundInputs(input) + listOf("-filter_complex", soundGraph(1)) else emptyList()) +
+            listOf("-map", "0:v:0", "-c:v", "copy", "-video_track_timescale", "$TICKS") + (if (sound) listOf("-map", "[a]") + Export.AUDIO_ENCODER else emptyList()) +
+            meta + listOf("-movflags", "+faststart", "$scratchDir/final.mp4")
+        return Export.Job(pictures + listOf(join), "$scratchDir/final.mp4", batches.map { it.first().from / 1000 } + (length / 1000), mapOf("$scratchDir/parts.txt" to list))
     }
 
     companion object {
         const val RATE = 48_000
         const val FRAME_BYTES = 4 // stereo, 16-bit
+        const val TICKS = 90_000 // the exported picture's clock, per second: the camera's own
+        const val SLIVER_US = 1000L
+        const val BATCH = 4
+
+        private fun tick(us: Long) = Math.round(us * TICKS / 1e6)
 
         fun sample(us: Long) = Math.round(us * RATE / 1e6)
 
