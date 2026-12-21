@@ -393,6 +393,7 @@ class MainActivity : AppCompatActivity() {
         val u = uri ?: return
         if (probe?.hasAudio != true) return
         strip.invalidate()
+        studioTimeline.plainLoudness = laneStyle() == LANE_AREA
         loadLane(u, if (laneStyle().let { it == LANE_AREA || it == LANE_EVENTS }) "loudness" else "peaks") // bars and line both draw the peaks
     }
 
@@ -405,7 +406,7 @@ class MainActivity : AppCompatActivity() {
                 var w: Wave? = null
                 val ok = engine.stream(Export.waveArgs(engine.input(this, u))) { w = Wave.read(it) }
                 Log.i(TAG, "lane peaks: ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
-                runOnUiThread { laneLoading.remove(data); if (uri == u && w != null) { wave = w; strip.invalidate(); studioTimeline.wave = w } }
+                runOnUiThread { laneLoading.remove(data); if (uri == u && w != null) { wave = w; strip.invalidate() } }
             } else {
                 // FFmpeg's EBU R128 meter: momentary loudness every 100 ms, as text through memory.
                 var l: Loudness? = null
@@ -413,7 +414,7 @@ class MainActivity : AppCompatActivity() {
                 val meter = now() - started
                 l?.events // the events lane's baseline and scaling, here rather than on the UI thread
                 Log.i(TAG, "lane loudness: ${l?.ms?.size ?: 0} points in $meter ms, events in ${now() - started - meter} ms" + if (!ok) " (FFmpeg failed)" else "")
-                runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate() } }
+                runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate(); studioTimeline.loudness = l } }
             }
         }
     }
@@ -1005,13 +1006,13 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "studio: ${clips.joinToString { "#${it.id} f${it.a}..f${it.b}" }}, ${s.length / 1000} ms, ${s.runs().size} runs")
             if (studioPlayer == null) studioPlayer = StudioPlayer(this, ::onStudioPlaying)
             if (kept != null) Log.i(TAG, "studio: edits kept, rows ${s.blocks.joinToString { "#${it.id}" }}")
-            studioTimeline.studio = s; studioTimeline.wave = wave; studioTimeline.show(0)
+            studioTimeline.studio = s; studioTimeline.loudness = loudness; studioTimeline.show(0)
             // The finest zoom that still shows the whole new video at once.
             val span = (resources.displayMetrics.widthPixels / 2).toDouble()
             zoomStudio(Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
             studioPlayer!!.load(src, s, null, 0)
             mixStudio(src, s, p.hasAudio)
-            if (p.hasAudio) loadLane(src, "peaks") // the rows' waveforms
+            if (p.hasAudio) loadLane(src, "loudness") // the rows' sound curves
         }
         studioSteps.getTabAt(1)?.select()
         showStudioStep()
@@ -1033,7 +1034,7 @@ class MainActivity : AppCompatActivity() {
     private fun resetStudio() {
         studio = null; studioOrder = emptyList(); mixRun++; mixed = false
         studioPlayer?.clear()
-        studioTimeline.studio = null; studioTimeline.wave = null
+        studioTimeline.studio = null; studioTimeline.loudness = null
         if (arranging) pickClips()
     }
 

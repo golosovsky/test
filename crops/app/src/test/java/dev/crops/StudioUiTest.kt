@@ -125,7 +125,7 @@ class StudioUiTest {
         settle(); shot(a, "13_studio_select_20")
         val before = a.findViewById<View>(R.id.player).height
         a.findViewById<View>(R.id.export).performClick()
-        waitUntil { a.mixed && a.wave != null }; settle()
+        waitUntil { a.mixed && a.loudness != null }; settle()
         val t = a.studioTimeline; val s = a.studio!!
         shot(a, "14_studio_20")
         assertEquals("the preview keeps its size", before, a.findViewById<View>(R.id.player).height)
@@ -161,7 +161,7 @@ class StudioUiTest {
         a.findViewById<View>(R.id.tab_studio).performClick(); idle()
         mark(a, 30, 59); mark(a, 90, 119)
         a.findViewById<View>(R.id.export).performClick()
-        waitUntil { a.mixed && a.wave != null }; settle()
+        waitUntil { a.mixed && a.loudness != null }; settle()
         return a.studio!!
     }
 

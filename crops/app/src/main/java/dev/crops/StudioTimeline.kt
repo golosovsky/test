@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.os.SystemClock
 import android.util.AttributeSet
 import android.util.Log
@@ -17,7 +18,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * The Studio timeline: a time ruler, one row per block (video bar over audio bar with its waveform, in the clip's
+ * The Studio timeline: a time ruler, one row per block (video bar over audio bar with its sound curve, in the clip's
  * colour), and the white line in the centre through all of it. Each row starts with an eye and a speaker: tap to hide its
  * picture or mute its sound. Dragging sideways scrubs, up and down scrolls the rows; a tap selects a pair; a long press
  * picks it up to move along the timeline or to another row; a double tap opens it for trimming, with a handle on each end
@@ -49,8 +50,11 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
         private set
     var trimming: Int? = null
         private set
-    var wave: Wave? = null
+    /** What the sound bars draw, the same as the strip's audio lane: where something happens, or (Settings) plain [loudness]. */
+    var loudness: Loudness? = null
         set(v) { field = v; invalidate() }
+    var plainLoudness = false
+        set(v) { if (field != v) { field = v; invalidate() } }
     /** Timeline time under the white line. */
     var position = 0L
         private set
@@ -402,11 +406,12 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     private val lane = Paint().apply { color = MaterialColors.getColor(this@StudioTimeline, com.google.android.material.R.attr.colorSurfaceContainerLow) }
     private val band = Paint().apply { color = MaterialColors.getColor(this@StudioTimeline, com.google.android.material.R.attr.colorSurfaceContainerHigh) }
     private val line = Paint().apply { color = 0xA6FFFFFF.toInt(); strokeWidth = d }
-    private val waveform = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.5f * d }
+    private var lines = FloatArray(512)
+    private val ink = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeWidth = 1.5f * d; strokeJoin = Paint.Join.ROUND }
+    private val curve = Path(); private val area = Path()
     private val playhead = Paint().apply { color = Color.WHITE }
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE; textSize = 9.5f * resources.displayMetrics.scaledDensity; fontFeatureSettings = "tnum" }
     private val name = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xE6000000.toInt(); textSize = 11 * resources.displayMetrics.scaledDensity; isFakeBoldText = true; strokeWidth = 1.5f * d }
-    private var lines = FloatArray(512)
     /** Clip ids drawn last time, for tests: only the rows on screen. */
     internal val drawn = ArrayList<Int>()
 
@@ -471,29 +476,40 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
             val r = xOf(s.videoTo(b)); val label = "#${b.id}"
             if (r - l > name.measureText(label) + 8 * d) c.drawText(label, l + 5 * d, (top + mid) / 2 + name.textSize * 0.36f, name)
         }
-        if (bar(s.audioFrom(b), s.audioTo(b), mid + barGap, bottom, darker(color), b.heard) && b.heard) drawWave(c, s, b, mid + barGap, bottom, color)
+        if (bar(s.audioFrom(b), s.audioTo(b), mid + barGap, bottom, darker(color), b.heard) && b.heard) drawSound(c, s, b, mid + barGap, bottom, color)
     }
 
-    /** The source's peaks, on a time grid fixed to the source so bars slide with the clip and never shimmer. */
-    private fun drawWave(c: Canvas, s: Studio, b: Studio.Block, top: Float, bottom: Float, color: Int) {
-        val wave = wave ?: return
-        val step = maxOf(1.0, 3 * d / scale / 1000) // ms per bar
-        val from = maxOf(s.audioFrom(b), position - (width / 2 / scale).toLong()) - b.offset
-        val to = minOf(s.audioTo(b), position + (width / 2 / scale).toLong()) - b.offset
-        val i0 = Math.ceil(from / 1000.0 / step).toLong(); val i1 = Math.floor(to / 1000.0 / step).toLong() - 1
-        val mid = (top + bottom) / 2; val half = (bottom - top) / 2 - d
-        var n = 0
-        for (i in i0..i1) {
-            val ms = i * step
-            if (ms >= wave.lengthMs) break
-            val v = maxOf(0.5f, wave.peak(ms, ms + step).toFloat() / wave.loudest * half)
-            val x = xOf(b.offset + ((ms + step / 2) * 1000).toLong())
-            if (n + 4 > lines.size) lines = lines.copyOf(lines.size * 2)
-            lines[n++] = x; lines[n++] = mid - v; lines[n++] = x; lines[n++] = mid + v
+    /**
+     * The meter's points (every 100 ms of the source) as a filled curve standing on the bar's floor. Points are pinned to
+     * the source, so the curve slides with the clip without changing shape, and trimming only uncovers more of it.
+     */
+    private fun drawSound(c: Canvas, s: Studio, b: Studio.Block, top: Float, bottom: Float, color: Int) {
+        val l = loudness ?: return
+        if (l.ms.isEmpty()) return
+        val left = maxOf(xOf(s.audioFrom(b)), gutter.toFloat()); val right = minOf(xOf(s.audioTo(b)), width.toFloat())
+        if (right <= left) return
+        fun height(i: Int) = if (plainLoudness) ((l.lufs[i] - Loudness.FLOOR) / (l.loudest - Loudness.FLOOR)).coerceIn(0f, 1f) else l.events[i]
+        val x0 = xOf(b.offset); val perMs = 1000 * scale
+        var i = l.ms.binarySearch((left - x0) / perMs).let { if (it >= 0) it else -it - 1 }.minus(1).coerceIn(0, l.ms.lastIndex)
+        val floor = bottom - 1.5f * d; val room = floor - top - 2 * d
+        curve.rewind()
+        val first = (x0 + l.ms[i] * perMs).toFloat()
+        var x = first; var tallest = height(i)
+        curve.moveTo(x, floor - tallest * room)
+        while (x < right && ++i < l.ms.size) { // up to the first point past the bar; when zoomed out, the tallest of each pixel
+            tallest = maxOf(tallest, height(i))
+            val at = (x0 + l.ms[i] * perMs).toFloat()
+            if (at - x < d && i < l.ms.lastIndex) continue
+            x = at; curve.lineTo(x, floor - tallest * room); tallest = 0f
         }
-        waveform.color = color
-        if (trimming != null && trimming != b.id) waveform.alpha = 90
-        c.drawLines(lines, 0, n, waveform)
+        area.rewind(); area.addPath(curve); area.lineTo(x, floor); area.lineTo(first, floor); area.close()
+        val alpha = if (trimming != null && trimming != b.id) 90 else 255
+        ink.color = color; ink.style = Paint.Style.FILL; ink.alpha = alpha * 6 / 10
+        c.save(); c.clipRect(left, top, right, bottom)
+        c.drawPath(area, ink)
+        ink.style = Paint.Style.STROKE; ink.alpha = alpha
+        c.drawPath(curve, ink)
+        c.restore()
     }
 
     private fun darker(c: Int) = Color.rgb(Color.red(c) * 2 / 5, Color.green(c) * 2 / 5, Color.blue(c) * 2 / 5)
