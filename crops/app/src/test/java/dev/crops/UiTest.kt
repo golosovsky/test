@@ -76,11 +76,22 @@ class UiTest {
             lane(LANE_BARS); settle(a) // bars for the rest: the look that used to jiggle
             assertAllTilesExact(a)
             assertEquals(0, a.currentFrame())
+            // The ruler: whole seconds at 1 s per tile, spaced so labels never crowd.
+            a.strip.drawToBitmap()
+            assertTrue("ruler ${a.ruler.drawn}", a.ruler.drawn.size >= 2 && a.ruler.drawn.all { Regex("\\d:\\d\\d").matches(it) } && "0:00" in a.ruler.drawn)
+            assertEquals("🎬 ref.mp4", a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
+            assertEquals(DesktopEngine.video, a.findViewById<android.widget.TextView>(R.id.context_path).text.toString())
 
             // Turn the zoom wheel four detents (finger right to left): 1 s per tile down to single frames.
             turnWheel(a, +4)
             assertTrue("at ${a.timeline.levelLabel()}", a.timeline.perFrame)
             assertEquals(a.timeline.level, a.wheel.level)
+            assertEquals("a click per detent", 4, a.wheel.felt["DETENT"])
+            assertTrue("ridge ticks between detents: ${a.wheel.felt}", (a.wheel.felt["RIDGE"] ?: 0) >= 8)
+            a.strip.drawToBitmap()
+            assertTrue("frame ruler ${a.ruler.drawn}", a.ruler.drawn.isNotEmpty() && a.ruler.drawn.all { Regex("\\d:\\d\\d\\.\\d{3}").matches(it) })
+            turnWheel(a, +3) // already at the finest: the ring stops (and thuds), the zoom stays
+            assertTrue(a.timeline.perFrame); assertEquals("STOP", a.wheel.lastFeel)
             settle(a); assertAllTilesExact(a)
             settle(a); shot(a, "02_frame_zoom")
             assertLanePinned(a)
@@ -160,19 +171,30 @@ class UiTest {
             }
             idle()
 
-            // Two new exports wait in the Viewing room (badge on its tab).
-            assertEquals(2, a.tabs.getBadge(R.id.tab_viewing)!!.number)
-            val editorFrame = a.currentFrame()
-            a.findViewById<View>(R.id.tab_viewing).performClick(); idle()
-            assertTrue(a.tabs.getBadge(R.id.tab_viewing) == null)
+            // 📷 Snapshot of the frame under the playhead: a lossless PNG dated when that moment was filmed.
+            val snapFrame = a.currentFrame()
+            a.findViewById<View>(R.id.snapshot).performClick()
+            waitUntil { !a.snapshotting }
+            val snap = FakeMediaStore.files.getValue(a.lastSnapshot ?: error("snapshot failed"))
+            assertTrue(snap.path, Regex(".*/Download/crops/snapshots/ref_snapshot_\\d{8}-\\d{6}_f$snapFrame\\.png").matches(snap.path))
+            assertSnapshot(snap, ExportTest.probe, snapFrame)
+
+            // Everything made so far waits in Artifacts (badge on its tab): two crops and the snapshot.
+            assertEquals(3, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
+            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
+            assertTrue(a.tabs.getBadge(R.id.tab_artifacts) == null)
             val rows = a.library.adapter as Library.Adapter
-            assertEquals("two sections, newest first", listOf(a.getString(R.string.exports_section, 2), again.name, out.name,
-                a.getString(R.string.compressed_section, 0), a.getString(R.string.no_compressed)), rows.rows.map { it.title })
+            assertEquals("three sections, newest first", listOf(a.getString(R.string.crops_section, 2), again.name, out.name,
+                a.getString(R.string.compressed_section, 0), a.getString(R.string.no_compressed),
+                a.getString(R.string.snapshots_section, 1), snap.name), rows.rows.map { it.title })
             assertTrue("real sizes, not MediaStore's 0 before its scan", rows.rows[1].details.contains(android.text.format.Formatter.formatShortFileSize(a, again.length())))
-            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick(); idle()
-            assertEquals(a.lastExport!!.let { FakeMediaStore.files.entries.first { e -> e.value == out }.key }, a.playing)
-            assertEquals(a.playing, a.player.currentMediaItem!!.localConfiguration!!.uri)
-            settle(); shot(a, "08_viewing_room")
+            val grid = a.library.layoutManager as androidx.recyclerview.widget.GridLayoutManager
+            assertEquals("a snapshot is a big thumbnail, half the width", 1, grid.spanSizeLookup.getSpanSize(6))
+            assertEquals(2, grid.spanSizeLookup.getSpanSize(1))
+            assertEquals("the open video stays highlighted", Uri.fromFile(File(DesktopEngine.video)), rows.active)
+            assertEquals("the player still shows the open video", Uri.fromFile(File(DesktopEngine.video)), a.player.currentMediaItem!!.localConfiguration!!.uri)
+            settle(); shot(a, "08_artifacts")
+            a.findViewById<View>(R.id.tab_crops).performClick(); idle()
 
             // Compress: presets for the open video; start x265, watch FFmpeg's own progress, cancel; then H.264 quick to the end.
             a.findViewById<View>(R.id.tab_compress).performClick(); idle()
@@ -206,14 +228,48 @@ class UiTest {
             val saved = a.findViewById<android.widget.TextView>(R.id.status).text.toString()
             assertTrue(saved, Regex("Saved ${Regex.escape(small.name)}: .+ → .+ \\(\\d+%\\) in .+").matches(saved) && !saved.contains("?"))
             assertEquals("header + the new file", listOf(a.getString(R.string.compressed_videos), small.name), a.presets.rows.map { it.title })
+            assertEquals("same creation time as the original", ExportTest.probe.creationUs, Export.parseProbe(ExportTest.engine.ffprobe(Export.probeStreamsArgs(small.path)), "0\n")?.creationUs)
+            assertEquals(ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[small])
             a.compressList.scrollToPosition(0); idle()
             settle(); shot(a, "08d_compressed")
             val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-            // The Viewing room lists it too, in its own section (badge until visited).
-            assertEquals(1, a.tabs.getBadge(R.id.tab_viewing)!!.number)
-            a.findViewById<View>(R.id.tab_viewing).performClick(); idle()
-            assertEquals(listOf(a.getString(R.string.compressed_section, 1), small.name), rows.rows.drop(3).map { it.title })
-            settle(); shot(a, "08e_viewing_two_sections")
+            // Artifacts lists it too (badge until visited). Tap it: the whole app now works on the compressed video.
+            assertEquals(1, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
+            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
+            assertEquals(listOf(a.getString(R.string.compressed_section, 1), small.name), rows.rows.drop(3).take(2).map { it.title })
+            settle(); shot(a, "08e_artifacts_compressed")
+            val smallUri = FakeMediaStore.files.entries.first { it.value == small }.key
+            a.library.findViewHolderForAdapterPosition(4)!!.itemView.performClick()
+            waitUntil { a.probe != null }
+            assertEquals(R.id.tab_crops, a.tab); assertEquals(smallUri, a.uri)
+            assertEquals(smallUri, a.player.currentMediaItem!!.localConfiguration!!.uri)
+            assertEquals("🎬 ${small.name}", a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
+            assertEquals(small.path, a.findViewById<android.widget.TextView>(R.id.context_path).text.toString())
+            assertEquals("a fresh start: no marks", 0, a.session.clips.size)
+            assertEquals(Origin.COMPRESS, a.probe!!.origin!!.kind)
+            settle(a); shot(a, "08f_working_on_compressed")
+            assertAllTilesExact(a)
+            // A snapshot here comes from the original, frame for frame (the compressed video is 1:1).
+            drag(a.strip, -2.3f * a.resources.getDimensionPixelSize(R.dimen.tile_width))
+            val f2 = a.currentFrame()
+            a.findViewById<View>(R.id.snapshot).performClick()
+            waitUntil { !a.snapshotting }
+            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, f2)
+            assertTrue(ShadowLog.getLogsForTag(TAG).any { it.msg.startsWith("snapshot saved") && it.msg.contains("of the original") })
+
+            // Now work on the first export (clips #2 then #1): its strip, and a snapshot that maps back to clip #2's frames.
+            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
+            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
+            waitUntil { a.probe != null }
+            assertEquals(ids.size, a.probe!!.pts.size)
+            assertEquals(listOf(in2..out2, in1..out1), a.probe!!.origin!!.clips)
+            a.findViewById<View>(R.id.snapshot).performClick() // at its frame 0 = the original's frame in2
+            waitUntil { !a.snapshotting }
+            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, in2)
+            assertEquals("one clip: the export's own date is its first frame's; two joined: the original's", ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[out])
+            turnWheel(a, -2); turnWheel(a, +6) // zoom out and in on the artifact too
+            assertTrue(a.timeline.perFrame)
+            settle(a); assertAllTilesExact(a); shot(a, "08g_working_on_export")
             listOf("compress hevc (HEVC balanced)", "compress: trying MediaCodec decoding", "compress: cancel requested", "compress hevc CANCELLED", "compress h264q saved")
                 .forEach { assertTrue("log has '$it'", clog.contains(it)) }
 
@@ -233,10 +289,10 @@ class UiTest {
             waitUntil { clip().contains("export saved") }
             settle(); shot(a, "09_logs")
 
-            // Back to Crops: the source video, at the frame where we left it.
+            // Back to Crops: still the export, at the frame where we left it.
+            val editorFrame = a.currentFrame()
             a.findViewById<View>(R.id.tab_crops).performClick(); idle()
-            assertEquals(null, a.playing)
-            assertEquals(Uri.fromFile(File(DesktopEngine.video)), a.player.currentMediaItem!!.localConfiguration!!.uri)
+            assertEquals(a.uri, a.player.currentMediaItem!!.localConfiguration!!.uri)
             assertEquals(editorFrame, a.currentFrame())
 
             a.findViewById<View>(R.id.settings).performClick()
@@ -245,6 +301,7 @@ class UiTest {
 
         // Settings > Storage, opened from the gear button while the video is still open.
         val exports = FakeMediaStore.files.values.filter { it.parent!!.endsWith("Download/crops") }
+        assertEquals(2, exports.size)
         androidx.preference.PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit().remove(LANE_KEY).commit()
         ActivityScenario.launch<SettingsActivity>(settings!!).onActivity { s ->
             val f = s.supportFragmentManager.findFragmentById(R.id.settings) as androidx.preference.PreferenceFragmentCompat
@@ -270,6 +327,22 @@ class UiTest {
 
     // ---- helpers ----
 
+    /** A snapshot: lossless PNG of the exact frame, full size and upright, dated (EXIF and MediaStore) when it was filmed. */
+    private fun assertSnapshot(png: File, p: Export.Probe, frame: Int) {
+        val info = String(ExportTest.engine.run("ffprobe", listOf("-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", png.path))).trim()
+        assertEquals("png,1080,1920", info)
+        assertEquals("frame $frame", listOf(frame), ExportTest.identify(ExportTest.gray(png.path), ExportTest.gray(DesktopEngine.video)).first)
+        val taken = p.creationUs!! + p.pts[frame] // e.g. 20:05:49 UTC + 2.533 s
+        val exif = android.media.ExifInterface(png.path)
+        val e = Taken.exif(taken, 60) // the camera's own UTC+1
+        assertEquals(e.dateTime, exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL))
+        assertEquals(e.subSec, exif.getAttribute(android.media.ExifInterface.TAG_SUBSEC_TIME_ORIGINAL))
+        assertEquals("+01:00", exif.getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL))
+        assertEquals(taken / 1000, exif.dateTimeOriginal) // Android's own reading of it, back in UTC ms
+        assertEquals(taken / 1000, FakeMediaStore.taken[png])
+        println("snapshot ${png.name}: frame $frame, EXIF ${e.dateTime}.${e.subSec} ${e.offset}, ${png.length()} bytes")
+    }
+
     /** Every tile on screen shows FFmpeg's exact frame for it, straight from memory. */
     private fun assertAllTilesExact(a: MainActivity) {
         for (i in 0 until a.strip.childCount) {
@@ -283,7 +356,7 @@ class UiTest {
 
     /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */
     private fun turnWheel(a: MainActivity, detents: Int) =
-        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step).toFloat())
+        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step).toFloat(), clock = true)
 
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
 
@@ -303,7 +376,7 @@ class UiTest {
     }
 
     /** A slow finger drag (no fling): negative dx = finger moves left = later frames. */
-    private fun drag(v: View, dx: Float) {
+    private fun drag(v: View, dx: Float, clock: Boolean = false) {
         val y = v.height / 2f; val x0 = v.width / 2f
         val down = SystemClock.uptimeMillis(); var t = down
         v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_DOWN, x0, y, 0))
@@ -311,7 +384,7 @@ class UiTest {
         for (i in 1..steps) {
             t += 200
             v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_MOVE, x0 + dx * i / steps, y, 0))
-            idle()
+            if (clock) shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)) else idle() // the wheel's haptics pace themselves by the clock
         }
         t += 1000
         v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_MOVE, x0 + dx, y, 0))

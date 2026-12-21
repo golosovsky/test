@@ -83,6 +83,45 @@ class Timeline(private val pts: LongArray) {
         return tile to (ms - tile * stepMs).toFloat() / stepMs
     }
 
-    /** Label for a zoom level, e.g. "1 s per tile". */
+    /** Label for a zoom level, e.g. "1 s per tile" (log lines and the status line). */
     fun levelLabel() = if (perFrame) "1 frame" else if (stepMs >= 1000) "${stepMs / 1000} s" else "${stepMs} ms"
+}
+
+/**
+ * The time ruler along the strip, like an editor's: labelled major ticks and small minor ticks, spaced for the zoom
+ * level so labels never crowd. Zoomed out it counts minutes, then seconds, then tenths and milliseconds; at one tile
+ * per frame every frame gets a tick. Android-free (RulerTest); the activity only draws it.
+ */
+object Ruler {
+    /** Label spacings (ms) with how many minor ticks divide each. */
+    private val STEPS = longArrayOf(10, 20, 50, 100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 30_000,
+        60_000, 120_000, 300_000, 600_000, 900_000, 1_800_000, 3_600_000)
+    private val MINOR = intArrayOf(5, 4, 5, 5, 4, 5, 5, 4, 5, 5, 3, 6, 6, 4, 5, 5, 3, 6, 6)
+
+    /** Frame spacings for labels at one tile per frame. */
+    private val FRAME_STEPS = intArrayOf(1, 2, 5, 10, 15, 30, 60, 120, 300)
+
+    /** The smallest spacing (ms) whose labels are at least [minPx] apart at [msPerPx]. */
+    fun majorMs(msPerPx: Double, minPx: Float): Long = STEPS.firstOrNull { it / msPerPx >= minPx } ?: STEPS.last()
+
+    fun minorMs(majorMs: Long): Long = STEPS.indexOf(majorMs).let { if (it < 0) majorMs else majorMs / MINOR[it] }
+
+    /** At one tile per frame: label every this many frames so labels are at least [minPx] apart. */
+    fun framesPerLabel(tilePx: Float, minPx: Float): Int = FRAME_STEPS.firstOrNull { it * tilePx >= minPx } ?: FRAME_STEPS.last()
+
+    /**
+     * "1:30", "0:05", "0:01.5", "0:01.25", "0:01.033": minutes and seconds, plus only the decimals the spacing needs
+     * ([decimals] 0..3). Hours appear past 59:59.
+     */
+    fun label(ms: Long, decimals: Int): String {
+        val t = ms.coerceAtLeast(0)
+        val s = t / 1000; val h = s / 3600; val m = (s / 60) % 60; val sec = s % 60
+        val head = if (h > 0) "%d:%02d:%02d".format(java.util.Locale.US, h, m, sec) else "%d:%02d".format(java.util.Locale.US, m, sec)
+        if (decimals <= 0) return head
+        val frac = "%03d".format(java.util.Locale.US, t % 1000).take(decimals.coerceAtMost(3))
+        return "$head.$frac"
+    }
+
+    /** Decimals a label needs at spacing [majorMs]: none for whole seconds, 1 for tenths, 2 for hundredths, else 3. */
+    fun decimals(majorMs: Long) = when { majorMs % 1000 == 0L -> 0; majorMs % 100 == 0L -> 1; majorMs % 10 == 0L -> 2; else -> 3 }
 }

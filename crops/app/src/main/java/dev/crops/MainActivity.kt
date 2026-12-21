@@ -57,6 +57,8 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var player: ExoPlayer
     internal lateinit var strip: RecyclerView
     internal lateinit var wheel: ZoomWheel
+    private lateinit var contextName: TextView
+    private lateinit var contextPath: TextView
     private lateinit var clipsGroup: ChipGroup
     private lateinit var markButton: MaterialButton
     private lateinit var exportButton: MaterialButton
@@ -70,11 +72,9 @@ class MainActivity : AppCompatActivity() {
     internal val presets = CompressList({ compress(it) }, { cancelCompress() })
     private lateinit var frameLog: FrameLog
 
-    /** Current tab; the Viewing room plays exports in the same player, the Crops tab gets the source back. */
+    /** Current tab. Every tab works on the same one video ([uri]): the player always shows it. */
     internal var tab = R.id.tab_crops
-    internal var playing: Uri? = null
-    private var editorPosition = 0L
-    private val editing get() = tab == R.id.tab_crops && playing == null
+    private val editing get() = tab == R.id.tab_crops
 
     companion object {
         /** This run's log (Logcat lets an app read its own lines). Tests swap in Robolectric's log. */
@@ -82,7 +82,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private val engine get() = Engine.instance
-    private var uri: Uri? = null
+    internal var uri: Uri? = null
     private var baseName = "video"
     internal var probe: Export.Probe? = null
     internal var timeline = Timeline(LongArray(0))
@@ -108,7 +108,12 @@ class MainActivity : AppCompatActivity() {
     private val playerLog = androidx.media3.exoplayer.util.EventLogger()
     private val tileWidth by lazy { resources.getDimensionPixelSize(R.dimen.tile_width) }
 
-    private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::open) }
+    private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        u ?: return@registerForActivityResult
+        // Keep read access across restarts, so snapshots of this video's artifacts can go back to it.
+        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        open(u)
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -121,7 +126,7 @@ class MainActivity : AppCompatActivity() {
         findViewById<PlayerView>(R.id.player).player = player
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
-                if (isPlaying) frameLog.set("playback", if (editing) "source" else "export") else { frameLog.clear("playback"); frameLog.flush() }
+                if (isPlaying) frameLog.set("playback", "video") else { frameLog.clear("playback"); frameLog.flush() }
                 if (!editing) return
                 if (isPlaying) strip.postOnAnimation(followPlayback) else snapToFrame()
             }
@@ -143,8 +148,15 @@ class MainActivity : AppCompatActivity() {
         progress = findViewById(R.id.progress)
         editor = findViewById(R.id.editor)
         library = findViewById(R.id.library)
-        library.layoutManager = LinearLayoutManager(this)
+        // Two columns: snapshots are big thumbnails side by side; every other row spans both.
+        library.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, 2).apply {
+            spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+                override fun getSpanSize(position: Int) = if (rows.rows.getOrNull(position)?.image != null) 1 else 2
+            }
+        }
         library.adapter = rows
+        contextName = findViewById(R.id.context_name)
+        contextPath = findViewById(R.id.context_path)
         compressList = findViewById(R.id.compress_list)
         compressList.layoutManager = LinearLayoutManager(this)
         compressList.adapter = presets
@@ -154,7 +166,7 @@ class MainActivity : AppCompatActivity() {
         tabs.setOnItemSelectedListener { showTab(it.itemId); true }
 
         setUpStrip()
-        wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.indices.map(Timeline::label)) { zoomTo(it) }
+        wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.size) { zoomTo(it) }
         wheel.show(timeline.level)
         findViewById<RecyclerView>(R.id.zoom_wheel).addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
@@ -162,6 +174,7 @@ class MainActivity : AppCompatActivity() {
                 else if (state == RecyclerView.SCROLL_STATE_IDLE) { frameLog.clear("wheel"); frameLog.flush() }
             }
         })
+        findViewById<MaterialButton>(R.id.snapshot).apply { iconTint = null; setOnClickListener { snapshot() } }
         findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
         findViewById<View>(R.id.info).setOnClickListener { showInfo() }
         findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
@@ -195,10 +208,12 @@ class MainActivity : AppCompatActivity() {
     private fun open(u: Uri) {
         uri = u
         probe = null; presets.probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null; loudness = null
-        baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
+        val fileName = runCatching { contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
-        }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
-            ?: u.lastPathSegment?.substringBeforeLast('.') ?: "video"
+        } }.getOrNull() ?: u.lastPathSegment ?: "video"
+        baseName = fileName.substringBeforeLast('.') // MediaStore makes the final name file-system safe
+        contextName.text = "🎬 $fileName"
+        contextPath.visibility = View.GONE
         openedAt = now()
         Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
@@ -211,9 +226,15 @@ class MainActivity : AppCompatActivity() {
                 Log.i(TAG, "streams:\n$streams")
                 Export.parseProbe(streams, engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
             }.onFailure { Log.e(TAG, "probe", it) }.getOrNull()
-            Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) } ?: "probe FAILED") + ", ${sinceOpen()}")
+            Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) +
+                ", created ${creationUs?.let(Taken::iso) ?: "?"} (UTC${utcOffsetMinutes?.let { "%+d min".format(it) } ?: " offset ?"})" +
+                (origin?.let { o -> ", artifact: ${o.kind} of ${o.path ?: o.source}, clips ${o.clips.joinToString { "f${it.first}..f${it.last}" }}" } ?: "") } ?: "probe FAILED") + ", ${sinceOpen()}")
+            val path = fullPath(u)
+            p?.let { probes[u.toString()] = it }
             runOnUiThread {
                 if (uri != u) return@runOnUiThread
+                contextPath.text = path ?: u.toString()
+                contextPath.visibility = View.VISIBLE
                 probe = p
                 presets.probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
@@ -236,6 +257,7 @@ class MainActivity : AppCompatActivity() {
         strip.adapter = TileAdapter()
         strip.itemAnimator = null // tiles are rebound as exact frames arrive; no cross-fades
         strip.addItemDecoration(lane) // under the marks
+        strip.addItemDecoration(ruler)
         strip.addItemDecoration(Marks())
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
@@ -484,7 +506,7 @@ class MainActivity : AppCompatActivity() {
 
     /** (i): full path, size and everything ffprobe reports for the video on screen (source or export). */
     private fun showInfo() {
-        val u = playing ?: uri ?: return
+        val u = uri ?: return
         thread(name = "info") {
             val rows = mutableListOf<Pair<String, String>>()
             rows += getString(R.string.path) to (fullPath(u) ?: u.toString())
@@ -595,14 +617,19 @@ class MainActivity : AppCompatActivity() {
             val onProgress = { ms: Long -> runOnUiThread { progress.setProgressCompat((ms * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
             // FFmpeg only writes into the app's private cache; the result is then saved as a new download.
             val scratch = File(cacheDir, "export").apply { deleteRecursively(); mkdirs() }
+            // When it was filmed (one clip: the original's time + where the clip starts) and what it was cut from.
+            val clips = chosen.map { it.frames }
+            val taken = Taken.ofExport(p, clips)
+            val meta = Export.metadataArgs(taken, Origin.of(Origin.EXPORT, src.toString(), fullPath(src), p, clips))
+            Log.i(TAG, "export: creation time ${taken?.let(Taken::iso) ?: "unknown (the source has none)"}")
             val saved = runCatching {
                 // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
                 val result = listOf(true, false).firstNotNullOfOrNull { hw ->
                     Log.i(TAG, "export: trying ${if (hw) "MediaCodec hardware" else "libx264 software"}")
-                    val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path)
+                    val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path, meta)
                     File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
                 }
-                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/crops") { saveToDownloads("crops", name, "video/mp4") { java.nio.file.Files.copy(r.toPath(), it) } } }
+                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/crops") { saveToDownloads("crops", name, "video/mp4", taken) { java.nio.file.Files.copy(r.toPath(), it) } } }
             }.onFailure { Log.e(TAG, "export", it) }.getOrNull()
             scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0
@@ -618,10 +645,7 @@ class MainActivity : AppCompatActivity() {
                 problem = msg.takeIf { saved == null }
                 if (tab == R.id.tab_crops) status.text = msg
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
-                if (saved != null) {
-                    if (tab == R.id.tab_viewing) showExports()
-                    else tabs.getOrCreateBadge(R.id.tab_viewing).let { it.number = it.number + 1 } // new in the Viewing room
-                }
+                if (saved != null) newArtifact()
             }
         }
     }
@@ -631,12 +655,13 @@ class MainActivity : AppCompatActivity() {
      * insert() always makes a new entry, and if the name is taken MediaStore picks "name (1).mp4". The app
      * holds no storage permission, so it cannot modify or delete anything it did not create.
      */
-    private fun saveToDownloads(folder: String, name: String, mime: String, write: (OutputStream) -> Unit): Uri {
+    private fun saveToDownloads(folder: String, name: String, mime: String, takenUs: Long? = null, write: (OutputStream) -> Unit): Uri {
         val item = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValuesOf(
             MediaStore.Downloads.RELATIVE_PATH to "${Environment.DIRECTORY_DOWNLOADS}/$folder",
             MediaStore.Downloads.DISPLAY_NAME to name,
             MediaStore.Downloads.MIME_TYPE to mime,
-        )) ?: error("MediaStore refused $name")
+        ).apply { takenUs?.let { put(MediaStore.MediaColumns.DATE_TAKEN, Math.floorDiv(it, 1000L)) } }) // Gallery's "date taken"
+            ?: error("MediaStore refused $name")
         contentResolver.openOutputStream(item)!!.use(write)
         return item
     }
@@ -652,58 +677,66 @@ class MainActivity : AppCompatActivity() {
             .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}") }
     }.onFailure { Log.e(TAG, "device info", it) }
 
-    // ---- tabs: Crops / Viewing room / Logs -----------------------------------------------------------
+    // ---- tabs: Crops / Compress / Artifacts / Logs ------------------------------------------------------
 
     internal fun showTab(id: Int) {
         if (id == tab) return
         Log.i(TAG, "tab ${tabName(tab)} -> ${tabName(id)}")
         frameLog.flush(); frameLog.set("tab", tabName(id))
-        if (editing) editorPosition = player.currentPosition
         player.pause()
         tab = id
         editor.visibility = if (id == R.id.tab_crops) View.VISIBLE else View.INVISIBLE // keeps its height: no jump
-        library.visibility = if (id == R.id.tab_viewing || id == R.id.tab_logs) View.VISIBLE else View.GONE
+        library.visibility = if (id == R.id.tab_artifacts || id == R.id.tab_logs) View.VISIBLE else View.GONE
         compressList.visibility = if (id == R.id.tab_compress) View.VISIBLE else View.GONE
-        // The presets scroll inside the editor's space (it stays laid out, invisible), so the player keeps its size.
-        if (id == R.id.tab_compress && editor.height > 0) compressList.layoutParams = compressList.layoutParams.apply { height = editor.height }
+        // The lists scroll inside the editor's space (it stays laid out, invisible), so the player keeps its size.
+        if (id != R.id.tab_crops && editor.height > 0) for (l in listOf(compressList, library)) l.layoutParams = l.layoutParams.apply { height = editor.height }
         when (id) {
-            R.id.tab_crops -> {
-                if (playing != null) { // the source video back, where you left it
-                    playing = null; rows.active = null; presets.active = null
-                    uri?.let { player.setMediaItem(MediaItem.fromUri(it), editorPosition); player.prepare() }
-                }
-                refresh()
-            }
+            R.id.tab_crops -> refresh()
             R.id.tab_compress -> showCompress()
-            R.id.tab_viewing -> { tabs.removeBadge(R.id.tab_viewing); showExports() }
+            R.id.tab_artifacts -> { tabs.removeBadge(R.id.tab_artifacts); showArtifacts() }
             R.id.tab_logs -> showLogs()
         }
     }
 
-    private fun tabName(id: Int) = when (id) { R.id.tab_compress -> "compress"; R.id.tab_viewing -> "viewing room"; R.id.tab_logs -> "logs"; else -> "crops" }
+    private fun tabName(id: Int) = when (id) { R.id.tab_compress -> "compress"; R.id.tab_artifacts -> "artifacts"; R.id.tab_logs -> "logs"; else -> "crops" }
 
-    /** Viewing room: two sections, exports (Download/crops) then compressed videos (Download/crops/compressed), newest first; tap plays. */
-    internal fun showExports() {
-        fun list(folder: String) = runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList())
-        val exports = list("crops")
-        val compressed = list(Compress.FOLDER)
-        fun section(title: String, files: List<Library.Item>, empty: String, emptyDetails: String) =
-            listOf(Library.Row(title, "", header = true)) +
-                files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
-                    .ifEmpty { listOf(Library.Row(empty, emptyDetails)) }
-        rows.rows = section(getString(R.string.exports_section, exports.size), exports, getString(R.string.no_exports), getString(R.string.no_exports_details)) +
-            section(getString(R.string.compressed_section, compressed.size), compressed, getString(R.string.no_compressed), getString(R.string.no_compressed_viewing))
-        rows.active = playing
-        if (playing == null) status.text = getString(R.string.viewing_hint)
-        Log.i(TAG, "viewing room: ${exports.size} exports, ${compressed.size} compressed")
+    /** A new file in Artifacts: refresh it if it's on screen, else a badge on its tab. */
+    private fun newArtifact() {
+        if (tab == R.id.tab_artifacts) showArtifacts()
+        else tabs.getOrCreateBadge(R.id.tab_artifacts).let { it.number = it.number + 1 }
     }
 
-    private fun play(f: Library.Item) {
-        Log.i(TAG, "play ${f.name}")
-        playing = f.uri; rows.active = f.uri; presets.active = f.uri
-        player.setMediaItem(MediaItem.fromUri(f.uri))
-        player.prepare(); player.play()
-        status.text = getString(R.string.playing, f.name)
+    /**
+     * Artifacts: everything Crops made, newest first in three sections: crops (exports, Download/crops), compressed
+     * videos and snapshots (big thumbnails). Tapping a video makes it THE video the app works on; snapshots are images,
+     * so they are only shown.
+     */
+    internal fun showArtifacts() {
+        fun list(folder: String) = runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList())
+        val crops = list("crops")
+        val compressed = list(Compress.FOLDER)
+        val snapshots = list(SNAPSHOTS)
+        fun videos(title: String, files: List<Library.Item>, empty: String, emptyDetails: String) =
+            listOf(Library.Row(title, "", header = true)) +
+                files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
+                    .ifEmpty { listOf(Library.Row(empty, emptyDetails)) }
+        rows.rows = videos(getString(R.string.crops_section, crops.size), crops, getString(R.string.no_exports), getString(R.string.no_exports_details)) +
+            videos(getString(R.string.compressed_section, compressed.size), compressed, getString(R.string.no_compressed), getString(R.string.no_compressed_artifacts)) +
+            listOf(Library.Row(getString(R.string.snapshots_section, snapshots.size), "", header = true)) +
+            snapshots.map { f -> Library.Row(f.name, Library.details(this, f), image = f.uri, key = f.uri) }
+                .ifEmpty { listOf(Library.Row(getString(R.string.no_snapshots), getString(R.string.no_snapshots_details))) }
+        rows.active = uri // the video the app is working on stays highlighted
+        status.text = getString(R.string.artifacts_hint)
+        Log.i(TAG, "artifacts: ${crops.size} crops, ${compressed.size} compressed, ${snapshots.size} snapshots")
+    }
+
+    /** Work on an artifact: the whole app switches to it (Crops tab, new strip, its own marks), like opening it. */
+    internal fun openArtifact(f: Library.Item) {
+        if (exporting || compressing != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        Log.i(TAG, "artifacts: open ${f.name}")
+        tabs.selectedItemId = R.id.tab_crops
+        open(f.uri)
+        Toast.makeText(this, getString(R.string.opened_artifact, f.name), Toast.LENGTH_SHORT).show()
     }
 
     /** Logs: this run's live log, a button to save it as a file, and every saved log; tap copies. */
@@ -741,6 +774,85 @@ class MainActivity : AppCompatActivity() {
     private fun displayName(item: Uri) =
         contentResolver.query(item, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
 
+    // ---- snapshot ---------------------------------------------------------------------------------------
+
+    internal var snapshotting = false
+    internal var lastSnapshot: Uri? = null
+    /** Probes of videos read this run (the open one, and originals snapshots went back to), by URI. */
+    private val probes = java.util.concurrent.ConcurrentHashMap<String, Export.Probe>()
+
+    /** A source named by an artifact's origin, probed once; null if it is gone or not readable any more. */
+    private fun probeSource(u: Uri): Export.Probe? = probes[u.toString()] ?: runCatching {
+        Export.parseProbe(engine.ffprobe(Export.probeStreamsArgs(engine.input(this, u))), engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
+    }.onFailure { Log.w(TAG, "snapshot: can't read $u: $it") }.getOrNull()?.also { probes[u.toString()] = it }
+
+    /**
+     * 📷: the frame under the playhead, full size and upright, as a lossless PNG in Download/crops/snapshots.
+     * For an artifact, the frame comes from its original when the origin recorded in the file still checks out
+     * (best quality: no generation of compression in between); else from the artifact itself. Its EXIF date is when
+     * that moment was filmed: the video's creation time + the frame's time ([Taken]).
+     */
+    internal fun snapshot() {
+        val u = uri ?: return
+        val p = probe ?: return
+        if (snapshotting) return
+        val f = currentFrame()
+        snapshotting = true
+        findViewById<View>(R.id.snapshot).performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) // a shutter click
+        val name = "${baseName}_snapshot_${stamp()}_f$f.png"
+        Log.i(TAG, "snapshot f$f (${fmt(Export.ms(pts, f))}) of $baseName as $name")
+        thread(name = "snapshot") {
+            val started = now()
+            val scratch = File(cacheDir, "snapshot").apply { deleteRecursively(); mkdirs() }
+            val png = File(scratch, "frame.png")
+            var pick = timed("snapshot: origin check") { Snapshot.resolve(u, p, f, Uri::parse, ::probeSource) }
+            pick.steps.forEach { Log.i(TAG, "snapshot: $it") }
+            var ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, pick.uri), pick.probe, pick.frame, png.path)) {}
+            if (!ok && pick.uri != u) { // the original failed after all: the artifact's own frame
+                Log.w(TAG, "snapshot: the original failed, using the artifact itself")
+                pick = Snapshot.Pick(u, p, f, emptyList())
+                ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, u), p, f, png.path)) {}
+            }
+            val taken = Taken.ofFrame(pick.probe, pick.frame)
+            val saved = runCatching {
+                check(ok && png.length() > 0) { "FFmpeg made no picture" }
+                taken?.let { writeExif(png, it, pick.probe, "Frame ${pick.frame} of ${fullPath(pick.uri) ?: pick.uri} at ${fmt(Export.ms(pick.probe.pts, pick.frame))}") }
+                saveToDownloads(SNAPSHOTS, name, "image/png", taken) { java.nio.file.Files.copy(png.toPath(), it) } to png.length()
+            }.onFailure { Log.e(TAG, "snapshot", it) }.getOrNull()
+            scratch.deleteRecursively()
+            val fromOriginal = pick.uri != u
+            Log.i(TAG, "snapshot " + (saved?.let { (s, bytes) -> "saved $s: $bytes bytes, frame ${pick.frame} of ${if (fromOriginal) "the original ${pick.uri}" else "the open video"}" } ?: "FAILED") +
+                ", taken ${taken?.let(Taken::iso) ?: "unknown"}, in ${now() - started} ms")
+            runOnUiThread {
+                snapshotting = false
+                lastSnapshot = saved?.first
+                val msg = when {
+                    saved == null -> getString(R.string.snapshot_failed)
+                    fromOriginal -> getString(R.string.snapshot_from_original, name)
+                    else -> getString(R.string.snapshot_saved, name)
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                if (saved != null) newArtifact()
+            }
+        }
+    }
+
+    /** EXIF date and time the moment was filmed, with milliseconds and the camera's UTC offset; Gallery sorts by it. */
+    private fun writeExif(png: File, takenUs: Long, p: Export.Probe, description: String) {
+        val e = Taken.exif(takenUs, Taken.offsetFor(p, takenUs))
+        android.media.ExifInterface(png.path).apply {
+            for (tag in listOf(android.media.ExifInterface.TAG_DATETIME_ORIGINAL, android.media.ExifInterface.TAG_DATETIME_DIGITIZED, android.media.ExifInterface.TAG_DATETIME))
+                setAttribute(tag, e.dateTime)
+            for (tag in listOf(android.media.ExifInterface.TAG_SUBSEC_TIME_ORIGINAL, android.media.ExifInterface.TAG_SUBSEC_TIME_DIGITIZED, android.media.ExifInterface.TAG_SUBSEC_TIME))
+                setAttribute(tag, e.subSec)
+            for (tag in listOf(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL, android.media.ExifInterface.TAG_OFFSET_TIME_DIGITIZED, android.media.ExifInterface.TAG_OFFSET_TIME))
+                setAttribute(tag, e.offset)
+            setAttribute(android.media.ExifInterface.TAG_IMAGE_DESCRIPTION, description)
+            setAttribute(android.media.ExifInterface.TAG_SOFTWARE, "Crops")
+            saveAttributes()
+        }
+    }
+
     // ---- compress ---------------------------------------------------------------------------------------
 
     internal var compressing: Compress.Preset? = null
@@ -751,10 +863,10 @@ class MainActivity : AppCompatActivity() {
     internal fun showCompress() {
         val files = runCatching { Library.files(this, Compress.FOLDER) }.onFailure { Log.e(TAG, "compressed", it) }.getOrDefault(emptyList())
         presets.rows = listOf(Library.Row(getString(R.string.compressed_videos), "")) +
-            files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
+            files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
                 .ifEmpty { listOf(Library.Row(getString(R.string.no_compressed), getString(R.string.no_compressed_details))) }
-        presets.active = playing
-        if (compressing == null && playing == null) status.text = uri?.let { u ->
+        presets.active = uri
+        if (compressing == null) status.text = uri?.let { u ->
             getString(R.string.compress_hint, baseName, sourceSize(u)?.let { android.text.format.Formatter.formatShortFileSize(this, it) } ?: "?")
         } ?: getString(R.string.compress_no_video)
         Log.i(TAG, "compress tab: ${files.size} compressed videos")
@@ -792,12 +904,14 @@ class MainActivity : AppCompatActivity() {
             var hwDecode = false
             val saved = runCatching {
                 val encoded = File(scratch, "encoded.mp4")
+                // Same creation time as the original; the origin lets snapshots of it go back to the original.
+                val meta = Export.metadataArgs(p.creationUs, Origin.of(Origin.COMPRESS, src.toString(), fullPath(src), p, listOf(0..p.pts.lastIndex)))
                 // MediaCodec decodes first (the CPU stays free for the encoder); if the phone refuses, FFmpeg decodes.
                 val ok = listOf(true, false).any { hw ->
                     if (compressCancelled) return@any false
                     hwDecode = hw
                     Log.i(TAG, "compress: trying ${if (hw) "MediaCodec" else "software"} decoding")
-                    engine.ffmpegStats(Compress.args(engine.input(this, src), p, preset, hw, encoded.path)) { s ->
+                    engine.ffmpegStats(Compress.args(engine.input(this, src), p, preset, hw, encoded.path, meta)) { s ->
                         last = s
                         runOnUiThread { if (compressing == preset) showCompressStats(s, totalMs) }
                     }
@@ -809,12 +923,12 @@ class MainActivity : AppCompatActivity() {
                     if (kept != p.rotation) {
                         Log.w(TAG, "compress: rotation $kept after encoding, restoring ${p.rotation} (stream copy)")
                         val fixed = File(scratch, "final.mp4")
-                        if (engine.ffmpeg(Compress.fixRotationArgs(encoded.path, p.rotation, fixed.path)) {}) result = fixed
+                        if (engine.ffmpeg(Compress.fixRotationArgs(encoded.path, p.rotation, fixed.path, meta)) {}) result = fixed
                     }
                 }
                 val bytes = result.length()
                 timed("compress: copy $bytes bytes to Download/${Compress.FOLDER}") {
-                    saveToDownloads(Compress.FOLDER, name, "video/mp4") { java.nio.file.Files.copy(result.toPath(), it) }
+                    saveToDownloads(Compress.FOLDER, name, "video/mp4", p.creationUs) { java.nio.file.Files.copy(result.toPath(), it) }
                 } to bytes
             }.onFailure { Log.e(TAG, "compress", it) }.getOrNull()
             scratch.deleteRecursively()
@@ -840,7 +954,7 @@ class MainActivity : AppCompatActivity() {
                     else -> getString(R.string.compress_failed)
                 }
                 if (tab == R.id.tab_compress) { showCompress(); status.text = msg }
-                if (saved != null && tab != R.id.tab_viewing) tabs.getOrCreateBadge(R.id.tab_viewing).let { it.number = it.number + 1 } // listed there too
+                if (saved != null) newArtifact() // listed in Artifacts too
                 refresh()
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
             }
@@ -876,7 +990,6 @@ class MainActivity : AppCompatActivity() {
 
         override fun onBindViewHolder(h: TileHolder, position: Int) {
             val first = timeline.firstFrame(position)
-            val last = timeline.lastFrame(position)
             val exact = thumbs?.get(first)
             if (exact != null) {
                 h.image.dispose(); h.image.setImageBitmap(exact)
@@ -888,8 +1001,73 @@ class MainActivity : AppCompatActivity() {
                 videoFrameOption(OPTION_CLOSEST_SYNC)
                 listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbnail at ${pts[first]} us", r.throwable) })
             } }
-            h.label.text = if (timeline.perFrame || timeline.stepMs < 1_000) "f$first" else fmt(Export.ms(pts, first), withMs = false)
             h.itemView.setOnClickListener { player.seekTo(Export.ms(pts, first)) }
+        }
+    }
+
+    /**
+     * The time ruler along the bottom of the strip ([Ruler]): labelled ticks spaced for the zoom level, minutes down to
+     * single frames. Drawn per frame while scrolling, so nothing is allocated here except a label the first time it shows.
+     */
+    internal val ruler by lazy { RulerMarks() }
+
+    internal inner class RulerMarks : RecyclerView.ItemDecoration() {
+        private val d = resources.displayMetrics.density
+        private val band = android.graphics.Paint().apply { color = 0x8C000000.toInt() }
+        private val tick = android.graphics.Paint().apply { color = 0xD9FFFFFF.toInt(); strokeWidth = d }
+        private val text = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            color = android.graphics.Color.WHITE; textSize = 9.5f * resources.displayMetrics.scaledDensity; fontFeatureSettings = "tnum"
+        }
+        private var lines = FloatArray(256)
+        private val labels = HashMap<Long, String>()
+        private val minLabelPx = 64 * d
+        private val height = 15 * d
+        /** Labels on screen in the last drawing, for tests. */
+        internal val drawn = ArrayList<String>()
+
+        private fun label(ms: Long, decimals: Int): String {
+            if (labels.size > 512) labels.clear()
+            return labels.getOrPut(ms * 4 + decimals) { Ruler.label(ms, decimals) }
+        }
+
+        override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
+            drawn.clear()
+            val ref = rv.getChildAt(0) ?: return
+            val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
+            if (ref.width == 0 || timeline.tileCount == 0) return
+            val top = rv.height - height; val bottom = rv.height.toFloat(); val w = rv.width.toFloat()
+            c.drawRect(0f, top, w, bottom, band)
+            val baseline = bottom - 3 * d
+            var n = 0
+            fun line(x: Float, major: Boolean) {
+                if (n + 4 > lines.size) lines = lines.copyOf(lines.size * 2)
+                lines[n++] = x; lines[n++] = top; lines[n++] = x; lines[n++] = if (major) bottom else top + 4 * d
+            }
+            if (timeline.perFrame) { // one tick per frame; labels every few frames, at each frame's exact time
+                val every = Ruler.framesPerLabel(ref.width.toFloat(), minLabelPx)
+                for (i in 0 until rv.childCount) {
+                    val v = rv.getChildAt(i); val frame = rv.getChildAdapterPosition(v).takeIf { it >= 0 } ?: continue
+                    val x = v.left.toFloat(); val major = frame % every == 0
+                    line(x, major)
+                    if (major) label(Export.ms(pts, frame), 3).let { c.drawText(it, x + 3 * d, baseline, text); drawn += it }
+                }
+            } else {
+                val step = timeline.stepMs
+                val msPerPx = step.toDouble() / ref.width
+                val major = Ruler.majorMs(msPerPx, minLabelPx); val minor = Ruler.minorMs(major); val decimals = Ruler.decimals(major)
+                val endMs = (pts.last() + Export.frameUs(pts)) / 1000
+                fun xOf(ms: Long) = (ref.left + (ms.toDouble() / step - refTile) * ref.width).toFloat()
+                val t0 = ((refTile + (0 - ref.left) / ref.width.toDouble()) * step).toLong().coerceAtLeast(0)
+                val t1 = minOf(endMs, ((refTile + (w - ref.left) / ref.width.toDouble()) * step).toLong() + minor)
+                var t = t0 / minor * minor
+                while (t <= t1) {
+                    val x = xOf(t); val isMajor = t % major == 0L
+                    line(x, isMajor)
+                    if (isMajor) label(t, decimals).let { c.drawText(it, x + 3 * d, baseline, text); drawn += it }
+                    t += minor
+                }
+            }
+            c.drawLines(lines, 0, n, tick)
         }
     }
 
@@ -946,7 +1124,6 @@ class MainActivity : AppCompatActivity() {
 
     private class TileHolder(v: View) : RecyclerView.ViewHolder(v) {
         val image: ImageView = v.findViewById(R.id.thumb)
-        val label: TextView = v.findViewById(R.id.time)
     }
 
     // ---- formatting -----------------------------------------------------------------------------
@@ -963,6 +1140,8 @@ class MainActivity : AppCompatActivity() {
 
 /** Settings key and values for the audio lane's look. */
 const val LANE_KEY = "audio_lane"
+/** Snapshots' folder under Download. */
+const val SNAPSHOTS = "crops/snapshots"
 const val LANE_LINE = "line"
 const val LANE_AREA = "area"
 const val LANE_BARS = "bars"

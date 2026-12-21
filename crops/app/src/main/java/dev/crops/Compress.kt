@@ -100,7 +100,7 @@ object Compress {
      * One FFmpeg run: the whole video, re-encoded with [preset], to [out]. [hwDecode]: the phone's MediaCodec
      * decodes (frees the CPU for x265/x264); the app retries without it if the phone refuses.
      */
-    fun args(input: String, probe: Export.Probe, preset: Preset, hwDecode: Boolean, out: String): List<String> {
+    fun args(input: String, probe: Export.Probe, preset: Preset, hwDecode: Boolean, out: String, meta: List<String> = emptyList()): List<String> {
         val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info")
         if (hwDecode) args += listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1")
         args += listOf("-noautorotate", "-i", input, "-map", "0:v:0")
@@ -108,13 +108,13 @@ object Compress {
         args += listOf("-vf", Export.FIT_1080 + if (preset.hardwareEncoder) ",format=nv12" else "", "-fps_mode", "passthrough")
         args += preset.video(probe)
         if (probe.hasAudio) args += if (probe.audioCodec == "aac") listOf("-c:a", "copy") else listOf("-c:a", "aac", "-b:a", "192k", "-ar", "48000")
-        args += listOf("-map_metadata", "0", "-movflags", "+faststart", out)
+        args += listOf("-map_metadata", "0") + meta + listOf("-movflags", "+faststart", out)
         return args
     }
 
     /** Only if the encode lost the rotation flag: put it back with a stream copy (no re-encode). */
-    fun fixRotationArgs(encoded: String, rotation: Int, out: String) = listOf("-y", "-hide_banner", "-benchmark", "-v", "info",
-        "-display_rotation:v:0", "$rotation", "-i", encoded, "-map", "0", "-c", "copy", "-map_metadata", "0", "-movflags", "+faststart", out)
+    fun fixRotationArgs(encoded: String, rotation: Int, out: String, meta: List<String> = emptyList()) = listOf("-y", "-hide_banner", "-benchmark", "-v", "info",
+        "-display_rotation:v:0", "$rotation", "-i", encoded, "-map", "0", "-c", "copy", "-map_metadata", "0") + meta + listOf("-movflags", "+faststart", out)
 
     /** The rotation flag of a file, from ffprobe's JSON for [Export.probeStreamsArgs]. */
     fun rotationOf(streamsJson: String): Int =

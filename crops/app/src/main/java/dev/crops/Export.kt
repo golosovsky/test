@@ -15,13 +15,19 @@ object Export {
 
     /** What the app needs to know about a video, from two quick ffprobe runs (container index only). */
     class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String, val hasAudio: Boolean, val rotation: Int = 0,
-                val audioCodec: String = "", val hdr: Boolean = false) {
+                val audioCodec: String = "", val hdr: Boolean = false,
+                /** When filming started (µs since 1970 UTC, from the container's creation_time), and the camera's UTC offset. */
+                val creationUs: Long? = null, val utcOffsetMinutes: Int? = null,
+                /** More than 8 bits per colour (10-bit HEVC): snapshots keep 16 bits. */
+                val deep: Boolean = false,
+                /** Set when this video is one of Crops' own artifacts: what it was made from. */
+                val origin: Origin? = null) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
     }
 
     fun probeStreamsArgs(url: String) =
-        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_transfer:stream_side_data=rotation", "-of", "json", url)
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_transfer,pix_fmt:stream_side_data=rotation:format_tags", "-of", "json", url)
 
     /**
      * [streams]: ffprobe's JSON, read with Android's built-in org.json. The hardware decoder is simply
@@ -29,15 +35,41 @@ object Export {
      * fails and the software one runs.
      */
     fun parseProbe(streams: String, packets: String): Probe? {
-        val list = JSONObject(streams).getJSONArray("streams").let { a -> List(a.length()) { a.getJSONObject(it) } }
+        val root = JSONObject(streams)
+        val list = root.getJSONArray("streams").let { a -> List(a.length()) { a.getJSONObject(it) } }
         val video = list.firstOrNull { it.optString("codec_type") == "video" } ?: return null
         val pts = parseFrames(packets).takeIf { it.isNotEmpty() } ?: return null
         val rotation = video.optJSONArray("side_data_list")?.optJSONObject(0)?.optDouble("rotation", 0.0) ?: 0.0
         val audio = list.firstOrNull { it.optString("codec_type") == "audio" }
         // HDR10/HDR10+ (PQ) and HLG: 10-bit wide-gamut video that an 8-bit SDR encode would wash out.
         val hdr = video.optString("color_transfer") in setOf("smpte2084", "arib-std-b67")
+        val tags = root.optJSONObject("format")?.optJSONObject("tags")
+        val pixFmt = video.optString("pix_fmt")
         return Probe(pts, minOf(video.optLong("width", 1080), video.optLong("height", 1080)), video.getString("codec_name") + "_mediacodec",
-            audio != null, Math.round(rotation).toInt(), audio?.optString("codec_name").orEmpty(), hdr)
+            audio != null, Math.round(rotation).toInt(), audio?.optString("codec_name").orEmpty(), hdr,
+            Taken.parse(tags?.optString("creation_time")), Taken.utcOffsetMinutes(tags?.optString("com.samsung.android.utc_offset")),
+            Regex("p1[0-6]|p010|p016").containsMatchIn(pixFmt), Origin.decode(tags?.optString("comment")))
+    }
+
+    /**
+     * Metadata for an artifact: its creation time ([Taken]) and where it came from ([Origin], in the comment tag).
+     * Set explicitly: FFmpeg's automatic metadata copy leaves creation_time out.
+     */
+    fun metadataArgs(creationUs: Long?, origin: Origin?): List<String> =
+        (creationUs?.let { listOf("-metadata", "creation_time=${Taken.iso(it)}") } ?: emptyList()) +
+            (origin?.let { listOf("-metadata", "comment=${it.encode()}") } ?: emptyList())
+
+    /**
+     * One frame, full size and upright, as a lossless PNG: 8-bit RGB, or 16-bit RGB for 10-bit video. Same frame-exact
+     * window as an export; swscale's accurate rounding and full chroma interpolation for the YUV to RGB step (the only
+     * change to the pixels).
+     */
+    fun snapshotArgs(input: String, probe: Probe, frame: Int, out: String): List<String> {
+        val (start, duration) = window(probe.pts, frame, frame)
+        return listOf("-y", "-hide_banner", "-benchmark", "-v", "info", "-ss", sec(start), "-t", sec(duration), "-i", input,
+            "-an", "-sn", "-dn", "-frames:v", "1",
+            "-vf", "scale=flags=accurate_rnd+full_chroma_int+full_chroma_inp,format=${if (probe.deep) "rgb48be" else "rgb24"}",
+            "-c:v", "png", "-compression_level", "3", "-update", "1", out) // zlib level 3: half the encode time of the default, 4% bigger, still lossless
     }
 
     /** ffprobe arguments that list every video packet's pts. Reads the index only, no decoding. */
@@ -94,14 +126,14 @@ object Export {
      * source is encoded and then stream-copied (no re-encode) with the flag restored by -display_rotation.
      * [input] gives a fresh read-only URL of the source for each FFmpeg input (see Engine.input).
      */
-    fun exportJob(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, scratchDir: String): Job {
+    fun exportJob(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList()): Job {
         val encoded = "$scratchDir/encoded.mp4"
-        if (probe.rotation == 0) return Job(listOf(encodeArgs(input, probe, clips, hardware, encoded)), encoded)
+        if (probe.rotation == 0) return Job(listOf(encodeArgs(input, probe, clips, hardware, encoded, meta = meta)), encoded)
         val final = "$scratchDir/final.mp4"
         return Job(listOf(
-            encodeArgs(input, probe, clips, hardware, encoded, faststart = false),
+            encodeArgs(input, probe, clips, hardware, encoded, faststart = false, meta = meta),
             listOf("-y", "-hide_banner", "-benchmark", "-v", "info", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
-                "-map", "0", "-c", "copy", "-movflags", "+faststart", final),
+                "-map", "0", "-c", "copy") + meta + listOf("-movflags", "+faststart", final),
         ), final)
     }
 
@@ -109,7 +141,8 @@ object Export {
     const val FIT_1080 = "scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
         ":force_original_aspect_ratio=decrease:force_divisible_by=2"
 
-    fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true): List<String> {
+    fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true,
+                   meta: List<String> = emptyList()): List<String> {
         val pts = probe.pts; val shortSide = probe.shortSide; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
         val fps = probe.fps
         val high = fps > 31
@@ -144,6 +177,7 @@ object Export {
             "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "2",
         )
         if (hasAudio) args += listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2")
+        args += meta
         if (faststart) args += listOf("-movflags", "+faststart")
         args += out
         return args

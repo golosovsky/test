@@ -26,7 +26,7 @@ object Library {
 
     /** One row: [video] rows show a frame of it; [onClick] null = informational (empty state); [header] = a section title. */
     data class Row(val title: String, val details: String, val video: Uri? = null, val key: Uri? = null,
-                   val header: Boolean = false, val onClick: (() -> Unit)? = null)
+                   val header: Boolean = false, val image: Uri? = null, val onClick: (() -> Unit)? = null)
 
     /** Files in Download/[folder] (not its subfolders), newest first. */
     fun files(context: Context, folder: String): List<Item> {
@@ -83,11 +83,19 @@ object Library {
         }
 
         override fun getItemCount() = rows.size
+        override fun getItemViewType(position: Int) = if (rows[position].image != null) 1 else 0
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int) =
-            Holder(LayoutInflater.from(parent.context).inflate(R.layout.library_item, parent, false))
+            Holder(LayoutInflater.from(parent.context).inflate(if (viewType == 1) R.layout.snapshot_item else R.layout.library_item, parent, false))
 
         override fun onBindViewHolder(h: Holder, position: Int) {
             val row = rows[position]
+            if (row.image != null) { // a snapshot: a big thumbnail, its name under it
+                h.title.text = row.title
+                h.details.text = row.details
+                h.thumb.load(row.image)
+                h.itemView.isActivated = false
+                return
+            }
             h.title.text = row.title
             h.details.text = row.details
             // A section title: smaller, in the accent colour, no details line; rows are recycled, so set both ways.

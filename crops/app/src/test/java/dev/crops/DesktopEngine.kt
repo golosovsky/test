@@ -24,7 +24,8 @@ class DesktopEngine(private val ffDir: String) : Engine {
     private val live = ConcurrentHashMap<String, String>()
     val commands = mutableListOf<List<String>>()
 
-    override fun input(context: Context, uri: Uri): String = once(uri.path!!)
+    /** A file:// path, or a file the app saved through the fake MediaStore (an artifact opened from Artifacts). */
+    override fun input(context: Context, uri: Uri): String = once(FakeMediaStore.files[uri]?.path ?: uri.path!!)
 
     /** A single-use URL for [path], like FFmpegKitConfig.getSafParameterForRead. */
     fun once(path: String): String = "once:${ids.incrementAndGet()}".also { live[it] = path }

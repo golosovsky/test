@@ -20,6 +20,8 @@ class FakeMediaStore : ContentProvider() {
     companion object {
         val root = File(ExportTest.work, "storage")
         val files = ConcurrentHashMap<Uri, File>()
+        /** Gallery's "date taken" (ms) the app gave each file on insert. */
+        val taken = ConcurrentHashMap<File, Long>()
         private val ids = AtomicLong()
     }
 
@@ -30,6 +32,7 @@ class FakeMediaStore : ContentProvider() {
         val name = values.getAsString(MediaStore.MediaColumns.DISPLAY_NAME)
         var f = File(dir, name); var n = 0
         while (!f.createNewFile()) f = File(dir, "${name.substringBeforeLast('.')} (${++n}).${name.substringAfterLast('.')}")
+        values.getAsLong(MediaStore.MediaColumns.DATE_TAKEN)?.let { taken[f] = it }
         return ContentUris.withAppendedId(uri, ids.incrementAndGet()).also { files[it] = f }
     }
 
@@ -38,7 +41,7 @@ class FakeMediaStore : ContentProvider() {
 
     /** One file: its name. The collection: every file, with the columns asked for (the app filters by folder). */
     override fun query(uri: Uri, projection: Array<String>?, selection: String?, args: Array<String>?, sort: String?) =
-        files[uri]?.let { MatrixCursor(arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)).apply { addRow(arrayOf(it.name)) } }
+        files[uri]?.let { f -> (projection ?: arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)).let { cols -> MatrixCursor(cols).apply { addRow(cols.map { column(it, uri, f) }.toTypedArray()) } } }
             ?: MatrixCursor(projection!!).apply {
                 files.forEach { (u, f) -> addRow(projection.map { col -> column(col, u, f) }.toTypedArray()) }
             }
@@ -50,6 +53,8 @@ class FakeMediaStore : ContentProvider() {
         MediaStore.MediaColumns.DATE_ADDED -> f.lastModified() / 1000
         MediaStore.MediaColumns.DURATION -> 0L
         MediaStore.MediaColumns.RELATIVE_PATH -> f.parentFile!!.relativeTo(root).path + "/"
+        MediaStore.MediaColumns.DATA -> f.path
+        android.provider.OpenableColumns.SIZE -> f.length()
         else -> error("column $name")
     }
 

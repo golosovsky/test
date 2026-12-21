@@ -11,14 +11,4 @@
         android:importantForAccessibility="no"
         android:scaleType="centerCrop" />
 
-    <TextView
-        android:id="@+id/time"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom|start"
-        android:background="#99000000"
-        android:fontFeatureSettings="tnum"
-        android:paddingHorizontal="4dp"
-        android:textColor="@android:color/white"
-        android:textSize="9sp" />
 </FrameLayout>
