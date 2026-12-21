@@ -6,13 +6,18 @@ import android.util.Log
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.datasource.DefaultDataSource
+import androidx.media3.exoplayer.DecoderCounters
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.ClippingMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.source.SilenceMediaSource
+import androidx.media3.exoplayer.util.EventLogger
 import java.io.File
 
 /**
@@ -21,7 +26,12 @@ import java.io.File
  * sound only, and PlayerView closes its shutter. The sound comes first in the merge, so it sets each item's length.
  */
 class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
-    val exo = ExoPlayer.Builder(context).build()
+    /**
+     * Cuts rarely fall on a keyframe, so the decoder must first catch up from the one before. A second decoder
+     * (ExoPlayer's pre-warming) does that ahead of the cut; with one, the picture froze for up to 1.3 s on the phone.
+     */
+    @androidx.annotation.OptIn(ExperimentalApi::class)
+    val exo = ExoPlayer.Builder(context, DefaultRenderersFactory(context).experimentalSetEnableMediaCodecVideoRendererPrewarming(true)).build()
     private val sources = ProgressiveMediaSource.Factory(DefaultDataSource.Factory(context))
     private var studio: Studio? = null
     private val pace = Pace()
@@ -36,6 +46,11 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pace.cut(exo.currentMediaItemIndex)
             }
             override fun onPlayerError(error: PlaybackException) { Log.e(TAG, "studio player: ${error.errorCodeName}", error) }
+        })
+        exo.addAnalyticsListener(EventLogger("StudioEvents")) // decoders, seeks, dropped frames, sound under-runs
+        exo.addAnalyticsListener(object : AnalyticsListener {
+            override fun onVideoEnabled(t: AnalyticsListener.EventTime, c: DecoderCounters) = pace.decoder()
+            override fun onDroppedVideoFrames(t: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) = pace.dropped(count)
         })
         exo.setVideoFrameMetadataListener { _, releaseNs, _, _ -> pace.frame(releaseNs) }
     }
@@ -87,18 +102,22 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
     private class Pace {
         private val at = ArrayList<Long>()
         private val cuts = ArrayList<Pair<Int, Long>>()
-        fun start() = synchronized(this) { at.clear(); cuts.clear() }
+        private val decoders = ArrayList<Long>()
+        private var dropped = 0
+        fun start() = synchronized(this) { at.clear(); cuts.clear(); dropped = 0 }
+        fun decoder() = synchronized(this) { decoders += System.nanoTime(); if (decoders.size > 64) decoders.removeAt(0) }
+        fun dropped(n: Int) = synchronized(this) { dropped += n }
         fun frame(ns: Long) = synchronized(this) { at += ns; Unit }
         fun cut(run: Int) = synchronized(this) { cuts += run to System.nanoTime(); Unit }
         fun report(s: Studio) = synchronized(this) {
             if (at.size < 2) return@synchronized
             val gaps = at.zipWithNext { a, b -> a to b - a }
             fun ms(ns: Long) = "%.0f".format(ns / 1e6)
-            Log.i(TAG, "studio play: ${at.size} frames, ${cuts.size} cuts, frame gaps median ${ms(gaps.map { it.second }.sorted()[gaps.size / 2])} ms, worst ${ms(gaps.maxOf { it.second })} ms" +
+            Log.i(TAG, "studio play: ${at.size} frames, ${cuts.size} cuts, frame gaps median ${ms(gaps.map { it.second }.sorted()[gaps.size / 2])} ms, worst ${ms(gaps.maxOf { it.second })} ms, $dropped dropped" +
                 cuts.joinToString("") { (i, t) ->
                     val near = gaps.filter { (a, g) -> a + g > t - 500_000_000 && a < t + 500_000_000 }.maxOfOrNull { it.second }
                     val r = s.runs().getOrNull(i)
-                    "\n  cut to ${r?.block?.let { "#${it.id}" } ?: "black"} at ${(r?.from ?: 0) / 1000} ms: longest wait ${near?.let(::ms) ?: "?"} ms"
+                    "\n  cut to ${r?.block?.let { "#${it.id}" } ?: "black"} at ${(r?.from ?: 0) / 1000} ms: longest wait ${near?.let(::ms) ?: "?"} ms, its decoder started ${decoders.lastOrNull { it <= t }?.let { ms(t - it) } ?: "?"} ms ahead"
                 })
         }
     }
