@@ -172,6 +172,17 @@ object Export {
 
     const val WAVE_RATE = 8000
 
+    /** [PIPE] written inside a filter option, escaped for both the filtergraph and the option parser. */
+    const val PIPE_IN_FILTER = "pipe\\\\:1"
+
+    /**
+     * Loudness for the "area" lane: FFmpeg's EBU R128 meter (ebur128), momentary loudness (LUFS over the
+     * last 400 ms) every 100 ms, printed as text into [PIPE]. Same alignment as [waveArgs].
+     */
+    fun loudnessArgs(input: String) = listOf("-hide_banner", "-benchmark", "-v", "info", "-i", input, "-map", "0:a:0",
+        "-af", "aresample=48000:async=1:first_pts=0,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.M:file=$PIPE_IN_FILTER",
+        "-f", "null", "-")
+
     /** Everything ffprobe knows about a file, for the (i) sheet. */
     fun infoArgs(url: String) = listOf("-v", "error", "-show_format", "-show_streams", "-of", "json", url)
 

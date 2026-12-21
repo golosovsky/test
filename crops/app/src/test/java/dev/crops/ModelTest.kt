@@ -46,6 +46,13 @@ class ModelTest {
         }
     }
 
+    @Test fun loudnessParsesFFmpegsMeter() {
+        val l = Loudness.parse("frame:0    pts:0       pts_time:0\nlavfi.r128.M=-120.691\nframe:1    pts:4800    pts_time:0.1\nlavfi.r128.M=-41.5\n")
+        assertEquals(listOf(0.0, 0.0), l.ms.toList())
+        assertEquals(listOf(Loudness.FLOOR, -41.5f), l.lufs.toList())
+        assertEquals(-41.5f, l.loudest)
+    }
+
     @Test fun playerPositionsMapToFrames() {
         for (i in pts.indices) {
             assertEquals(i, Export.frameAt(pts, Export.ms(pts, i)))

@@ -69,7 +69,9 @@ object FFmpegKitEngine : Engine {
         val reader = thread(name = "ffmpeg-pipe") {
             ParcelFileDescriptor.AutoCloseInputStream(r).use { runCatching { read(it) }; it.copyTo(OutputStream.nullOutputStream()) }
         }
-        val ok = w.use { pipe -> ffmpeg(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it }) {} }
+        val ok = w.use { pipe ->
+            ffmpeg(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it.replace(Export.PIPE_IN_FILTER, "pipe\\\\:${pipe.fd}") }) {}
+        }
         reader.join()
         return ok
     }

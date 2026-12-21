@@ -58,3 +58,31 @@ class Wave(private val levels: List<ByteArray>) {
         }
     }
 }
+
+/**
+ * Perceived loudness over time, for the "area" audio lane: FFmpeg's EBU R128 momentary loudness
+ * ([Export.loudnessArgs]), one value per 100 ms, each placed at the middle of the 400 ms it measures.
+ */
+class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
+    /** The loudest moment; the lane is drawn relative to it, like [Wave.loudest]. */
+    val loudest = lufs.maxOrNull()?.coerceAtLeast(FLOOR + 1) ?: (FLOOR + 1)
+
+    companion object {
+        /** Quieter than this draws as silence (ebur128 reports -120.7 LUFS before its window fills). */
+        const val FLOOR = -60f
+
+        /** ametadata's print format: "frame:N pts:P pts_time:T" then "lavfi.r128.M=V". */
+        fun parse(text: String): Loudness {
+            val ms = ArrayList<Double>(); val lufs = ArrayList<Float>()
+            var t = Double.NaN
+            for (line in text.lineSequence()) {
+                if (line.startsWith("frame:")) t = line.substringAfter("pts_time:").trim().toDoubleOrNull() ?: Double.NaN
+                else if (line.startsWith("lavfi.r128.M=") && !t.isNaN()) {
+                    ms += maxOf(0.0, t * 1000 + 100 - 200) // the 400 ms window ends with this 100 ms frame: its middle (not before 0)
+                    lufs += (line.substringAfter('=').toFloatOrNull() ?: FLOOR).coerceAtLeast(FLOOR)
+                }
+            }
+            return Loudness(ms.toDoubleArray(), lufs.toFloatArray())
+        }
+    }
+}

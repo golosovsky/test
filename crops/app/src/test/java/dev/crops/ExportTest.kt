@@ -195,6 +195,23 @@ class ExportTest {
         assertTrue("sound after it", wave.peak(100.0, 4700.0) > 60)
     }
 
+    /** The "area" lane: FFmpeg's EBU R128 momentary loudness every 100 ms through memory, lined up with the audio. */
+    @Test fun loudnessFollowsTheAudio() {
+        var l: Loudness? = null
+        assertTrue(engine.stream(Export.loudnessArgs(engine.once(DesktopEngine.video))) { l = Loudness.parse(it.bufferedReader().readText()) })
+        val loud = l!!
+        var w: Wave? = null
+        engine.stream(Export.waveArgs(engine.once(DesktopEngine.video))) { w = Wave.read(it) }
+        val peakAt = (0 until w!!.lengthMs step 10).maxBy { w!!.peak(it.toDouble(), it + 10.0) }
+        val loudAt = loud.ms[loud.lufs.indices.maxBy { loud.lufs[it] }]
+        println("loudness: ${loud.ms.size} points, loudest ${loud.loudest} LUFS at $loudAt ms; loudest peak at $peakAt ms")
+        assertEquals(47.0, loud.ms.size.toDouble(), 2.0)
+        assertEquals("every 100 ms", 100.0, loud.ms[3] - loud.ms[2], 0.5)
+        assertEquals("silent while the meter's window fills", Loudness.FLOOR, loud.lufs[0])
+        assertTrue(loud.loudest > Loudness.FLOOR + 3)
+        assertTrue("loudest moment lines up with the loudest peak", kotlin.math.abs(loudAt - peakAt) <= 400)
+    }
+
     @Test fun infoListsPathlessFileDetails() {
         val rows = Export.info(engine.ffprobe(Export.infoArgs(engine.once(DesktopEngine.video)))).toMap()
         rows.forEach { (k, v) -> println("$k: $v") }
