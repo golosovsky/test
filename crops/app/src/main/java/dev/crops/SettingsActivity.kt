@@ -12,7 +12,7 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlin.concurrent.thread
 
-/** Settings: Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
+/** Settings: Timeline (the audio lane's look), Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,13 +27,21 @@ const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/gifted-cer
 class StorageFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
+        // The app's first setting: how the audio lane under the thumbnails is drawn (stored in default SharedPreferences).
+        val timeline = PreferenceCategory(requireContext()).apply { key = "timeline"; setTitle(R.string.timeline); isIconSpaceReserved = false }
+        preferenceScreen.addPreference(timeline)
+        timeline.addPreference(androidx.preference.ListPreference(requireContext()).apply {
+            key = LANE_KEY; setTitle(R.string.audio_lane); isIconSpaceReserved = false
+            setEntries(R.array.audio_lane_names); setEntryValues(R.array.audio_lane_values); setDefaultValue(LANE_LINE)
+            summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
+        })
         val context = requireContext().applicationContext
         thread(name = "storage") { Storage.measure(context).let { r -> activity?.runOnUiThread { if (isAdded) show(r) } } }
     }
 
     private fun show(r: Storage.Report) {
         val screen = preferenceScreen
-        screen.removeAll()
+        (screen.preferenceCount - 1 downTo 0).map(screen::getPreference).filter { it.key != "timeline" }.forEach { screen.removePreference(it) }
         fun size(b: Long) = Formatter.formatShortFileSize(requireContext(), b)
         fun category(key: String, title: Int, items: List<Storage.Item>) {
             if (items.isEmpty()) return

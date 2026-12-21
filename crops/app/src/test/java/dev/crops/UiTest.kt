@@ -207,6 +207,10 @@ class UiTest {
             assertTrue(summary("folders/cache").contains("Android may clear it"))
             assertTrue("export scratch is gone", f.findPreference<androidx.preference.Preference>("folders/cache/export") == null)
             assertTrue(f.findPreference<androidx.preference.Preference>("app_info")!!.intent!!.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
+                assertEquals(LANE_LINE, p.value); assertEquals("Pencil line (peak level)", p.summary.toString())
+                assertEquals(listOf("Pencil line (peak level)", "Loudness area (EBU R128)"), p.entries.map { it.toString() })
+            }
             assertEquals("Crops 0.8.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
