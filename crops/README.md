@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.10.1. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.11.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -10,15 +10,16 @@ Version 0.10.1. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
-3. **Zoom:** turn the **zoom wheel** like a lens's focus ring (one haptic click per level; tap a level to jump to it), or pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
+3. **Zoom:** turn the **ring** right under the strip like a lens's focus ring or a watch crown: knurled ridges roll under your thumb with a faint tick each, a firm click marks each zoom level, and a soft thud with Android's stretch tells you you're at either end. No numbers on it: the strip's **time ruler** shows the scale (minutes zoomed out, then seconds, tenths, milliseconds, and a tick per frame at the finest level). You can also pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
 4. **Listen with your eyes:** the line along the bottom of the strip is the audio, like an editor's audio lane. It follows the zoom, so you can spot a clap or a word and land on its exact frame. Each point is pinned to a moment of the video, so it slides with the thumbnails without changing shape. Choose its look in ⚙ Settings › Timeline › Audio lane: **events** (default: only what rises above the background, see below), a filled **loudness area**, mirrored **bars** of peak level, or a **pencil line** of peak level.
 5. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Selected clips turn green, on the strip and on their chips.
 6. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 7. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
 8. **Compress 🗜:** shrink the whole open video on the phone (FFmpeg, nothing leaves it). Pick a preset (see [Compress](#compress-shrink-a-video-without-a-visible-loss)); progress is FFmpeg's own statistics line, and Cancel stops it. The result is a new file, `Download/crops/compressed/<original name>_compressed_<yyyyMMdd-HHmmss>_<preset>.mp4`, listed under the presets: tap to play.
-9. **Viewing room 🎦:** two sections, **Exports** (`Download/crops`) and **Compressed** (`Download/crops/compressed`), each newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports and compressed videos show a badge on the tab.
-10. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
-11. **(i):** the full path and FFmpeg's details of the video on screen (source or export), with Copy.
+9. **Snapshot 📷:** saves the frame under the playhead to `Download/crops/snapshots/<name>_snapshot_<yyyyMMdd-HHmmss>_f<frame>.png`: the exact frame, full size and upright, as a **lossless PNG** (16-bit for 10-bit video). Its EXIF date is when that moment was filmed (see [Dates](#dates-when-was-it-filmed)). For an export or compressed video, the frame comes from the **original** when it's still there and unchanged (see [Origin](#origin-artifacts-know-where-they-came-from)); otherwise from the open video.
+10. **Artifacts 🗃:** everything Crops made, newest first, in three sections: **Crops** (exports, `Download/crops`), **Compressed** (`Download/crops/compressed`) and **Snapshots** (big thumbnails). Tap a video and **the whole app switches to it**: the strip, the marks, Compress and snapshots now work on that file, so you can compress an export or cut clips out of a compressed video. Snapshots are images, so they are only shown. The bar at the top of every tab always names the one video the app is working on, with its full path.
+11. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
+12. **(i):** the full path and FFmpeg's details of the open video, with Copy.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -72,6 +73,25 @@ The ⚙ button (or Android's Settings › Apps › Crops, which links to it) ope
 
 Every visit also writes the full breakdown to the log (`storage: ...` lines).
 
+## Dates: when was it filmed
+
+Phone videos record when filming started (the MP4's `creation_time`, plus Samsung's UTC offset). Crops dates what it makes from that (`Taken.kt`, tested in `TakenTest`):
+
+| Artifact | Date |
+|---|---|
+| Snapshot of frame *f* | creation time + *f*'s time in the video (the time the app shows), to the millisecond: EXIF `DateTimeOriginal` + `SubSecTimeOriginal` + `OffsetTimeOriginal`, and MediaStore `DATE_TAKEN` |
+| Export of one clip | creation time + the clip's first frame time |
+| Export of several clips joined | the original's creation time |
+| Compressed video | the original's creation time |
+
+Filmed 1 Oct 1991 at 20:00 and snapshotted 2.5 s in: 20:00:02.500. MP4 stores whole seconds, so a video's milliseconds are cut by the container (20:00:02); a snapshot keeps them. FFmpeg's automatic metadata copy leaves `creation_time` out, so the app always sets it (`-metadata creation_time=…`). A video without a creation time gives artifacts without one; nothing is invented.
+
+## Origin: artifacts know where they came from
+
+Every export and compressed video carries, in its own MP4 `comment` tag, a small JSON record: the source's URI and full path, its frame count and last frame time (to recognise it), and the source frames the artifact holds, in order (`Origin.kt`). It lives in the file, so there's no database to fall out of step and nothing is lost on reinstall. (Sharing an artifact shares that path too.)
+
+A snapshot of an artifact follows the record back: frame *j* of the artifact is one exact source frame (exports and compression keep every frame). It uses the original only if the artifact still has exactly the frames recorded and the original is readable with the same frame count and timing, and follows chains (an export of a compressed video) up to 4 steps. Anything off, and the snapshot comes from the artifact itself. The log says which, step by step. Originals picked with Open stay readable across restarts (`takePersistableUriPermission`).
+
 ## Files: only ever new ones
 
 - The picked video is opened **read-only**.
@@ -102,7 +122,11 @@ The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, f
 - `ModelTest`: waveform peaks exact at every span, strip time matching frame times and time ↔ strip position round-trips at every zoom level, FFmpeg's loudness output parsed, frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
 - `CompressTest`: runs every software preset's own command line on the camera clip (in parallel) and checks every output frame against the source in order, the phone's frame timing, the rotation flag, codec / 10-bit (every x265 preset, like the phone's 10-bit-only x265) / `hvc1`, the AAC soundtrack copied bit for bit, `+faststart`, a smaller file and SSIM above 0.975. FFmpeg's own progress reports must only go forward and end at the last frame. Plus the hardware preset's command line and HDR handling.
 - `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright. The waveform must cover the clip, be silent before the camera's audio starts (59 ms in) and loud after it; the loudness meter must give a point every 100 ms whose loudest moment lines up with the loudest peak; the (i) details must list codec, size, frame rate and rotation.
-- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, turns the zoom wheel detent by detent, marks, multi-selects (chips must turn green), exports, checks the exported frames, plays an export in the Viewing room (two sections, Exports and Compressed, with real sizes even before Android's media scan), copies and saves logs in the Logs tab, returns to the source at the same frame, starts HEVC balanced in the Compress tab, waits for FFmpeg's own progress line, cancels it (nothing saved), compresses with H.264 quick and checks the file's name, frames and size, the Viewing room badge and its Compressed section, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all four looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
+- `TakenTest`: the date math with hand-written expected values: the 1991 example, milliseconds kept (never rounded up), roll-over of second, minute, hour, day, month and year at once, leap days (2024, 2000, not 1900 or 2023), dates before 1970, 5000 irregular frame times against `java.time`, one-clip vs joined exports, no creation time (nothing invented, MP4's zero date ignored), Samsung's UTC offset tag, EXIF local time across midnight and the year boundary, and the phone's zone (with summer time) when the video has no offset.
+- `OriginTest`: the origin record round-trips through the comment tag; export frames map to source frames in pick order; chains of artifacts; every fallback (original gone, changed frame count, changed timing, artifact re-cut, not an artifact, loops).
+- `RulerTest`: ruler labels never crowd at any zoom level, the scale follows the zoom, labels carry just the digits they need.
+- `ArtifactTest`: on the camera clip, a one-clip export is dated at its first frame (through the rotation fix-up copy too), a join and a compressed video keep the original's date, both carry their origin; snapshots of 5 frames are **bit-identical** to the same frame decoded independently, 1080×1920 upright PNG; a snapshot of a join resolves to the right original frame, and the fallback from the export itself is that same moment.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, checks the ruler's labels and the context bar, turns the zoom ring detent by detent (a click per detent, ridge ticks between, a thud at the end), marks, multi-selects (chips must turn green), exports, checks the exported frames, takes a snapshot (exact frame, EXIF date to the millisecond with the camera's offset, MediaStore date), checks the three Artifacts sections (real sizes even before Android's media scan, snapshots as half-width thumbnails), copies and saves logs in the Logs tab, starts HEVC balanced in the Compress tab, waits for FFmpeg's own progress line, cancels it (nothing saved), compresses with H.264 quick and checks the file's name, frames, size and date, opens it from Artifacts (the whole app switches: player, strip, context bar, no marks) and snapshots it (taken from the original), opens the join and snapshots its first frame (the original's IN frame of clip #2), zooms on it, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all four looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
@@ -148,7 +172,7 @@ The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte
 | Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d`; copy via `ClipboardManager` |
 | Frame timing | AndroidX JankStats (`androidx.metrics:metrics-performance`) |
 | Tabs | Material `BottomNavigationView` (Expressive style), badge via `BadgeDrawable` |
-| Exports and logs lists | MediaStore query + RecyclerView rows; frames from Coil `coil-video` |
+| Artifacts and logs lists | MediaStore query + RecyclerView rows; frames from Coil `coil-video` |
 | Settings | AndroidX Preference, `StorageStatsManager` |
 | Time display | `DateUtils.formatElapsedTime` |
 | Preview + exact seeking + scrub bar | AndroidX Media3 ExoPlayer + `PlayerView` |
@@ -157,7 +181,10 @@ The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte
 | Instant previews | Coil 3 `coil-video` (hardware `MediaMetadataRetriever`, nearest keyframe) |
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
-| Zoom wheel | RecyclerView ruler + `LinearSnapHelper` + system haptic ticks + fading edges (no maintained library exists) |
+| Zoom ring | RecyclerView + `LinearSnapHelper` (drag, fling, detents) + the system's stretch overscroll and `EdgeEffect` (end stops) + Vibrator composition primitives `LOW_TICK`/`CLICK`/`THUD` (fallback: `HapticFeedbackConstants`); only the ridges are drawn here. Material `Slider`, Wear rotary pickers and GitHub wheel/ruler pickers were reviewed: none has detents with haptics |
+| Time ruler | `RecyclerView.ItemDecoration`, 1-2-5 spacing plus 15/30 s and minute steps (`Ruler` in `Timeline.kt`); Media3's `DefaultTimeBar` has no ticks or zoom |
+| Snapshots | FFmpeg: exact frame → PNG (`-c:v png`, swscale `accurate_rnd+full_chroma_int`), EXIF via Jetpack `ExifInterface`. Media3's frame extractor and `MediaMetadataRetriever` give 8-bit only |
+| Artifacts grid | RecyclerView `GridLayoutManager` with a `SpanSizeLookup`; thumbnails via Coil |
 | Compress | FFmpeg `libx265` / `libx264` / `hevc_mediacodec`, FFmpegKit's statistics callback for progress, `FFmpegKit.cancel()`, the same MediaStore insert as exports; cards are Material `MaterialCardView`s in a RecyclerView |
 | Audio lane | Events: the area's loudness points, with a rolling-percentile baseline, gate, percentile normalisation and expansion (`Events` in `Wave.kt`). Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
 | File info (i) | `ffprobe -show_format -show_streams -of json` + `MaterialAlertDialogBuilder` |

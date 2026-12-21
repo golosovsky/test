@@ -320,7 +320,7 @@ class UiTest {
                 assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.10.1", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.11.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }

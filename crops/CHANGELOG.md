@@ -4,6 +4,22 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.11.0] - 2026-12-21
+
+### Added
+- **Artifacts** 🗃 (replaces the Viewing room): everything Crops made, in three sections: **Crops** (exports), **Compressed** and **Snapshots** (big thumbnails). Tapping a video makes it the video the **whole app** works on: strip, marks, Compress and snapshots, so you can compress an export or cut clips out of a compressed video.
+- The bar at the top of every tab names the open video, with its full path.
+- **Snapshot** 📷: the frame under the playhead as a lossless PNG in `Download/crops/snapshots` (full size, upright, 16-bit for 10-bit video), bit-identical to the decoded frame.
+- **Dates:** a snapshot's EXIF date (and MediaStore's date taken) is when that moment was filmed: the video's creation time + the frame's time, to the millisecond, with the camera's UTC offset. An export of one clip is dated at its first frame; a join and a compressed video keep the original's date.
+- **Origin:** exports and compressed videos record what they were made from (source, frame ranges) in their own MP4 comment tag. A snapshot of an artifact is taken from the original when it's still there and unchanged, else from the artifact.
+- A **time ruler** on the strip, spaced for the zoom level (minutes down to a tick per frame), replaces the per-tile labels.
+
+### Changed
+- The **zoom wheel** is a knurled ring right under the strip, without numbers: a faint tick per ridge, a click per zoom level, a thud and Android's stretch at either end; tap left or right of the centre mark to turn to that level.
+
+### Fixed
+- Exports had no creation time: FFmpeg's automatic metadata copy leaves it out. It's now always set.
+
 ## [0.10.1] - 2026-12-21
 
 ### Fixed
