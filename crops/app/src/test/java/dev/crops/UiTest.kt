@@ -56,13 +56,16 @@ class UiTest {
         var settings: Intent? = null
         ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
             waitUntil { a.probe != null }
-            assertEquals("loudness area by default", LANE_AREA, a.laneStyle())
+            assertEquals("events by default", LANE_EVENTS, a.laneStyle())
             waitUntil { a.loudness != null } // the audio lane under the thumbnails: FFmpeg's EBU R128 meter
             settle(a); shot(a, "01_opened")
             assertLanePinned(a)
 
             // Settings › Timeline › Audio lane: the other looks draw the peaks, loaded on first use.
             fun lane(style: String) { androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, style).commit(); a.applyLaneStyle() }
+            lane(LANE_AREA)
+            settle(a); shot(a, "01a_lane_area")
+            assertLanePinned(a)
             lane(LANE_BARS)
             waitUntil { a.wave != null }
             settle(a); shot(a, "01b_lane_bars")
@@ -169,6 +172,44 @@ class UiTest {
             assertEquals(a.playing, a.player.currentMediaItem!!.localConfiguration!!.uri)
             settle(); shot(a, "08_viewing_room")
 
+            // Compress: presets for the open video; start x265, watch FFmpeg's own progress, cancel; then H.264 quick to the end.
+            a.findViewById<View>(R.id.tab_compress).performClick(); idle()
+            assertEquals(View.VISIBLE, a.compressList.visibility)
+            fun card(id: String): CompressList.Card {
+                val i = Compress.PRESETS.indexOfFirst { it.id == id }
+                a.compressList.scrollToPosition(i); a.compressList.measure(View.MeasureSpec.makeMeasureSpec(a.compressList.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(a.compressList.height, View.MeasureSpec.EXACTLY))
+                a.compressList.layout(a.compressList.left, a.compressList.top, a.compressList.right, a.compressList.bottom); idle()
+                return a.compressList.findViewHolderForAdapterPosition(i)!! as CompressList.Card
+            }
+            assertTrue("the player keeps its space", a.findViewById<View>(R.id.player).height > a.compressList.height)
+            card("hevc").itemView.performClick(); idle() // open: pros, cons, flags
+            assertEquals(View.VISIBLE, card("hevc").flags.visibility)
+            assertTrue(card("hevc").flags.text.contains("-c:v libx265 -preset fast -crf 24"))
+            settle(); shot(a, "08b_compress")
+            card("hevc").go.performClick()
+            waitUntil { Regex("frame [1-9].* fps").containsMatchIn(a.presets.live.orEmpty()) } // FFmpeg's statistics, not an estimate
+            println("compress progress: ${a.presets.live}")
+            settle(); shot(a, "08c_compressing")
+            assertEquals(a.getString(R.string.cancel), card("hevc").go.text.toString())
+            assertTrue("other presets wait", !card("h264q").go.isEnabled)
+            card("hevc").go.performClick()
+            waitUntil(60_000) { a.compressing == null }
+            assertEquals("cancelled: nothing saved", 0, FakeMediaStore.files.values.count { it.parent!!.endsWith("Download/crops/compressed") })
+            card("h264q").go.performClick()
+            waitUntil(120_000) { a.compressing == null }
+            val small = FakeMediaStore.files.getValue(a.lastCompressed ?: error("compress failed"))
+            assertTrue(small.path, Regex(".*/Download/crops/compressed/ref_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
+            assertEquals(ExportTest.probe.pts.indices.toList(), ExportTest.identify(small.path).first)
+            assertTrue("smaller: ${small.length()} bytes", small.length() < File(DesktopEngine.video).length() * 0.7)
+            val saved = a.findViewById<android.widget.TextView>(R.id.status).text.toString()
+            assertTrue(saved, Regex("Saved ${Regex.escape(small.name)}: .+ → .+ \\(\\d+%\\) in .+").matches(saved) && !saved.contains("?"))
+            assertEquals("header + the new file", listOf(a.getString(R.string.compressed_videos), small.name), a.presets.rows.map { it.title })
+            a.compressList.scrollToPosition(0); idle()
+            settle(); shot(a, "08d_compressed")
+            val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
+            listOf("compress hevc (HEVC balanced)", "compress: trying MediaCodec decoding", "compress: cancel requested", "compress hevc CANCELLED", "compress h264q saved")
+                .forEach { assertTrue("log has '$it'", clog.contains(it)) }
+
             // Logs: copy the live log, save it as a file, copy the file.
             a.findViewById<View>(R.id.tab_logs).performClick(); idle()
             val clipboard = a.getSystemService(android.content.ClipboardManager::class.java)
@@ -211,10 +252,10 @@ class UiTest {
             assertTrue("export scratch is gone", f.findPreference<androidx.preference.Preference>("folders/cache/export") == null)
             assertTrue(f.findPreference<androidx.preference.Preference>("app_info")!!.intent!!.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
-                assertEquals(LANE_AREA, p.value); assertEquals("Loudness area (EBU R128)", p.summary.toString())
-                assertEquals(listOf("Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
+                assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
+                assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.9.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.10.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }

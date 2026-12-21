@@ -1,0 +1,126 @@
+package dev.crops
+
+/**
+ * The Compress tab's presets: whole-video re-encodes that shrink a phone video without a visible loss on a
+ * phone screen. Android-free, like [Export]: ExportTest runs these exact command lines on real camera clips.
+ *
+ * Every preset keeps the frames as the camera coded them (-noautorotate, rotation kept as a flag), keeps the
+ * phone's own frame timing (-fps_mode passthrough), never upscales and fits 4K down into 1080p, copies an AAC
+ * soundtrack untouched (phone audio is AAC: no generation loss, no time), and writes the index first
+ * (+faststart) so the file starts playing at once. The sizes, speeds and SSIM in [Preset.measured] come
+ * from the three test clips (Galaxy S25 FE, 1080p HEVC ~14 Mbit/s) with desktop FFmpeg; see the README.
+ */
+object Compress {
+
+    class Preset(
+        /** Settings and file-name id: short, stable. */
+        val id: String,
+        val name: String,
+        /** One line: what it does. */
+        val summary: String,
+        val pros: List<String>,
+        val cons: List<String>,
+        /** Measured on the test clips (size of the original, speed, quality). */
+        val measured: String,
+        /** True: the phone's MediaCodec encoder (only exists on the phone). */
+        val hardwareEncoder: Boolean,
+        /** Encoder options for this source. */
+        val video: (Export.Probe) -> List<String>,
+        /** Null: this preset can't take this source (the reason is in [unavailable]). */
+        val unavailable: (Export.Probe) -> String? = { null },
+    )
+
+    private fun x265(crf: Int, tenBit: Boolean, extra: String = "") = { p: Export.Probe ->
+        val ten = tenBit || p.hdr // HDR stays 10-bit; libx265 carries its colour tags over from the decoder
+        listOf("-c:v", "libx265", "-preset", "fast", "-crf", "$crf", "-profile:v", if (ten) "main10" else "main",
+            "-pix_fmt", if (ten) "yuv420p10le" else "yuv420p", "-tag:v", "hvc1", // hvc1: what Apple, Samsung and Google players expect
+            "-x265-params", "log-level=warning" + extra)
+    }
+
+    private val sdrOnly = { p: Export.Probe -> if (p.hdr) "HDR video: H.264 here is 8-bit SDR and would wash it out. Use an HEVC preset." else null }
+
+    /** Ordered by how useful they are day to day: the first is the recommendation. */
+    val PRESETS = listOf(
+        Preset("hevc", "HEVC balanced",
+            "x265 at constant quality 24: the smallest file that still looks like the original on a phone.",
+            listOf("4–6× smaller (16–24% of the original)", "Looks identical at phone size; zoomed 2×, only the finest twigs soften a hair", "Plays on every phone since ~2016, Samsung Gallery, YouTube, WhatsApp"),
+            listOf("Software encode: the slowest after Low light (about 0.6× real time on a desktop CPU; a phone is slower)", "Old Windows PCs need the free HEVC extension"),
+            "16–24% · SSIM 0.980–0.982 · 18–22 fps desktop",
+            false, x265(24, tenBit = false)),
+        Preset("hevchw", "HEVC hardware",
+            "The phone's own HEVC encoder chip at 7 Mbit/s (10.5 above 30 fps): seconds, not minutes, and cool.",
+            listOf("Many times faster than software, barely uses the battery", "Half the size of the camera's file"),
+            listOf("Bigger than HEVC balanced: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; only measurable on the phone"),
+            "~50% (fixed bit rate) · measured on the phone only",
+            true, { p ->
+                listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
+                    "-b:v", if (p.fps > 31) "10500000" else "7000000", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
+            }, { p -> if (p.hdr) "HDR video: the hardware path here is 8-bit. Use HEVC balanced (10-bit for HDR)." else null }),
+        Preset("dark10", "Low light (HEVC 10-bit)",
+            "x265 at quality 24 in 10-bit, with x265's dark-scene AQ (aq-mode 3): no banding in night skies and shadows.",
+            listOf("10-bit and the dark-scene bias stop banding and blocking in gradients and shadows", "About as small as HEVC balanced (18–25%)"),
+            listOf("About 30% slower than HEVC balanced", "10-bit HEVC (Main 10): fine on current phones, not on some old TVs and players"),
+            "18–25% · SSIM 0.980–0.982 · 13–16 fps desktop",
+            false, x265(24, tenBit = true, extra = ":aq-mode=3")),
+        Preset("hevc26", "HEVC smaller",
+            "x265 at quality 26: a third smaller again than balanced, for long videos you keep but rarely watch.",
+            listOf("6–9× smaller (11–17%)", "Same speed as HEVC balanced"),
+            listOf("Zoomed in 2×, foliage and fine texture are a little softer; at phone size it still looks the same"),
+            "11–17% · SSIM 0.975–0.979 · 20–23 fps desktop",
+            false, x265(26, tenBit = false)),
+        Preset("h264q", "H.264 quick",
+            "x264 veryfast at quality 21: three times smaller in a few seconds, and it plays absolutely everywhere.",
+            listOf("The fastest software preset: ~2× real time on a desktop CPU", "H.264 plays on anything, including old PCs, TVs and browsers"),
+            listOf("Bigger than any HEVC preset (33–36%)"),
+            "33–36% · SSIM 0.979–0.983 · 50–60 fps desktop",
+            false, { listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p") }, sdrOnly),
+        Preset("yt1080", "YouTube 1080p (H.264)",
+            "YouTube's recommended upload settings: H.264 High, 8 Mbit/s cap (12 above 30 fps), 2 B-frames, closed GOP of half the frame rate.",
+            listOf("Best quality of all presets (SSIM 0.980–0.984)", "Uploads to YouTube without a second generation of loss in their pipeline's input"),
+            listOf("Saves the least: 50–66% of the original", "x264 medium: slower than H.264 quick"),
+            "50–66% · SSIM 0.980–0.984 · 21–26 fps desktop",
+            false, { p ->
+                val cap = if (p.fps > 31) 12_000_000 else 8_000_000
+                listOf("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                    "-maxrate", "$cap", "-bufsize", "${cap * 2}", "-bf", "2", "-g", "${(Math.round(p.fps).toInt() + 1) / 2}")
+            }, sdrOnly),
+    )
+
+    fun preset(id: String) = PRESETS.first { it.id == id }
+
+    /**
+     * One FFmpeg run: the whole video, re-encoded with [preset], to [out]. [hwDecode]: the phone's MediaCodec
+     * decodes (frees the CPU for x265/x264); the app retries without it if the phone refuses.
+     */
+    fun args(input: String, probe: Export.Probe, preset: Preset, hwDecode: Boolean, out: String): List<String> {
+        val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info")
+        if (hwDecode) args += listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1")
+        args += listOf("-noautorotate", "-i", input, "-map", "0:v:0")
+        if (probe.hasAudio) args += listOf("-map", "0:a:0")
+        args += listOf("-vf", Export.FIT_1080 + if (preset.hardwareEncoder) ",format=nv12" else "", "-fps_mode", "passthrough")
+        args += preset.video(probe)
+        if (probe.hasAudio) args += if (probe.audioCodec == "aac") listOf("-c:a", "copy") else listOf("-c:a", "aac", "-b:a", "192k", "-ar", "48000")
+        args += listOf("-map_metadata", "0", "-movflags", "+faststart", out)
+        return args
+    }
+
+    /** Only if the encode lost the rotation flag: put it back with a stream copy (no re-encode). */
+    fun fixRotationArgs(encoded: String, rotation: Int, out: String) = listOf("-y", "-hide_banner", "-benchmark", "-v", "info",
+        "-display_rotation:v:0", "$rotation", "-i", encoded, "-map", "0", "-c", "copy", "-map_metadata", "0", "-movflags", "+faststart", out)
+
+    /** The rotation flag of a file, from ffprobe's JSON for [Export.probeStreamsArgs]. */
+    fun rotationOf(streamsJson: String): Int =
+        org.json.JSONObject(streamsJson).getJSONArray("streams").let { a -> (0 until a.length()).map { a.getJSONObject(it) } }
+            .firstOrNull { it.optString("codec_type") == "video" }?.optJSONArray("side_data_list")?.optJSONObject(0)
+            ?.optDouble("rotation", 0.0)?.let { Math.round(it).toInt() } ?: 0
+
+    /** "<original>_compressed_<yyyyMMdd-HHmmss>_<preset>.mp4", saved in Download/crops/compressed. */
+    fun fileName(baseName: String, stamp: String, preset: Preset) = "${baseName}_compressed_${stamp}_${preset.id}.mp4"
+
+    const val FOLDER = "crops/compressed"
+
+    /** The options a preset passes to FFmpeg, as one readable line for its card. */
+    fun flags(preset: Preset, probe: Export.Probe?) =
+        (listOf("-noautorotate", "-vf", "<fit 1080p>") + preset.video(probe ?: Export.Probe(LongArray(0), 1080, "hevc_mediacodec", true, audioCodec = "aac")) +
+            listOf("-c:a", "copy", "-fps_mode", "passthrough", "-movflags", "+faststart")).joinToString(" ")
+}

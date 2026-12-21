@@ -24,7 +24,11 @@ interface Engine {
      */
     fun input(context: Context, uri: Uri): String
     fun ffprobe(args: List<String>): String
-    fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean
+    fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean = ffmpegStats(args) { onProgressMs(it.timeMs) }
+    /** Like [ffmpeg], with every statistics line FFmpeg reports (frame, fps, time, size, bitrate, speed). */
+    fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean
+    /** Stop every FFmpeg run in progress (it then returns false). */
+    fun cancel() {}
     /** Run ffmpeg with its output ([Export.PIPE]) going to [read] through memory; [read] gets all of it. */
     fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean
     fun version(): String
@@ -52,8 +56,10 @@ object FFmpegKitEngine : Engine {
         return s.output ?: ""
     }
 
-    override fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean {
-        val s = FFmpegSession.create(args.toTypedArray(), null, null, { onProgressMs(it.time.toLong()) }, LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
+    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean {
+        val s = FFmpegSession.create(args.toTypedArray(), null, null, {
+            onStats(Stats(it.videoFrameNumber.toLong(), it.videoFps.toDouble(), it.time.toLong(), it.size, it.bitrate, it.speed))
+        }, LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
         FFmpegKitConfig.ffmpegExecute(s)
         Log.i(TAG, "ffmpeg ${s.command}: rc=${s.returnCode} in ${s.duration} ms ${s.failStackTrace ?: ""}")
         return ReturnCode.isSuccess(s.returnCode)
@@ -70,12 +76,20 @@ object FFmpegKitEngine : Engine {
             ParcelFileDescriptor.AutoCloseInputStream(r).use { runCatching { read(it) }; it.copyTo(OutputStream.nullOutputStream()) }
         }
         val ok = w.use { pipe ->
-            ffmpeg(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it.replace(Export.PIPE_IN_FILTER, "pipe\\\\:${pipe.fd}") }) {}
+            ffmpegStats(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it.replace(Export.PIPE_IN_FILTER, "pipe\\\\:${pipe.fd}") }) {}
         }
         reader.join()
         return ok
     }
+
+    override fun cancel() = com.antonkarpenko.ffmpegkit.FFmpegKit.cancel()
 }
+
+/**
+ * One of FFmpeg's own progress reports (the "frame= fps= size= time= bitrate= speed=" line), as FFmpegKit
+ * passes it on: [timeMs] of output written, [sizeBytes] so far, [kbps] average bitrate, [speed] × real time.
+ */
+data class Stats(val frame: Long, val fps: Double, val timeMs: Long, val sizeBytes: Long, val kbps: Double, val speed: Double)
 
 const val TAG = "crops"
 

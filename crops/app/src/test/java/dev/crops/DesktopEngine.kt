@@ -32,8 +32,31 @@ class DesktopEngine(private val ffDir: String) : Engine {
     override fun version() = String(run("ffmpeg", listOf("-version"))).lineSequence().first()
 
     override fun ffprobe(args: List<String>) = String(run("ffprobe", args))
-    override fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit) =
-        runCatching { run("ffmpeg", args); true }.getOrElse { System.err.println(it.message); false }
+    /**
+     * FFmpeg's own progress, as on the phone: the same "frame= fps= size= time= bitrate= speed=" report that
+     * FFmpegKit hands the app, read here from FFmpeg's -progress output (one key=value block per update).
+     */
+    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean {
+        val p = start("ffmpeg", listOf("-progress", "pipe:2", "-stats_period", "0.25") + args, stderr = true)
+        val err = StringBuilder()
+        val block = HashMap<String, String>()
+        p.errorStream.bufferedReader().forEachLine { line ->
+            val (k, v) = line.split('=', limit = 2).let { if (it.size == 2) it[0].trim() to it[1].trim() else return@forEachLine run { err.appendLine(line); Unit } }
+            block[k] = v
+            if (k == "progress") {
+                fun d(key: String) = block[key]?.removeSuffix("x")?.removeSuffix("kbits/s")?.trim()?.toDoubleOrNull() ?: 0.0
+                onStats(Stats(d("frame").toLong(), d("fps"), (d("out_time_us") / 1000).toLong(), d("total_size").toLong(), d("bitrate"), d("speed")))
+                block.clear()
+            }
+        }
+        val ok = p.waitFor() == 0
+        running -= p
+        if (!ok) System.err.println(err.takeLast(600))
+        return ok
+    }
+
+    override fun cancel() { running.forEach { it.destroy() } }
+    private val running = java.util.concurrent.CopyOnWriteArrayList<Process>()
 
     /** Desktop FFmpeg is its own process: "pipe:1" is its stdout. */
     override fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean {
@@ -42,12 +65,14 @@ class DesktopEngine(private val ffDir: String) : Engine {
         return p.waitFor() == 0
     }
 
-    private fun start(tool: String, args: List<String>): Process {
+    private fun start(tool: String, args: List<String>, stderr: Boolean = false): Process {
         synchronized(commands) { commands += args }
         val resolved = args.map { a ->
             if (a.startsWith("once:")) checkNotNull(live.remove(a)) { "$a was already used: input URLs are single-use (FFmpegKit SAF)" } else a
         }
-        return ProcessBuilder(listOf("$ffDir/$tool") + resolved).redirectError(ProcessBuilder.Redirect.to(File("/dev/null"))).start()
+        val b = ProcessBuilder(listOf("$ffDir/$tool") + resolved)
+        if (!stderr) b.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
+        return b.start().also { if (stderr) running += it }
     }
 
     fun run(tool: String, args: List<String>): ByteArray {

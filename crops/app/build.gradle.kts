@@ -13,8 +13,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // One step per published APK; what changed is in CHANGELOG.md (Keep a Changelog + SemVer).
-        versionCode = 10
-        versionName = "0.9.0"
+        versionCode = 11
+        versionName = "0.10.0"
         // Galaxy S25 FE (and every current phone) is arm64 only: ship one FFmpeg slice.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -33,7 +33,7 @@ android {
 android.testOptions.unitTests.isIncludeAndroidResources = true
 android.testOptions.unitTests.all {
     // One JVM per test class at a time, side by side (UiTest, ExportTest and ModelTest share nothing).
-    it.maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 3) // 3 test classes
+    it.maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4) // 4 test classes
     // ExportTest drives a desktop FFmpeg 9.1 on a real camera clip; both come from the environment.
     it.environment("FFMPEG_DIR", System.getenv("FFMPEG_DIR") ?: "")
     it.environment("CROPS_TEST_VIDEO", System.getenv("CROPS_TEST_VIDEO") ?: "")

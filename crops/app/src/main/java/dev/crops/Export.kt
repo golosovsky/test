@@ -14,13 +14,14 @@ import java.util.Locale
 object Export {
 
     /** What the app needs to know about a video, from two quick ffprobe runs (container index only). */
-    class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String, val hasAudio: Boolean, val rotation: Int = 0) {
+    class Probe(val pts: LongArray, val shortSide: Long, val hwDecoder: String, val hasAudio: Boolean, val rotation: Int = 0,
+                val audioCodec: String = "", val hdr: Boolean = false) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
     }
 
     fun probeStreamsArgs(url: String) =
-        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height:stream_side_data=rotation", "-of", "json", url)
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_transfer:stream_side_data=rotation", "-of", "json", url)
 
     /**
      * [streams]: ffprobe's JSON, read with Android's built-in org.json. The hardware decoder is simply
@@ -32,8 +33,11 @@ object Export {
         val video = list.firstOrNull { it.optString("codec_type") == "video" } ?: return null
         val pts = parseFrames(packets).takeIf { it.isNotEmpty() } ?: return null
         val rotation = video.optJSONArray("side_data_list")?.optJSONObject(0)?.optDouble("rotation", 0.0) ?: 0.0
+        val audio = list.firstOrNull { it.optString("codec_type") == "audio" }
+        // HDR10/HDR10+ (PQ) and HLG: 10-bit wide-gamut video that an 8-bit SDR encode would wash out.
+        val hdr = video.optString("color_transfer") in setOf("smpte2084", "arib-std-b67")
         return Probe(pts, minOf(video.optLong("width", 1080), video.optLong("height", 1080)), video.getString("codec_name") + "_mediacodec",
-            list.any { it.optString("codec_type") == "audio" }, Math.round(rotation).toInt())
+            audio != null, Math.round(rotation).toInt(), audio?.optString("codec_name").orEmpty(), hdr)
     }
 
     /** ffprobe arguments that list every video packet's pts. Reads the index only, no decoding. */
@@ -101,6 +105,10 @@ object Export {
         ), final)
     }
 
+    /** Fit inside 1920x1080 (or 1080x1920 as coded), never upscale, even sizes: YouTube's 1080p frame. */
+    const val FIT_1080 = "scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
+        ":force_original_aspect_ratio=decrease:force_divisible_by=2"
+
     fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true): List<String> {
         val pts = probe.pts; val shortSide = probe.shortSide; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
         val fps = probe.fps
@@ -123,8 +131,7 @@ object Export {
         val a = if (hasAudio) 1 else 0
         val graph = clips.indices.joinToString("") { i -> "[$i:v:0]" + if (hasAudio) "[$i:a:0]" else "" } +
             "concat=n=${clips.size}:v=1:a=$a[cv]" + (if (hasAudio) "[ca]" else "") + ";" +
-            "[cv]scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
-            ":force_original_aspect_ratio=decrease:force_divisible_by=2," +
+            "[cv]$FIT_1080," +
             (if (hardware) "format=nv12" else "format=yuv420p") + "[v]"
         args += listOf("-filter_complex", graph, "-map", "[v]")
         if (hasAudio) args += listOf("-map", "[ca]")
@@ -224,5 +231,5 @@ object Export {
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"
 
-    private fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
+    internal fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
 }

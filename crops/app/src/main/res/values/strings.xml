@@ -17,6 +17,21 @@
     <string name="saved">Saved %1$s (%2$.1f s)</string>
     <string name="failed">Export failed. Details in the Logs tab.</string>
     <string name="tab_crops">Crops</string>
+    <string name="tab_compress">Compress</string>
+    <string name="compress">Compress</string>
+    <string name="cancel">Cancel</string>
+    <string name="compress_hint">Pick a preset to shrink %1$s (%2$s). The original is never touched.</string>
+    <string name="compress_no_video">Open a video in Crops first.</string>
+    <string name="compressing">%1$s: %2$s…</string>
+    <string name="compressed">Saved %1$s: %2$s → %3$s (%4$d%%) in %5$s</string>
+    <string name="compress_failed">Compression failed. Details in the Logs tab.</string>
+    <string name="compress_cancelled">Compression cancelled.</string>
+    <string name="compressed_videos">Compressed videos · Download/crops/compressed</string>
+    <string name="no_compressed">None yet</string>
+    <string name="no_compressed_details">Pick a preset above. Each result is a new file; tap one to play it.</string>
+    <string name="recommended">recommended</string>
+    <string name="more">▸ %1$d pros, %2$d cons, FFmpeg flags</string>
+    <string name="less">▾ Pros, cons and FFmpeg flags</string>
     <string name="tab_viewing">Viewing room</string>
     <string name="tab_logs">Logs</string>
     <plurals name="exports">
@@ -37,11 +52,13 @@
     <string name="timeline">Timeline</string>
     <string name="audio_lane">Audio lane</string>
     <string-array name="audio_lane_names">
+        <item>Events (above the background)</item>
         <item>Loudness area (EBU R128)</item>
         <item>Bars (peak level)</item>
         <item>Pencil line (peak level)</item>
     </string-array>
     <string-array name="audio_lane_values" translatable="false">
+        <item>events</item>
         <item>area</item>
         <item>bars</item>
         <item>line</item>

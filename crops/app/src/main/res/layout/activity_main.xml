@@ -175,6 +175,15 @@
             android:clipToPadding="false"
             android:paddingVertical="4dp"
             android:visibility="gone" />
+
+        <!-- Compress tab: the presets, then the compressed videos. -->
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/compress_list"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:paddingVertical="4dp"
+            android:visibility="gone" />
     </FrameLayout>
 
     <com.google.android.material.bottomnavigation.BottomNavigationView

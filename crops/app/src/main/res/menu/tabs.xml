@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Emoji icons keep their own colours (itemIconTint is off): 🌾 crops, 🎦 cinema, 🪵 logs. -->
+<!-- Emoji icons keep their own colours (itemIconTint is off): 🌾 crops, 🗜 compress, 🎦 cinema, 🪵 logs. -->
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:id="@+id/tab_crops" android:icon="@drawable/tab_crops" android:title="@string/tab_crops" />
+    <item android:id="@+id/tab_compress" android:icon="@drawable/tab_compress" android:title="@string/tab_compress" />
     <item android:id="@+id/tab_viewing" android:icon="@drawable/tab_viewing" android:title="@string/tab_viewing" />
     <item android:id="@+id/tab_logs" android:icon="@drawable/tab_logs" android:title="@string/tab_logs" />
 </menu>

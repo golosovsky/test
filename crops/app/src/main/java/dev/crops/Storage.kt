@@ -27,10 +27,12 @@ object Storage {
     private val notes = mapOf(
         "cache" to "Android may clear it any time",
         "cache/export" to "Export scratch, emptied after every export",
+        "cache/compress" to "Compress scratch, emptied after every compression",
         "cache/image_cache" to "Coil keyframe previews",
         "code_cache" to "Android runtime",
         "Download/crops" to "Exports",
         "Download/crops/logs" to "Saved logs",
+        "Download/crops/compressed" to "Compressed videos",
     )
 
     fun measure(context: Context): Report = timed("storage: measure") {

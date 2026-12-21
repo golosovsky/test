@@ -66,6 +66,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var editor: View
     internal lateinit var library: RecyclerView
     private val rows = Library.Adapter()
+    internal lateinit var compressList: RecyclerView
+    internal val presets = CompressList({ compress(it) }, { cancelCompress() })
     private lateinit var frameLog: FrameLog
 
     /** Current tab; the Viewing room plays exports in the same player, the Crops tab gets the source back. */
@@ -143,6 +145,10 @@ class MainActivity : AppCompatActivity() {
         library = findViewById(R.id.library)
         library.layoutManager = LinearLayoutManager(this)
         library.adapter = rows
+        compressList = findViewById(R.id.compress_list)
+        compressList.layoutManager = LinearLayoutManager(this)
+        compressList.adapter = presets
+        compressList.itemAnimator = null // FFmpeg's statistics line updates in place
         tabs = findViewById(R.id.tabs)
         tabs.itemIconTintList = null // the emoji keep their colours (the Expressive style re-applies a tint)
         tabs.setOnItemSelectedListener { showTab(it.itemId); true }
@@ -188,7 +194,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun open(u: Uri) {
         uri = u
-        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null; loudness = null
+        probe = null; presets.probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null; loudness = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
@@ -209,6 +215,7 @@ class MainActivity : AppCompatActivity() {
             runOnUiThread {
                 if (uri != u) return@runOnUiThread
                 probe = p
+                presets.probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
                 // Tiny exact frames at half the tile's pixel size (even sizes for FFmpeg).
                 thumbs = p?.let { Thumbs(engine, { engine.input(this, u) }, it, tileWidth / 4 * 2, strip.height.coerceAtLeast(2) / 4 * 2) {
@@ -329,7 +336,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- audio lane ---------------------------------------------------------------------------
 
-    /** The audio lane's look, chosen in Settings: [LANE_AREA] (loudness area), [LANE_BARS] or [LANE_LINE] (peak level). */
+    /** The audio lane's look, chosen in Settings: [LANE_EVENTS] (default), [LANE_AREA] (loudness area), [LANE_BARS] or [LANE_LINE] (peak level). */
     internal fun laneStyle() = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).getString(LANE_KEY, LANE_DEFAULT)!!
 
     private var laneLoading = mutableSetOf<String>()
@@ -340,7 +347,7 @@ class MainActivity : AppCompatActivity() {
         if (probe?.hasAudio != true) return
         val style = laneStyle()
         strip.invalidate()
-        val data = if (style == LANE_AREA) "loudness" else "peaks" // bars and line both draw the peaks
+        val data = if (style == LANE_AREA || style == LANE_EVENTS) "loudness" else "peaks" // bars and line both draw the peaks
         if ((data == "peaks" && wave != null) || (data == "loudness" && loudness != null) || !laneLoading.add(data)) return
         thread(name = "lane-$data") {
             val started = now()
@@ -354,7 +361,9 @@ class MainActivity : AppCompatActivity() {
                 // FFmpeg's EBU R128 meter: momentary loudness every 100 ms, as text through memory.
                 var l: Loudness? = null
                 val ok = engine.stream(Export.loudnessArgs(engine.input(this, u))) { l = Loudness.parse(it.bufferedReader().readText()) }
-                Log.i(TAG, "lane area: ${l?.ms?.size ?: 0} loudness points in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+                val meter = now() - started
+                l?.events // the events lane's baseline and scaling, here rather than on the UI thread
+                Log.i(TAG, "lane loudness: ${l?.ms?.size ?: 0} points in $meter ms, events in ${now() - started - meter} ms" + if (!ok) " (FFmpeg failed)" else "")
                 runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate() } }
             }
         }
@@ -392,6 +401,7 @@ class MainActivity : AppCompatActivity() {
             val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
             if (ref.width == 0 || timeline.tileCount == 0) return
             val top = rv.height * 0.5f; val bottom = rv.height * 0.8f // above the time labels
+            val eventsTop = rv.height * 0.3f // events are mostly ground, so their spikes may reach higher
             fun xOf(ms: Double) = (ref.left + (timeline.posAtMs(ms) - refTile) * ref.width).toFloat()
             fun msAtX(x: Float): Double {
                 val pos = (refTile + (x - ref.left) / ref.width.toDouble()).coerceIn(0.0, timeline.tileCount - 0.001)
@@ -400,7 +410,8 @@ class MainActivity : AppCompatActivity() {
             val t0 = msAtX(0f); val t1 = msAtX(rv.width.toFloat())
             val points = ArrayList<Pair<Double, Float>>()
             val style = laneStyle()
-            val area = style == LANE_AREA
+            val events = style == LANE_EVENTS
+            val area = style == LANE_AREA || events
             if (style == LANE_BARS) { drawBars(c, rv, ::xOf, t0, t1, top, bottom, ref.width); return }
             if (!area) {
                 val w = wave ?: return
@@ -420,7 +431,8 @@ class MainActivity : AppCompatActivity() {
                 for (i in l.ms.indices) {
                     val ms = l.ms[i]
                     if (ms < t0 - 400 || ms > t1 + 400) continue
-                    val y = bottom - ((l.lufs[i] - lo) / (l.loudest - lo)).coerceIn(0f, 1f) * (bottom - top)
+                    val v = if (events) l.events[i] else ((l.lufs[i] - lo) / (l.loudest - lo)).coerceIn(0f, 1f)
+                    val y = bottom - v * (bottom - (if (events) eventsTop else top))
                     val x = xOf(ms)
                     if (x - lastX < 1f && points.isNotEmpty()) { if (y < points.last().second) points[points.size - 1] = points.last().first to y; continue }
                     points += ms to y; lastX = x
@@ -538,7 +550,7 @@ class MainActivity : AppCompatActivity() {
             setOnCloseIconClickListener { session.remove(c.id); logSelection("remove #${c.id}"); refresh() }
         })
         val selected = session.selection.size
-        exportButton.isEnabled = selected > 0 && !exporting
+        exportButton.isEnabled = selected > 0 && !exporting && compressing == null
         exportButton.text = if (selected > 1) getString(R.string.export_n, selected) else getString(R.string.export)
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         showPosition()
@@ -650,21 +662,25 @@ class MainActivity : AppCompatActivity() {
         player.pause()
         tab = id
         editor.visibility = if (id == R.id.tab_crops) View.VISIBLE else View.INVISIBLE // keeps its height: no jump
-        library.visibility = if (id == R.id.tab_crops) View.GONE else View.VISIBLE
+        library.visibility = if (id == R.id.tab_viewing || id == R.id.tab_logs) View.VISIBLE else View.GONE
+        compressList.visibility = if (id == R.id.tab_compress) View.VISIBLE else View.GONE
+        // The presets scroll inside the editor's space (it stays laid out, invisible), so the player keeps its size.
+        if (id == R.id.tab_compress && editor.height > 0) compressList.layoutParams = compressList.layoutParams.apply { height = editor.height }
         when (id) {
             R.id.tab_crops -> {
                 if (playing != null) { // the source video back, where you left it
-                    playing = null; rows.active = null
+                    playing = null; rows.active = null; presets.active = null
                     uri?.let { player.setMediaItem(MediaItem.fromUri(it), editorPosition); player.prepare() }
                 }
                 refresh()
             }
+            R.id.tab_compress -> showCompress()
             R.id.tab_viewing -> { tabs.removeBadge(R.id.tab_viewing); showExports() }
             R.id.tab_logs -> showLogs()
         }
     }
 
-    private fun tabName(id: Int) = when (id) { R.id.tab_viewing -> "viewing room"; R.id.tab_logs -> "logs"; else -> "crops" }
+    private fun tabName(id: Int) = when (id) { R.id.tab_compress -> "compress"; R.id.tab_viewing -> "viewing room"; R.id.tab_logs -> "logs"; else -> "crops" }
 
     /** Viewing room: every export, newest first; tap plays it in the same player as the source. */
     internal fun showExports() {
@@ -678,7 +694,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun play(f: Library.Item) {
         Log.i(TAG, "play ${f.name}")
-        playing = f.uri; rows.active = f.uri
+        playing = f.uri; rows.active = f.uri; presets.active = f.uri
         player.setMediaItem(MediaItem.fromUri(f.uri))
         player.prepare(); player.play()
         status.text = getString(R.string.playing, f.name)
@@ -718,6 +734,130 @@ class MainActivity : AppCompatActivity() {
 
     private fun displayName(item: Uri) =
         contentResolver.query(item, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    // ---- compress ---------------------------------------------------------------------------------------
+
+    internal var compressing: Compress.Preset? = null
+    @Volatile private var compressCancelled = false
+    internal var lastCompressed: Uri? = null
+
+    /** Compress tab: the presets for the open video, then every compressed video (newest first); tap plays. */
+    internal fun showCompress() {
+        val files = runCatching { Library.files(this, Compress.FOLDER) }.onFailure { Log.e(TAG, "compressed", it) }.getOrDefault(emptyList())
+        presets.rows = listOf(Library.Row(getString(R.string.compressed_videos), "")) +
+            files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { play(f) } }
+                .ifEmpty { listOf(Library.Row(getString(R.string.no_compressed), getString(R.string.no_compressed_details))) }
+        presets.active = playing
+        if (compressing == null && playing == null) status.text = uri?.let { u ->
+            getString(R.string.compress_hint, baseName, sourceSize(u)?.let { android.text.format.Formatter.formatShortFileSize(this, it) } ?: "?")
+        } ?: getString(R.string.compress_no_video)
+        Log.i(TAG, "compress tab: ${files.size} compressed videos")
+    }
+
+    private fun sourceSize(u: Uri) = runCatching {
+        contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
+    }.getOrNull() ?: runCatching { contentResolver.openFileDescriptor(u, "r")?.use { it.statSize.takeIf { s -> s >= 0 } } }.getOrNull()
+
+    /**
+     * Re-encode the whole open video with [preset] into Download/crops/compressed (a new file; the original is
+     * only ever read). FFmpeg writes into the app's cache first, as for exports. Progress is FFmpeg's own
+     * statistics (frame, fps, time, size, bitrate, speed), passed through unchanged.
+     */
+    internal fun compress(preset: Compress.Preset) {
+        val src = uri ?: return
+        val p = probe ?: return
+        if (compressing != null || exporting || p.let(preset.unavailable) != null) return
+        val name = Compress.fileName(baseName, stamp(), preset)
+        val srcBytes = sourceSize(src)
+        val totalMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
+        Log.i(TAG, "compress ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, ${srcBytes ?: "?"} bytes, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> $name".format(p.fps))
+        compressing = preset; compressCancelled = false
+        presets.running = preset
+        frameLog.set("compress", preset.id)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        progress.visibility = View.VISIBLE
+        progress.setProgressCompat(0, false)
+        status.text = getString(R.string.compressing, preset.name, name)
+        refresh()
+        thread(name = "compress") {
+            val started = now()
+            val scratch = File(cacheDir, "compress").apply { deleteRecursively(); mkdirs() }
+            var last: Stats? = null
+            var hwDecode = false
+            val saved = runCatching {
+                val encoded = File(scratch, "encoded.mp4")
+                // MediaCodec decodes first (the CPU stays free for the encoder); if the phone refuses, FFmpeg decodes.
+                val ok = listOf(true, false).any { hw ->
+                    if (compressCancelled) return@any false
+                    hwDecode = hw
+                    Log.i(TAG, "compress: trying ${if (hw) "MediaCodec" else "software"} decoding")
+                    engine.ffmpegStats(Compress.args(engine.input(this, src), p, preset, hw, encoded.path)) { s ->
+                        last = s
+                        runOnUiThread { if (compressing == preset) showCompressStats(s, totalMs) }
+                    }
+                }
+                if (!ok || compressCancelled) return@runCatching null
+                var result = encoded
+                if (p.rotation != 0) { // a single-input encode keeps the camera's rotation flag; check, and restore it if not
+                    val kept = Compress.rotationOf(engine.ffprobe(Export.probeStreamsArgs(encoded.path)))
+                    if (kept != p.rotation) {
+                        Log.w(TAG, "compress: rotation $kept after encoding, restoring ${p.rotation} (stream copy)")
+                        val fixed = File(scratch, "final.mp4")
+                        if (engine.ffmpeg(Compress.fixRotationArgs(encoded.path, p.rotation, fixed.path)) {}) result = fixed
+                    }
+                }
+                val bytes = result.length()
+                timed("compress: copy $bytes bytes to Download/${Compress.FOLDER}") {
+                    saveToDownloads(Compress.FOLDER, name, "video/mp4") { java.nio.file.Files.copy(result.toPath(), it) }
+                } to bytes
+            }.onFailure { Log.e(TAG, "compress", it) }.getOrNull()
+            scratch.deleteRecursively()
+            val ms = now() - started
+            val s = last
+            Log.i(TAG, "compress ${preset.id} " + (saved?.let { (u, bytes) ->
+                "saved $u: ${srcBytes ?: "?"} -> $bytes bytes (${srcBytes?.let { bytes * 100 / it } ?: "?"}%)"
+            } ?: if (compressCancelled) "CANCELLED" else "FAILED") +
+                " after $ms ms, ${if (hwDecode) "MediaCodec" else "software"} decoding" +
+                (s?.let { ", FFmpeg: frame ${it.frame}, %.1f fps, speed %.2fx".format(Locale.US, p.pts.size * 1000.0 / ms.coerceAtLeast(1), it.speed) } ?: ""))
+            runOnUiThread {
+                compressing = null
+                presets.running = null
+                frameLog.clear("compress"); frameLog.flush()
+                window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                progress.visibility = View.GONE
+                lastCompressed = saved?.first
+                val fmt = { b: Long -> android.text.format.Formatter.formatShortFileSize(this, b) }
+                val msg = when {
+                    saved != null -> getString(R.string.compressed, displayName(saved.first) ?: name, srcBytes?.let(fmt) ?: "?", fmt(saved.second),
+                        srcBytes?.let { (saved.second * 100 / it).toInt() } ?: 0, DateUtils.formatElapsedTime(ms / 1000))
+                    compressCancelled -> getString(R.string.compress_cancelled)
+                    else -> getString(R.string.compress_failed)
+                }
+                if (tab == R.id.tab_compress) { showCompress(); status.text = msg }
+                refresh()
+                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    internal fun cancelCompress() {
+        if (compressing == null) return
+        Log.i(TAG, "compress: cancel requested")
+        compressCancelled = true
+        engine.cancel()
+    }
+
+    /** FFmpeg's statistics line, as it reports it: frame, fps, position of total, size so far, bitrate, speed. */
+    private fun showCompressStats(s: Stats, totalMs: Long) {
+        progress.setProgressCompat((s.timeMs * 100 / totalMs).toInt().coerceIn(0, 100), true)
+        val left = if (s.speed > 0) ((totalMs - s.timeMs).coerceAtLeast(0) / s.speed / 1000).toLong() else null
+        val line = "frame ${s.frame} · %.1f fps · %s / %s · %s · %.0f kbit/s · %.2f×".format(Locale.US, s.fps,
+            DateUtils.formatElapsedTime(s.timeMs / 1000), DateUtils.formatElapsedTime(totalMs / 1000),
+            android.text.format.Formatter.formatShortFileSize(this, s.sizeBytes), s.kbps, s.speed) +
+            (left?.let { " · ~${DateUtils.formatElapsedTime(it)} left" } ?: "")
+        presets.live = line
+        if (tab == R.id.tab_compress) status.text = line
+    }
 
     // ---- tiles ----------------------------------------------------------------------------------
 
@@ -819,5 +959,6 @@ const val LANE_KEY = "audio_lane"
 const val LANE_LINE = "line"
 const val LANE_AREA = "area"
 const val LANE_BARS = "bars"
-const val LANE_DEFAULT = LANE_AREA
+const val LANE_EVENTS = "events"
+const val LANE_DEFAULT = LANE_EVENTS
 private const val AMBER = 0xFFFFD65A.toInt()
