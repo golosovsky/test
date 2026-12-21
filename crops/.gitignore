@@ -3,3 +3,5 @@ build/
 local.properties
 .kotlin/
 !gradle/wrapper/gradle-wrapper.jar
+.tools/
+testdata/

@@ -13,8 +13,8 @@ android {
         minSdk = 30
         targetSdk = 36
         // One step per published APK; what changed is in CHANGELOG.md (Keep a Changelog + SemVer).
-        versionCode = 13
-        versionName = "0.11.0"
+        versionCode = 14
+        versionName = "0.11.1"
         // Galaxy S25 FE (and every current phone) is arm64 only: ship one FFmpeg slice.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -35,8 +35,11 @@ android.testOptions.unitTests.all {
     // One JVM per test class at a time, side by side (UiTest, ExportTest and ModelTest share nothing).
     it.maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4) // 4 test classes
     // ExportTest drives a desktop FFmpeg 9.1 on a real camera clip; both come from the environment.
-    it.environment("FFMPEG_DIR", System.getenv("FFMPEG_DIR") ?: "")
-    it.environment("CROPS_TEST_VIDEO", System.getenv("CROPS_TEST_VIDEO") ?: "")
+    // Defaults: what tools/setup.sh installs (FFmpeg 9.1, the phone's release) and the S25 FE reference clip.
+    val ff = rootProject.file(".tools/ffmpeg/bin").takeIf { it.isDirectory }?.path
+    val clip = rootProject.file("testdata/20261220_210543.mp4").takeIf { it.isFile }?.path
+    it.environment("FFMPEG_DIR", System.getenv("FFMPEG_DIR")?.takeIf { it.isNotEmpty() } ?: ff ?: "")
+    it.environment("CROPS_TEST_VIDEO", System.getenv("CROPS_TEST_VIDEO")?.takeIf { it.isNotEmpty() } ?: clip ?: "")
     it.testLogging { events("passed", "skipped", "failed"); showStandardStreams = true }
 }
 

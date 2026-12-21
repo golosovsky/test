@@ -21,7 +21,9 @@ object Export {
                 /** More than 8 bits per colour (10-bit HEVC): snapshots keep 16 bits. */
                 val deep: Boolean = false,
                 /** Set when this video is one of Crops' own artifacts: what it was made from. */
-                val origin: Origin? = null) {
+                val origin: Origin? = null,
+                /** Written by Android's MP4 writer (tag com.android.version): creation_time is when recording stopped. */
+                val androidRecorder: Boolean = false) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
     }
@@ -48,7 +50,8 @@ object Export {
         return Probe(pts, minOf(video.optLong("width", 1080), video.optLong("height", 1080)), video.getString("codec_name") + "_mediacodec",
             audio != null, Math.round(rotation).toInt(), audio?.optString("codec_name").orEmpty(), hdr,
             Taken.parse(tags?.optString("creation_time")), Taken.utcOffsetMinutes(tags?.optString("com.samsung.android.utc_offset")),
-            Regex("p1[0-6]|p010|p016").containsMatchIn(pixFmt), Origin.decode(tags?.optString("comment")))
+            Regex("p1[0-6]|p010|p016").containsMatchIn(pixFmt), Origin.decode(tags?.optString("comment")),
+            tags?.has("com.android.version") == true)
     }
 
     /**

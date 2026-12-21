@@ -4,6 +4,18 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.11.1] - 2026-12-21
+
+### Fixed
+- **Filmed-at dates were up to one video length late.** Android's camera stamps `creation_time` when recording *stops*, so snapshots and one-clip exports of camera videos are now dated from stamp − duration (the 4.7 s test clip: 20:05:44.27, not 20:05:49). Other files are unchanged.
+- Origin records now store when each clip was filmed, so snapshots of joins, compressed videos and exports of exports carry their own moment's date.
+- Compress progress follows FFmpeg's frame count. FFmpeg 9.1's output time can step back when audio is re-encoded (YouTube 1080p: 4.7 s, then 2.6 s), which would have made the bar jump back.
+
+### Added
+- `tools/setup.sh`: one command for the whole toolchain (JDK 21, Android SDK, desktop FFmpeg 9.1 pinned by lock file, hyperfine/perf), so every machine and session tests against the phone's FFmpeg release. Gradle finds it and the reference clip without environment variables.
+- [DEVICE.md](DEVICE.md): everything known about the S25 FE from its files and logs, for end-to-end testing.
+- Tests now run on FFmpeg 9.1 (was 6.1 on the build machine); the old audio-bitrate failure is gone.
+
 ## [0.11.0] - 2026-12-21
 
 ### Added

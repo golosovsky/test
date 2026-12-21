@@ -2,6 +2,7 @@ package dev.crops
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalDateTime
 import java.time.ZoneOffset
@@ -128,5 +129,71 @@ class TakenTest {
         assertEquals(1_766_261_149_000_000L, us("2025-12-20T20:05:49.000000Z"))
         assertEquals(us("2025-12-20T20:05:49Z"), us("2025-12-20T20:05:49.000000Z"))
         assertEquals("2025-12-20T20:05:49.123456Z", Taken.iso(us("2025-12-20T20:05:49.123456Z")))
+    }
+
+    // ---- phone camera files: Android stamps creation_time when the recording stops ----
+
+    /** 20261220_210543.mp4 from the S25 FE: 142 frames at 30 fps, creation_time 20:05:49Z (21:05:49 local), named 21:05:43. */
+    private fun phoneClip() = Export.Probe(LongArray(142) { it * 33_333L }, 1080, "hevc_mediacodec", true,
+        creationUs = us("2026-12-20T20:05:49.000000Z"), utcOffsetMinutes = 60, androidRecorder = true)
+
+    @Test fun phoneRecordingStartedOneDurationBeforeItsStamp() {
+        val p = phoneClip()
+        assertEquals(4_733_286, Taken.durationUs(p.pts)) // 141 gaps + the last frame's own 33.3 ms
+        assertEquals("2026-12-20T20:05:44.266714Z", Taken.iso(Taken.start(p)!!))
+        assertEquals("first frame", "2026-12-20T20:05:44.266714Z", Taken.iso(Taken.ofFrame(p, 0)!!))
+        assertEquals("2 s in", "2026-12-20T20:05:46.266694Z", Taken.iso(Taken.ofFrame(p, 60)!!))
+        assertEquals("last frame: one frame before the stamp", "2026-12-20T20:05:48.966667Z", Taken.iso(Taken.ofFrame(p, 141)!!))
+        // The file name (the camera's local start, 21:05:43) is within ~1.3 s: the rest is the camera finishing the file.
+        assertTrue(Taken.start(p)!! - us("2026-12-20T20:05:43Z") in 0..2_000_000)
+    }
+
+    @Test fun phoneRecordingExports() {
+        val p = phoneClip()
+        assertEquals("one clip: its first frame", "2026-12-20T20:05:47.599981Z", Taken.iso(Taken.ofExport(p, listOf(100..110))!!))
+        assertEquals("a join: the original's stamp, unchanged", "2026-12-20T20:05:49.000000Z", Taken.iso(Taken.ofExport(p, listOf(100..110, 10..20))!!))
+    }
+
+    @Test fun otherFilesAreStampedAtTheStart() {
+        val p = Export.Probe(LongArray(142) { it * 33_333L }, 1080, "h264", false, creationUs = us("2026-12-20T20:05:49.000000Z"))
+        assertEquals("2026-12-20T20:05:49.000000Z", Taken.iso(Taken.ofFrame(p, 0)!!))
+    }
+
+    // ---- artifacts answer from their origin record, so a join or a re-encode keeps each frame's real time ----
+
+    @Test fun joinedExportKnowsEachClipsTime() {
+        val src = phoneClip()
+        val clips = listOf(100..110, 10..20)
+        val o = Origin.of(Origin.EXPORT, "content://src", "/sdcard/DCIM/Camera/20261220_210543.mp4", src, clips)
+        assertEquals("the earliest clip's first frame, f10", Taken.ofFrame(src, 10), o.takenUs)
+        assertEquals(listOf(90 * 33_333L, 0L), o.clipStartsUs)
+        // The export: 22 frames re-timed from 0, stamped with the original's creation_time, carrying the record.
+        val join = Export.Probe(LongArray(22) { it * 33_333L }, 1080, "h264", false, creationUs = src.creationUs,
+            origin = Origin.decode(o.encode()))
+        for (j in 0..21) {
+            val f = if (j <= 10) 100 + j else 10 + (j - 11)
+            assertEquals("export frame $j = original frame $f", Taken.iso(Taken.ofFrame(src, f)!!), Taken.iso(Taken.ofFrame(join, j)!!))
+        }
+        // An export of that export (its second clip's frames 13..15) still lands on the original's moments.
+        val o2 = Origin.of(Origin.EXPORT, "content://join", null, join, listOf(13..15))
+        val again = Export.Probe(LongArray(3) { it * 33_333L }, 1080, "h264", false, creationUs = Taken.ofExport(join, listOf(13..15)),
+            origin = Origin.decode(o2.encode()))
+        assertEquals(Taken.iso(Taken.ofFrame(src, 12)!!), Taken.iso(Taken.ofFrame(again, 0)!!))
+        assertEquals(Taken.iso(Taken.ofFrame(src, 14)!!), Taken.iso(Taken.ofFrame(again, 2)!!))
+    }
+
+    @Test fun compressedVideoKeepsTheOriginalsTimes() {
+        val src = phoneClip()
+        val o = Origin.of(Origin.COMPRESS, "content://src", null, src, listOf(0..141))
+        val c = Export.Probe(src.pts, 1080, "hevc", false, creationUs = src.creationUs, origin = Origin.decode(o.encode()))
+        assertEquals(Taken.start(src), Taken.start(c))
+        for (f in listOf(0, 60, 141)) assertEquals(Taken.iso(Taken.ofFrame(src, f)!!), Taken.iso(Taken.ofFrame(c, f)!!))
+    }
+
+    @Test fun oldArtifactsWithoutTimesFallBackToTheirStamp() {
+        val o = Origin(Origin.EXPORT, "content://src", null, 142, 141 * 33_333L, listOf(100..110))
+        assertNull(Origin.decode(o.encode())!!.takenUs)
+        val p = Export.Probe(LongArray(11) { it * 33_333L }, 1080, "h264", false, creationUs = us("2026-12-20T20:05:47Z"), origin = o)
+        assertEquals("2026-12-20T20:05:47.033333Z", Taken.iso(Taken.ofFrame(p, 1)!!))
     }
 }

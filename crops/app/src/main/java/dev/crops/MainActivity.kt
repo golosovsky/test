@@ -227,7 +227,7 @@ class MainActivity : AppCompatActivity() {
                 Export.parseProbe(streams, engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
             }.onFailure { Log.e(TAG, "probe", it) }.getOrNull()
             Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) +
-                ", created ${creationUs?.let(Taken::iso) ?: "?"} (UTC${utcOffsetMinutes?.let { "%+d min".format(it) } ?: " offset ?"})" +
+                ", created ${creationUs?.let(Taken::iso) ?: "?"}${if (androidRecorder) " (camera stamp = stop; started ${Taken.start(this)?.let(Taken::iso)})" else ""} (UTC${utcOffsetMinutes?.let { "%+d min".format(it) } ?: " offset ?"})" +
                 (origin?.let { o -> ", artifact: ${o.kind} of ${o.path ?: o.source}, clips ${o.clips.joinToString { "f${it.first}..f${it.last}" }}" } ?: "") } ?: "probe FAILED") + ", ${sinceOpen()}")
             val path = fullPath(u)
             p?.let { probes[u.toString()] = it }
@@ -913,7 +913,7 @@ class MainActivity : AppCompatActivity() {
                     Log.i(TAG, "compress: trying ${if (hw) "MediaCodec" else "software"} decoding")
                     engine.ffmpegStats(Compress.args(engine.input(this, src), p, preset, hw, encoded.path, meta)) { s ->
                         last = s
-                        runOnUiThread { if (compressing == preset) showCompressStats(s, totalMs) }
+                        runOnUiThread { if (compressing == preset) showCompressStats(s, totalMs, p.pts.size) }
                     }
                 }
                 if (!ok || compressCancelled) return@runCatching null
@@ -968,12 +968,18 @@ class MainActivity : AppCompatActivity() {
         engine.cancel()
     }
 
-    /** FFmpeg's statistics line, as it reports it: frame, fps, position of total, size so far, bitrate, speed. */
-    private fun showCompressStats(s: Stats, totalMs: Long) {
-        progress.setProgressCompat((s.timeMs * 100 / totalMs).toInt().coerceIn(0, 100), true)
-        val left = if (s.speed > 0) ((totalMs - s.timeMs).coerceAtLeast(0) / s.speed / 1000).toLong() else null
+    /**
+     * FFmpeg's statistics line, as it reports it: frame, fps, position of total, size so far, bitrate, speed.
+     * Progress counts FFmpeg's video frames, not its output time: FFmpeg 9.1's time follows whichever stream muxed
+     * last, so with audio re-encoded it can run ahead and then step back (CompressTest caught 4.7 s → 2.6 s).
+     */
+    private fun showCompressStats(s: Stats, totalMs: Long, frames: Int) {
+        val done = s.frame.coerceIn(0, frames.toLong())
+        val atMs = done * totalMs / frames.coerceAtLeast(1)
+        progress.setProgressCompat((done * 100 / frames.coerceAtLeast(1)).toInt(), true)
+        val left = if (s.fps > 0) ((frames - done) / s.fps).toLong() else null
         val line = "frame ${s.frame} · %.1f fps · %s / %s · %s · %.0f kbit/s · %.2f×".format(Locale.US, s.fps,
-            DateUtils.formatElapsedTime(s.timeMs / 1000), DateUtils.formatElapsedTime(totalMs / 1000),
+            DateUtils.formatElapsedTime(atMs / 1000), DateUtils.formatElapsedTime(totalMs / 1000),
             android.text.format.Formatter.formatShortFileSize(this, s.sizeBytes), s.kbps, s.speed) +
             (left?.let { " · ~${DateUtils.formatElapsedTime(it)} left" } ?: "")
         presets.live = line

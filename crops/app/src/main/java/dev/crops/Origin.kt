@@ -12,7 +12,9 @@ import org.json.JSONObject
  * [[a2,b2],[a1,b1]]; a compressed video is [[0,last]]. Exports and compression keep every frame
  * (-fps_mode passthrough), so frame j of the artifact is exactly one source frame.
  */
-data class Origin(val kind: String, val source: String, val path: String?, val frames: Int, val lastUs: Long, val clips: List<IntRange>) {
+data class Origin(val kind: String, val source: String, val path: String?, val frames: Int, val lastUs: Long, val clips: List<IntRange>,
+                  /** When the earliest of [clips] was filmed (µs since 1970 UTC, [Taken.ofFrame]), and each clip's first frame after that. */
+                  val takenUs: Long? = null, val clipStartsUs: List<Long> = emptyList()) {
 
     /** Frames the artifact must have for the mapping to hold. */
     val total get() = clips.sumOf { it.last - it.first + 1 }
@@ -36,14 +38,19 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
         .put("crops", 1).put("kind", kind).put("source", source).apply { path?.let { put("path", it) } }
         .put("frames", frames).put("lastUs", lastUs)
         .put("clips", JSONArray().apply { clips.forEach { put(JSONArray().put(it.first).put(it.last)) } })
+        .apply { takenUs?.let { put("takenUs", it); put("clipStartsUs", JSONArray(clipStartsUs)) } }
         .toString()
 
     companion object {
         const val EXPORT = "export"
         const val COMPRESS = "compress"
 
-        fun of(kind: String, sourceUri: String, path: String?, probe: Export.Probe, clips: List<IntRange>) =
-            Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips)
+        fun of(kind: String, sourceUri: String, path: String?, probe: Export.Probe, clips: List<IntRange>): Origin {
+            // Chained artifacts: the first frame's true time already accounts for every step before.
+            val starts = clips.map { Taken.ofFrame(probe, it.first) ?: return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips) }
+            val earliest = starts.minOrNull()
+            return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips, earliest, starts.map { it - earliest!! })
+        }
 
         /** The comment tag back into an Origin; null for any other comment (or none). */
         fun decode(comment: String?): Origin? = runCatching {
@@ -52,8 +59,9 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
             val c = o.getJSONArray("clips")
             val clips = (0 until c.length()).map { c.getJSONArray(it).let { r -> r.getInt(0)..r.getInt(1) } }
             if (clips.isEmpty() || clips.any { it.first < 0 || it.last < it.first }) return null
+            val starts = o.optJSONArray("clipStartsUs")?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: emptyList()
             Origin(o.getString("kind"), o.getString("source"), o.optString("path").takeIf { it.isNotEmpty() },
-                o.getInt("frames"), o.getLong("lastUs"), clips)
+                o.getInt("frames"), o.getLong("lastUs"), clips, if (o.has("takenUs")) o.getLong("takenUs") else null, starts)
         }.getOrNull()
     }
 }

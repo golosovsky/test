@@ -320,7 +320,7 @@ class UiTest {
                 assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.11.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.11.1", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }
@@ -332,7 +332,8 @@ class UiTest {
         val info = String(ExportTest.engine.run("ffprobe", listOf("-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", png.path))).trim()
         assertEquals("png,1080,1920", info)
         assertEquals("frame $frame", listOf(frame), ExportTest.identify(ExportTest.gray(png.path), ExportTest.gray(DesktopEngine.video)).first)
-        val taken = p.creationUs!! + p.pts[frame] // e.g. 20:05:49 UTC + 2.533 s
+        // The camera stamps when recording stopped (20:05:49 UTC): it started one duration earlier, 20:05:44.267.
+        val taken = p.creationUs!! - (p.pts.last() - p.pts.first() + Export.frameUs(p.pts)) + p.pts[frame]
         val exif = android.media.ExifInterface(png.path)
         val e = Taken.exif(taken, 60) // the camera's own UTC+1
         assertEquals(e.dateTime, exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL))

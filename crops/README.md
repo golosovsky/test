@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.11.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.11.1. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -75,16 +75,18 @@ Every visit also writes the full breakdown to the log (`storage: ...` lines).
 
 ## Dates: when was it filmed
 
-Phone videos record when filming started (the MP4's `creation_time`, plus Samsung's UTC offset). Crops dates what it makes from that (`Taken.kt`, tested in `TakenTest`):
+Phone videos carry a `creation_time` (plus Samsung's UTC offset), but Android's camera writes it when recording **stops**: the S25 FE's `20261220_210543.mp4` (named at 21:05:43) is stamped 21:05:49 and lasts 4.73 s. So for files Android's camera wrote (tag `com.android.version`) filming started at stamp − duration; other files are taken as stamped at the start. Crops dates what it makes from that start (`Taken.kt`, tested in `TakenTest`; details in [DEVICE.md](DEVICE.md)):
 
 | Artifact | Date |
 |---|---|
-| Snapshot of frame *f* | creation time + *f*'s time in the video (the time the app shows), to the millisecond: EXIF `DateTimeOriginal` + `SubSecTimeOriginal` + `OffsetTimeOriginal`, and MediaStore `DATE_TAKEN` |
-| Export of one clip | creation time + the clip's first frame time |
-| Export of several clips joined | the original's creation time |
-| Compressed video | the original's creation time |
+| Snapshot of frame *f* | start + *f*'s time in the video (the time the app shows), to the millisecond: EXIF `DateTimeOriginal` + `SubSecTimeOriginal` + `OffsetTimeOriginal`, and MediaStore `DATE_TAKEN` |
+| Export of one clip | start + the clip's first frame time |
+| Export of several clips joined | the original's `creation_time`, unchanged |
+| Compressed video | the original's `creation_time`, unchanged |
 
-Filmed 1 Oct 1991 at 20:00 and snapshotted 2.5 s in: 20:00:02.500. MP4 stores whole seconds, so a video's milliseconds are cut by the container (20:00:02); a snapshot keeps them. FFmpeg's automatic metadata copy leaves `creation_time` out, so the app always sets it (`-metadata creation_time=…`). A video without a creation time gives artifacts without one; nothing is invented.
+Every artifact's origin record also stores when its clips were filmed, so a snapshot of a join, of a compressed video, or of an export of an export is dated at its own moment, even when the original is gone.
+
+Filmed 1 Oct 1991 at 20:00 (recording started) and snapshotted 2.5 s in: 20:00:02.500. The camera's own start-up and finishing leave 1–2 s between the button press (the file name) and the computed start; nothing in the file records it more precisely. MP4 stores whole seconds, so a video's milliseconds are cut by the container (20:00:02); a snapshot keeps them. FFmpeg's automatic metadata copy leaves `creation_time` out, so the app always sets it (`-metadata creation_time=…`). A video without a creation time gives artifacts without one; nothing is invented.
 
 ## Origin: artifacts know where they came from
 
@@ -129,12 +131,15 @@ The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, f
 - `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, checks the ruler's labels and the context bar, turns the zoom ring detent by detent (a click per detent, ridge ticks between, a thud at the end), marks, multi-selects (chips must turn green), exports, checks the exported frames, takes a snapshot (exact frame, EXIF date to the millisecond with the camera's offset, MediaStore date), checks the three Artifacts sections (real sizes even before Android's media scan, snapshots as half-width thumbnails), copies and saves logs in the Logs tab, starts HEVC balanced in the Compress tab, waits for FFmpeg's own progress line, cancels it (nothing saved), compresses with H.264 quick and checks the file's name, frames, size and date, opens it from Artifacts (the whole app switches: player, strip, context bar, no marks) and snapshots it (taken from the original), opens the join and snapshots its first frame (the original's IN frame of clip #2), zooms on it, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all four looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
-FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
+crops/tools/setup.sh                 # once per machine/session: JDK 21, Android SDK, FFmpeg 9.1, checks testdata/
+cd crops && ./gradlew testDebugUnitTest
 ```
+
+`tools/setup.sh` installs the desktop FFmpeg the tests use: **9.1, the phone's own release**, pinned package by package (`tools/env/ffmpeg-9.1-linux-64.lock`, conda-forge) into `.tools/ffmpeg/bin`. Gradle finds it and the reference clip `testdata/20261220_210543.mp4` by itself; `FFMPEG_DIR` and `CROPS_TEST_VIDEO` still override them.
 
 Tests run in parallel: one JVM per test class, and the cut checks on separate threads (about 27 s for the whole suite on 4 CPUs).
 
-Without those two variables, the FFmpeg-backed tests are skipped. Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
+Without FFmpeg or the clip, the FFmpeg-backed tests are skipped (not failed). Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
 
 ## Performance
 
@@ -212,6 +217,8 @@ ffmpeg -display_rotation:v:0 -90 -i encoded.mp4 -map 0 -c copy -movflags +fastst
 
 ## Reference input (Galaxy S25 FE camera, Android 17)
 
+Everything known about the phone (codecs, FFmpeg build, screen, camera files, on-device timings, the three reference clips) is in [DEVICE.md](DEVICE.md).
+
 `20261220_210543.mp4`: HEVC Main (8-bit) `hvc1`, 1920×1080 (coded 1088), SDR BT.709, 30 fps, about 14 Mbps, B-frames, display matrix rotation −90 (portrait). Audio: AAC-LC 48 kHz stereo at 256 kbps, starting 59 ms after the video.
 
 Tested with FFmpeg 9.1 (desktop build, software encoder) on this file. A 1.000–3.000 s cut gives exactly 60 frames and 2.000 s of video and audio, both starting at 0. The output is H.264 High 1920×1080 with rotation −90 and 384 kbps audio, and joining parts keeps the rotation.
@@ -223,7 +230,7 @@ App and tab icons: 🌾 "sheaf of rice", 🎦 "cinema" and 🪵 "wood" from [Not
 ## Build
 
 ```
-cd crops && ./gradlew assembleRelease   # needs JDK 21 + Android SDK (platform 37.2)
+crops/tools/setup.sh && cd crops && ./gradlew assembleRelease   # JDK 21 + Android SDK (platform 37.2)
 ```
 
 The APK is signed with the build machine's debug key. If a future build comes from a different machine, uninstall the old app first. The app keeps no data, so nothing is lost.

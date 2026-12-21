@@ -52,9 +52,10 @@ class CompressTest {
             assertTrue(preset.id, engine.ffmpegStats(Compress.args(engine.once(DesktopEngine.video), probe, preset, hwDecode = false, out = out.path)) { stats += it })
             val secs = (System.nanoTime() - t0) / 1e9
 
-            // FFmpeg's own progress: frames and output time only go up, and end at the whole video.
+            // FFmpeg's own progress: its frame count (what the app's bar follows) only goes up and ends at the whole
+            // video. Its output time does not always: FFmpeg 9.1 steps it back when audio is re-encoded (yt1080).
             assertTrue("${preset.id}: FFmpeg reported progress ${stats.size} times", stats.size >= 2)
-            stats.zipWithNext { a, b -> assertTrue("${preset.id}: progress goes forward", b.frame >= a.frame && b.timeMs >= a.timeMs) }
+            stats.zipWithNext { a, b -> assertTrue("${preset.id}: progress goes forward: $a then $b", b.frame >= a.frame) }
             assertEquals("${preset.id}: last report counts every frame", probe.pts.size.toLong(), stats.last().frame)
             assertTrue("${preset.id}: last report at the end (${stats.last().timeMs} ms)", stats.last().timeMs >= 4_600)
 

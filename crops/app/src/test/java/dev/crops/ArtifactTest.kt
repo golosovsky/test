@@ -39,12 +39,14 @@ class ArtifactTest {
         assertEquals("2026-12-20T20:05:49.000000Z", Taken.iso(probe.creationUs!!))
         assertEquals(60, probe.utcOffsetMinutes)
         assertEquals(null, probe.origin)
+        assertTrue("written by the phone's camera (com.android.version): stamped when recording stopped", probe.androidRecorder)
     }
 
     @Test fun oneClipExportIsDatedAtItsFirstFrameAndKnowsItsOrigin() {
         val clip = 75..90 // starts 2.5 s in
         val out = export(listOf(clip), "one")
-        val expected = probe.creationUs!! + probe.pts[clip.first]
+        // The camera stamps the stop: recording started one duration (142 frames, 4.733 s) earlier, at 20:05:44.267.
+        val expected = probe.creationUs!! - (probe.pts.last() - probe.pts.first() + Export.frameUs(probe.pts)) + probe.pts[clip.first]
         println("one clip from ${probe.pts[clip.first]} us: creation ${creationIso(out.path)} (exact ${Taken.iso(expected)})")
         assertEquals(seconds(expected), creationIso(out.path)) // the rotation fix-up copy keeps it too
         val o = tags(out.path).origin!!
@@ -104,6 +106,8 @@ class ArtifactTest {
         val fallback = File(dir, "from-export.png")
         assertTrue(engine.ffmpeg(Export.snapshotArgs(engine.once(out.path), exportProbe, 15, fallback.path)) {})
         assertEquals(md5(reference(15, out.path)), md5(pixels(fallback.path)))
-        assertEquals("the export's frame 15 is the original's frame 14", listOf(14), ExportTest.identify(ExportTest.gray(fallback.path), ExportTest.gray(DesktopEngine.video)).first)
+        // Identified from the export's own decoded frames: an RGB PNG turned back to gray is too close to call between
+        // neighbours (f13/f14 differ by ~1 grey level here).
+        assertEquals("the export's frame 15 is the original's frame 14", 14, ExportTest.identify(ExportTest.gray(out.path), ExportTest.gray(DesktopEngine.video)).first[15])
     }
 }
