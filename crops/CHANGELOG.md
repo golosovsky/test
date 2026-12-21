@@ -4,6 +4,20 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.14.0] - 2026-12-21
+
+### Added
+- **Studio: Export** makes one new video of the timeline, as previewed: top row's picture, all unmuted sounds mixed, black where nothing is. Saved in `Download/crops/studio` and listed in Artifacts. Editing can go on while it runs.
+- **Exports and compression go on when the app is minimized** or the screen is off, with progress in a notification and another when done (Android asks for permission once).
+- The log lists every shot of an export and how long each FFmpeg run took.
+
+### Changed
+- Studio's sound bars draw the same curve as the strip's audio lane: Events, or Loudness area if that is chosen in Settings.
+
+### Fixed
+- **An export could hang forever** on some sounds, in Crops too: FFmpeg 9.1's AAC encoder in its default mode never returned for 29 of 75 test mixes at 384 kbps. Exports now use its average-bitrate mode, which finished all 150.
+- 0.13.0's fix for the freezes at cuts is confirmed on the phone.
+
 ## [0.13.0] - 2026-12-21
 
 ### Added

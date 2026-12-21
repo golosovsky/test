@@ -117,6 +117,30 @@ class MainActivity : AppCompatActivity() {
         open(u)
     }
 
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Log.i(TAG, "notifications ${if (it) "allowed" else "refused: exports still run, without their progress in the shade"}") }
+
+    /** Before an export or compression: keep it going when the app is minimized. False if one is still running, maybe from an earlier window. */
+    private fun beginWork(title: String): Boolean {
+        if (WorkService.title != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return false }
+        WorkService.start(applicationContext, title)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+            askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+        return true
+    }
+
+    /** [message] as a toast, or as a notification if nobody is looking. */
+    private fun endWork(message: String) {
+        val away = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.STARTED)
+        Log.i(TAG, "background work: done, app ${if (away) "in the background" else "on screen"}")
+        WorkService.finish(applicationContext, message, away)
+        if (!away) Toast.makeText(this, message, Toast.LENGTH_LONG).show()
+    }
+
+    override fun onStop() {
+        super.onStop()
+        WorkService.title?.let { Log.i(TAG, "app minimized while working: $it") }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         logDevice()
@@ -665,7 +689,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Run a [job] (for hardware or not, in a scratch folder) and save its result as [name] in Download/[folder]. */
     private fun runExport(folder: String, name: String, what: String, ms: Long, taken: Long?, job: (Boolean, String) -> Export.Job) {
-        if (exporting || compressing != null) return
+        if (exporting || compressing != null || !beginWork(getString(R.string.exporting, name))) return
         val totalMs = ms.coerceAtLeast(1)
         problem = null
         exporting = true
@@ -689,7 +713,7 @@ class MainActivity : AppCompatActivity() {
                     File(j.result).takeIf {
                         j.commands.indices.all { i ->
                             timed("export: run ${i + 1} of ${j.commands.size}") {
-                                engine.ffmpeg(j.commands[i]) { at -> runOnUiThread { progress.setProgressCompat(((j.startsMs[i] + at) * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
+                                engine.ffmpeg(j.commands[i]) { at -> ((j.startsMs[i] + at) * 100 / totalMs).toInt().coerceIn(0, 100).let { runOnUiThread { progress.setProgressCompat(it, true); WorkService.progress(applicationContext, it) } } }
                             }
                         }
                     }
@@ -710,7 +734,7 @@ class MainActivity : AppCompatActivity() {
                 val msg = if (saved != null) getString(R.string.saved, "Download/$folder/${displayName(saved)}", secs) else getString(R.string.failed)
                 problem = msg.takeIf { saved == null }
                 if (tab == R.id.tab_crops || tab == R.id.tab_studio) status.text = msg
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                endWork(msg)
                 if (saved != null) newArtifact()
             }
         }
@@ -1199,6 +1223,7 @@ class MainActivity : AppCompatActivity() {
         val p = probe ?: return
         if (compressing != null || exporting || p.let(preset.unavailable) != null) return
         val name = Compress.fileName(baseName, stamp(), preset)
+        if (!beginWork(getString(R.string.compressing, preset.name, name))) return
         val srcBytes = sourceSize(src)
         val totalMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
         Log.i(TAG, "compress ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, ${srcBytes ?: "?"} bytes, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> $name".format(p.fps))
@@ -1269,7 +1294,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab == R.id.tab_compress) { showCompress(); status.text = msg }
                 if (saved != null) newArtifact() // listed in Artifacts too
                 refresh()
-                Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                endWork(msg)
             }
         }
     }
@@ -1289,7 +1314,7 @@ class MainActivity : AppCompatActivity() {
     private fun showCompressStats(s: Stats, totalMs: Long, frames: Int) {
         val done = s.frame.coerceIn(0, frames.toLong())
         val atMs = done * totalMs / frames.coerceAtLeast(1)
-        progress.setProgressCompat((done * 100 / frames.coerceAtLeast(1)).toInt(), true)
+        (done * 100 / frames.coerceAtLeast(1)).toInt().let { progress.setProgressCompat(it, true); WorkService.progress(applicationContext, it) }
         val left = if (s.fps > 0) ((frames - done) / s.fps).toLong() else null
         val line = "frame ${s.frame} · %.1f fps · %s / %s · %s · %.0f kbit/s · %.2f×".format(Locale.US, s.fps,
             DateUtils.formatElapsedTime(atMs / 1000), DateUtils.formatElapsedTime(totalMs / 1000),

@@ -199,10 +199,11 @@ object Export {
     }
 
     /**
-     * AAC as YouTube recommends it. twoloop: FFmpeg 9.1's new default coder (nmr) never returns on some sounds at 384 kbps
-     * (27 of 60 random mixes of the camera clips; none with twoloop, nor with nmr up to 320 kbps).
+     * AAC as YouTube recommends it. abr, not FFmpeg 9.1's default cbr: at 384 kbps that one lets some frames grow past what
+     * AAC allows and then re-encodes them forever (29 of 75 random mixes hung; abr none of 150, at about 360 kbps).
+     * The older twoloop coder is safe too, but stops at about 255 kbps on quiet sound.
      */
-    val AUDIO_ENCODER = listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2", "-aac_coder", "twoloop")
+    val AUDIO_ENCODER = listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2", "-aac_rc", "abr")
 
     /** Output placeholder for [thumbArgs]: the engine points it at an in-memory pipe. */
     const val PIPE = "pipe:1"

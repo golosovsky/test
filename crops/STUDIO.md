@@ -1,6 +1,6 @@
 # Studio: plan
 
-Status: **steps 1 to 3 are built (0.13.0)**: model, Select → Next, playable timeline, gestures. Next: export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
+Status: **all four steps are built (0.14.0)**: model, Select → Next, playable timeline, gestures, export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
 
 ## What it does
 
@@ -9,7 +9,7 @@ picked clips in pick order, or all of them in the order they were made if none a
 
 **Step 2, Edit.** The preview shows the *new* video at the white line. Below it is the timeline:
 
-- One row per crop: a video bar and an audio bar in the crop's colour (one lighter, one darker, waveform inside the audio bar).
+- One row per crop: a video bar and an audio bar in the crop's colour (one lighter, one darker, the strip's Events curve inside the audio bar).
 - Rows scroll vertically; the preview never shrinks, whether there are 2 crops or 20.
 - The white line stays centred and runs from the ruler to the bottom, over every row. Dragging sideways scrubs, as today.
 - Crops start back to back. Where videos overlap, the **top row** is seen. Audio is always mixed. Empty time is black and silent.
@@ -53,7 +53,7 @@ Colours: start at purple and turn the hue by the golden angle (137.5°) each tim
 | Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` through memory into one WAV per run in the cache; the export uses the same graph. One WAV per run because ExoPlayer clips PCM only to whole buffers (up to 100 ms), which would drift at every cut |
 | Export picture | FFmpeg `setpts` to the exact timeline time + `interleave`; `color` for black |
 | Rows | one view (`StudioTimeline`) that draws the rows on screen, `GestureDetector`, `OverScroller`; simpler than a RecyclerView with a shared sideways scroll |
-| Waveform, ruler, zoom ring, thumbnails, saving, dates | what Crops has |
+| Sound curve, ruler, zoom ring, thumbnails, saving, dates | what Crops has |
 
 Rejected:
 - **Media3 `CompositionPlayer`**: made for this, but still `@ExperimentalApi` in 1.12.0-rc02, with reports against seeking and clip
@@ -73,15 +73,20 @@ Rejected:
 | Filters in the phone's FFmpeg | all present in the APK's `libavfilter.so` |
 | **One FFmpeg run with 1 / 5 / 20 video runs** | **0.32 / 0.62 / 1.39 GB of memory** |
 
-The last row means many crops must be exported in batches, joined by stream copy. The batch size and the exactness of the joins are still to
-be proven. Today's "Export N joined" opens one input per clip in the same way, so it should move to the batched path too.
+The last row is why the export runs in batches of 4 shots (0.55 GB), joined by stream copy in a last run that also mixes the sound. Batches have no
+B-frames and a 90 kHz clock, and the join list gives each one's exact length, so they meet on the exact tick: in seven test edits (5 to 20 clips,
+overlaps, gaps, hidden clips, random edits) every frame was the right one, at most 5 µs from its place, and the sound was in sync with the preview's mix.
+
+Still open: the Crops tab's "Export N joined" opens one input per clip in a single run, so joining about 20 clips there takes 1.4 GB. It could use the batches too.
+
+**AAC:** FFmpeg 9.1's encoder in its default `cbr` mode hangs on some sounds at 384 kbps, so exports ask for `abr` (`Export.AUDIO_ENCODER`).
 
 ## Not known until it runs on the phone
 
 - 0.12.0 froze for 1250 ms at one cut and 150 ms at another: the only decoder was flushed and caught up from the previous keyframe. 0.13.0 warms up
   a second decoder up to 10 s ahead (`experimentalSetEnableMediaCodecVideoRendererPrewarming`); with a pretend decoder the wait at the cut fell from
-  147–207 ms to 15–22 ms. The `studio play:` log lines tell how it does on the phone. If it isn't enough: a small all-keyframe proxy made by FFmpeg.
-- How many MediaCodec decoders the S25 FE opens at once (sets the batch size; the `codec` log lines say `up to N at once`).
+  147–207 ms to 15–22 ms. The `studio play:` log lines tell how it does on the phone. The owner confirms cuts are smooth.
+- Whether the S25 FE opens 4 decoders and an encoder at once (`Studio.BATCH`; if not, the export falls back to software and the log says so; the `codec` log lines say `up to N at once`).
 - Frame times while dragging with 20 rows (`FrameLog`).
 
 ## Order of work
@@ -90,8 +95,8 @@ Each step ends with tests, a commit and an APK.
 
 1. **Done. Model:** `Studio.kt` with moves, trims, walls, snapping, flattening and colours.
 2. **Done. Preview:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
-3. **Done, to be tried on the phone. Gestures:** select, move, trim, Discard / Apply, vertical scrolling, waveforms.
-4. **Export:** batches, audio mix, progress, dates and origin. Snapshots of a Studio video come from that video itself at first.
+3. **Done. Gestures:** select, move, trim, Discard / Apply, vertical scrolling, sound curves.
+4. **Done, to be tried on the phone. Export:** batches, audio mix, progress, dates and origin. Snapshots of a Studio video go back to the original, unless it has black in it.
 
 ## Tests
 

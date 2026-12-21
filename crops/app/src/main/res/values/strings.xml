@@ -61,6 +61,7 @@
     <string name="no_snapshots_details">In Crops: tap 📷 to save the frame under the playhead as a lossless PNG.</string>
     <string name="artifacts_hint">Everything Crops made. Tap a video to work on it</string>
     <string name="opened_artifact">Now working on %1$s</string>
+    <string name="work_channel">Exports and compression</string>
     <string name="busy">Wait for the current export or compression to finish</string>
     <string name="snapshot">Snapshot: save this frame as a lossless PNG</string>
     <string name="snapshot_saved">Snapshot saved: %1$s</string>

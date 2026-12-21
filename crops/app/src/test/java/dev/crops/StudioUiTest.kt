@@ -255,9 +255,16 @@ class StudioUiTest {
         settle(); button.performClick(); idle()
         assertTrue(a.exporting && !button.isEnabled); assertTrue(status(a), status(a).contains("_studio_"))
         shot(a, "21_studio_exporting")
+        val service = shadowOf(a.application).nextStartedService
+        assertEquals("a service keeps it going when minimized", WorkService::class.java.name, service.component!!.className)
+        val running = Robolectric.buildService(WorkService::class.java, service).create().startCommand(0, 1)
+        assertTrue(shadowOf(running.get()).lastForegroundNotification.extras.getString("android.title")!!.contains("_studio_"))
+        assertEquals(android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING, running.get().foregroundServiceType)
         s.move(2, 1_000_000) // edits made meanwhile are not in the file
         waitUntil { !a.exporting }; idle()
         assertTrue(status(a), status(a).contains("Download/crops/studio/")); assertTrue(button.isEnabled)
+        assertEquals("and goes when done", null, WorkService.title); assertEquals(service.component, shadowOf(a.application).nextStoppedService.component)
+        running.destroy()
         val file = FakeMediaStore.files.getValue(a.lastExport ?: error("export failed"))
         assertTrue(file.path, file.parent!!.endsWith("Download/crops/studio"))
         val e = Engine.instance as DesktopEngine
