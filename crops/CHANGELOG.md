@@ -4,6 +4,14 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.9.0] - 2026-12-21
+
+### Added
+- The first setting: **⚙ Settings › Timeline › Audio lane**. Choose a **pencil line** (peak level, the default for now) or a **loudness area** (FFmpeg's EBU R128 loudness meter, filled underneath).
+
+### Changed
+- The audio lane is one smooth line or area instead of mirrored bars. It's pinned to the video's time, so it slides with the thumbnails without changing shape (the bars jiggled while the video played). It sits above the time labels.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added

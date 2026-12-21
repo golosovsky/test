@@ -211,7 +211,7 @@ class UiTest {
                 assertEquals(LANE_LINE, p.value); assertEquals("Pencil line (peak level)", p.summary.toString())
                 assertEquals(listOf("Pencil line (peak level)", "Loudness area (EBU R128)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.8.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.9.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }
