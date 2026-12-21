@@ -15,9 +15,10 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     /**
      * Source frames [video] and source audio [audioFrom]..<[audioTo], placed so that the source's time 0 falls on
      * timeline time [offset]. Picture and sound share that one offset, so they can't go out of sync: moving a block
-     * only changes [offset], trimming only changes the ranges.
+     * only changes [offset], trimming only changes the ranges. A hidden picture ([seen]) or muted sound ([heard]) keeps
+     * its place, so switching it never moves anything or changes the new video's length.
      */
-    data class Block(val id: Int, val video: IntRange, val audioFrom: Long, val audioTo: Long, val offset: Long)
+    data class Block(val id: Int, val video: IntRange, val audioFrom: Long, val audioTo: Long, val offset: Long, val seen: Boolean = true, val heard: Boolean = true)
 
     /** A stretch of the finished picture: [block]'s frames, or black when null. */
     data class Run(val block: Block?, val from: Long, val to: Long)
@@ -26,13 +27,30 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         private set
     private var runCache: List<Run>? = null
 
-    init { // back to back, in the order given
-        var at = 0L
-        blocks = clips.map { c ->
+    /** Whether anything was moved, trimmed or switched since the clips were laid out. */
+    var edited = false
+        private set
+
+    init { blocks = layOut(clips, 0) }
+
+    /** [clips] back to back from [at], in the order given. */
+    private fun layOut(clips: List<Session.Clip>, at: Long): List<Block> {
+        var t = at
+        return clips.map { c ->
             val from = pts[c.a]; val to = endOf(c.b)
-            Block(c.id, c.frames, from, to, at - from).also { at += to - from }
+            Block(c.id, c.frames, from, to, t - from).also { t += to - from }
         }
     }
+
+    /** The picked clips changed: edited blocks stay as they are, dropped clips go, new ones join at the end. */
+    fun sync(clips: List<Session.Clip>) {
+        blocks = blocks.filter { b -> clips.any { it.id == b.id } }
+        blocks = blocks + layOut(clips.filter { c -> blocks.none { it.id == c.id } }, length)
+        runCache = null
+    }
+
+    /** Go back to earlier [blocks] (Discard). */
+    fun restore(to: List<Block>) { blocks = to; runCache = null }
 
     /** When source frame [f] stops showing: at the next frame, or one frame time after the last. */
     private fun endOf(f: Int) = if (f + 1 < pts.size) pts[f + 1] else pts.last() + Export.frameUs(pts)
@@ -49,18 +67,72 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
 
     fun block(id: Int) = blocks.first { it.id == id }
 
-    private fun replace(b: Block) { blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null }
+    private fun replace(b: Block) { blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null; edited = true }
 
     // ---- edits --------------------------------------------------------------------------------------
 
     /** Move a block along the timeline by [by]; it stops when its first edge (picture or sound) reaches 0. */
     fun move(id: Int, by: Long) { val b = block(id); replace(b.copy(offset = b.offset + maxOf(by, -start(b)))) }
 
+    /**
+     * Put a block at [offset], pulled to the nearest edge of another clip, the start, or [line] (the white line) if one of
+     * its own edges is [within] µs of it. Returns the time it caught on, or null.
+     */
+    fun place(id: Int, offset: Long, line: Long, within: Long): Long? {
+        val b = block(id).copy(offset = offset)
+        val edges = listOf(videoFrom(b), videoTo(b), audioFrom(b), audioTo(b))
+        val (by, to) = targets(id, line).flatMap { t -> edges.map { (t - it) to t } }.minBy { Math.abs(it.first) }
+        val caught = Math.abs(by) <= within
+        val from = block(id).offset
+        move(id, offset + (if (caught) by else 0) - from)
+        return to.takeIf { caught }
+    }
+
+    /** What edges catch on: the start, the white [line] and the other clips' edges. */
+    private fun targets(id: Int, line: Long) =
+        listOf(0L, line) + blocks.filter { it.id != id }.flatMap { listOf(videoFrom(it), videoTo(it), audioFrom(it), audioTo(it)) }.distinct()
+
+    /** One end of a block's picture or sound, as trimming drags it. */
+    enum class Edge(val video: Boolean, val left: Boolean) { VIDEO_IN(true, true), VIDEO_OUT(true, false), AUDIO_IN(false, true), AUDIO_OUT(false, false) }
+
+    fun edge(b: Block, e: Edge) = when (e) { Edge.VIDEO_IN -> videoFrom(b); Edge.VIDEO_OUT -> videoTo(b); Edge.AUDIO_IN -> audioFrom(b); Edge.AUDIO_OUT -> audioTo(b) }
+
+    /** Trim: drag [e] to timeline time [to], catching like [place] and also on the block's other bar. A picture's edge lands on the nearest frame. */
+    fun trim(id: Int, e: Edge, to: Long, line: Long, within: Long): Long? {
+        val b = block(id)
+        val catch = (targets(id, line) + if (e.video) listOf(audioFrom(b), audioTo(b)) else listOf(videoFrom(b), videoTo(b))).minBy { Math.abs(it - to) }
+        val at = (if (Math.abs(catch - to) <= within) catch else to) - b.offset
+        when (e) {
+            Edge.VIDEO_IN -> trimVideo(id, nearest(at) { pts[it] }, b.video.last)
+            Edge.VIDEO_OUT -> trimVideo(id, b.video.first, nearest(at) { endOf(it) })
+            Edge.AUDIO_IN -> trimAudio(id, at, b.audioTo)
+            Edge.AUDIO_OUT -> trimAudio(id, b.audioFrom, at)
+        }
+        return catch.takeIf { Math.abs(edge(block(id), e) - it) <= Export.frameUs(pts) / 2 && Math.abs(catch - to) <= within }
+    }
+
+    /** The frame whose [time] is closest to source time [at]. */
+    private inline fun nearest(at: Long, time: (Int) -> Long): Int {
+        val f = (Export.countBelow(pts, at + 1) - 1).coerceIn(0, pts.lastIndex)
+        return (maxOf(0, f - 1)..minOf(pts.lastIndex, f + 1)).minBy { Math.abs(time(it) - at) }
+    }
+
+    /** Whether [e] is as far out as the source goes. */
+    fun atWall(b: Block, e: Edge) = when (e) {
+        Edge.VIDEO_IN -> b.video.first == 0; Edge.VIDEO_OUT -> b.video.last == pts.lastIndex
+        Edge.AUDIO_IN -> b.audioFrom == 0L; Edge.AUDIO_OUT -> b.audioTo == sourceEnd
+    }
+
+    /** Show or hide a block's picture; what lies under it shows instead. */
+    fun toggleVideo(id: Int) = block(id).let { replace(it.copy(seen = !it.seen)) }
+    /** Mute or unmute a block's sound. */
+    fun toggleAudio(id: Int) = block(id).let { replace(it.copy(heard = !it.heard)) }
+
     /** Drag a block up or down to [row]; higher rows cover lower ones. */
     fun toRow(id: Int, row: Int) {
         val b = block(id)
         blocks = (blocks - b).toMutableList().apply { add(row.coerceIn(0, size), b) }
-        runCache = null
+        runCache = null; edited = true
     }
 
     /**
@@ -80,23 +152,24 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         replace(if (f != b.audioFrom) b.copy(audioFrom = minOf(f, t - least), audioTo = t) else b.copy(audioTo = maxOf(t, f + least)))
     }
 
-    /** After a trim: if anything now starts before 0, everything shifts right to make room. */
-    fun settle() {
-        val early = blocks.minOfOrNull(::start) ?: return
+    /** After a trim: if anything now starts before 0, everything shifts right to make room. Returns by how much. */
+    fun settle(): Long {
+        val early = minOf(0, blocks.minOfOrNull(::start) ?: 0)
         if (early < 0) { blocks = blocks.map { it.copy(offset = it.offset - early) }; runCache = null }
+        return -early
     }
 
     // ---- what is seen ---------------------------------------------------------------------------------
 
     /**
-     * The picture as one plain sequence of cuts covering 0..[length]: at every moment the top row that has video there,
+     * The picture as one plain sequence of cuts covering 0..[length]: at every moment the top row that shows video there,
      * else black. Preview and export are both made from it.
      */
     fun runs(): List<Run> = runCache ?: run {
         val edges = (listOf(0L, length) + blocks.flatMap { listOf(videoFrom(it), videoTo(it)) }).filter { it in 0..length }.distinct().sorted()
         val out = mutableListOf<Run>()
         for ((from, to) in edges.zipWithNext()) {
-            val top = blocks.firstOrNull { videoFrom(it) <= from && to <= videoTo(it) }
+            val top = blocks.firstOrNull { it.seen && videoFrom(it) <= from && to <= videoTo(it) }
             val last = out.lastOrNull()
             if (last != null && last.block == top) out[out.lastIndex] = last.copy(to = to) else out += Run(top, from, to)
         }
@@ -116,18 +189,20 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     // ---- what is heard ----------------------------------------------------------------------------------
 
     /**
-     * Every block's audio at its place, summed at full level and limited below clipping, exactly [length] long: 48 kHz
+     * Every unmuted block's audio at its place, summed at full level and limited below clipping, exactly [length] long: 48 kHz
      * stereo 16-bit into [Export.PIPE]. [input] gives a fresh URL per FFmpeg input ([Engine.input]).
      */
     fun mixArgs(input: () -> String): List<String> {
         val args = mutableListOf("-hide_banner", "-benchmark", "-v", "info")
         val graph = StringBuilder()
-        blocks.forEachIndexed { i, b ->
+        val heard = blocks.filter { it.heard }
+        require(heard.isNotEmpty()) { "everything is muted: nothing to mix" }
+        heard.forEachIndexed { i, b ->
             args += listOf("-ss", Export.sec(b.audioFrom), "-t", Export.sec(b.audioTo - b.audioFrom), "-vn", "-i", input())
             graph.append("[$i:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay=${sample(audioFrom(b))}S:all=1[a$i];")
         }
-        graph.append(blocks.indices.joinToString("") { "[a$it]" })
-            .append("amix=inputs=${blocks.size}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0:latency=1,apad,atrim=end_sample=${sample(length)}[a]")
+        graph.append(heard.indices.joinToString("") { "[a$it]" })
+            .append("amix=inputs=${heard.size}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0:latency=1,apad,atrim=end_sample=${sample(length)}[a]")
         return args + listOf("-filter_complex", graph.toString(), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
     }
 

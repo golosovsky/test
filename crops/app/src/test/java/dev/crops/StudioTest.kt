@@ -66,6 +66,50 @@ class StudioTest {
         s.toRow(2, 99); assertEquals(listOf(1, 2), s.blocks.map { it.id })
     }
 
+    @Test fun edgesCatchOnEachOtherTheStartAndTheWhiteLine() {
+        val s = studio(0..59, 100..129); val near = 100_000L
+        val end = s.end(s.block(1))
+        s.move(2, 900_000)
+        assertEquals("40 ms short of clip 1's end", end, s.place(2, s.block(2).offset - 860_000, 0, near))
+        assertEquals(end, s.start(s.block(2)))
+        assertEquals("its right edge catches the white line", 9_000_000L, s.place(2, 9_050_000 - (s.end(s.block(2)) - s.block(2).offset), 9_000_000, near))
+        assertEquals(9_000_000L, s.end(s.block(2)))
+        assertEquals("too far from anything", null, s.place(2, s.block(2).offset - 1_500_000, 0, near))
+        s.place(2, -99_000_000, 0, near); assertEquals("the wall", 0L, s.start(s.block(2)))
+    }
+
+    @Test fun trimmingByHandLandsOnFramesAndCatches() {
+        val s = studio(0..59, 100..129)
+        val from = s.videoFrom(s.block(2))
+        assertEquals(null, s.trim(2, Studio.Edge.VIDEO_OUT, s.videoTo(s.block(2)) + 340_000, 0, 10_000))
+        assertEquals("ten frames more", 100..139, s.block(2).video)
+        assertEquals("only that edge moved", from, s.videoFrom(s.block(2)))
+        assertEquals(pts[130], s.block(2).audioTo)
+        assertEquals("sound catches on its own picture", s.videoTo(s.block(2)), s.trim(2, Studio.Edge.AUDIO_OUT, s.videoTo(s.block(2)) - 30_000, 0, 50_000))
+        assertEquals(s.videoTo(s.block(2)), s.audioTo(s.block(2)))
+        s.trim(2, Studio.Edge.VIDEO_OUT, 99_000_000, 0, 10_000)
+        assertEquals(299, s.block(2).video.last); assertTrue(s.atWall(s.block(2), Studio.Edge.VIDEO_OUT))
+        s.trim(1, Studio.Edge.AUDIO_IN, -5_000_000, 0, 10_000); assertTrue(s.atWall(s.block(1), Studio.Edge.AUDIO_IN))
+    }
+
+    @Test fun hidingShowsWhatIsUnderAndMovesNothing() {
+        val s = studio(0..59, 100..129); s.move(2, -1_000_000); s.toRow(2, 0)
+        val length = s.length; val at = s.videoFrom(s.block(2))
+        assertEquals(100, s.frameAt(at)!!.first)
+        s.toggleVideo(2); assertTrue("clip 1 shows through", s.frameAt(at)!!.first < 60); assertEquals(length, s.length)
+        s.toggleVideo(1); assertEquals(null, s.frameAt(at)); assertEquals(length, s.length)
+        s.toggleAudio(1); assertEquals("one sound left", 1, s.mixArgs { "x" }.count { it == "-i" })
+        s.toggleVideo(2); assertEquals(100, s.frameAt(at)!!.first)
+    }
+
+    @Test fun newPicksKeepTheEdits() {
+        val s = studio(0..59, 100..129, 200..209); s.move(2, 3_000_000)
+        val two = s.block(2); assertTrue(s.edited)
+        s.sync(listOf(Session.Clip(2, 100, 129), Session.Clip(4, 5, 9), Session.Clip(3, 200, 209)))
+        assertEquals(listOf(2, 3, 4), s.blocks.map { it.id }); assertEquals(two, s.block(2))
+        assertEquals("the new one joins at the end", s.end(two), s.start(s.block(4)))
+    }
+
     /** Random edits: at every moment, the runs show what "first row with video here" says, without holes. */
     @Test fun runsMatchBruteForceAfterRandomEdits() {
         val r = java.util.Random(7)
@@ -73,10 +117,11 @@ class StudioTest {
             val s = studio(*Array(1 + r.nextInt(8)) { r.nextInt(280).let { a -> a..a + r.nextInt(20) } })
             repeat(12) {
                 val id = 1 + r.nextInt(s.blocks.size)
-                when (r.nextInt(4)) {
+                when (r.nextInt(5)) {
                     0 -> s.move(id, r.nextInt(6_000_000) - 3_000_000L)
                     1 -> s.toRow(id, r.nextInt(9))
                     2 -> s.trimVideo(id, r.nextInt(300), r.nextInt(300))
+                    4 -> s.toggleVideo(id)
                     3 -> s.trimAudio(id, r.nextInt(9_000_000).toLong(), r.nextInt(9_000_000).toLong())
                 }
                 s.settle()
@@ -87,7 +132,7 @@ class StudioTest {
             assertTrue(s.blocks.all { s.start(it) >= 0 })
             repeat(200) {
                 val t = (r.nextDouble() * s.length).toLong()
-                val top = s.blocks.firstOrNull { t >= s.videoFrom(it) && t < s.videoTo(it) }
+                val top = s.blocks.firstOrNull { it.seen && t >= s.videoFrom(it) && t < s.videoTo(it) }
                 assertEquals(top, runs[s.runIndexAt(t)].block)
                 assertEquals(top?.let { b -> pts.indexOfLast { it <= t - b.offset } }, s.frameAt(t)?.first)
             }
