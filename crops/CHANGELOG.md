@@ -4,6 +4,16 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.12.0] - 2026-12-21
+
+### Added
+- **Studio** 🎛, first part: a tab that puts the clips of the open video on a timeline of their own ([STUDIO.md](STUDIO.md)). Pick clips, tap **Next**, then scrub, zoom and play the new video. One row per clip, a video bar over an audio bar with its waveform; rows scroll vertically and follow the clip being shown; the white line runs through all of them. Moving, trimming and exporting come next.
+- Every IN+OUT clip has its own colour, on the strip, on its chip and in Studio.
+- The log says how smoothly Studio plays each cut (`studio play:` lines), and how many videos the phone's codecs can handle at once.
+
+### Changed
+- Selected clips on the strip keep their colour and get a white frame (they turned green); their chips still turn green.
+
 ## [0.11.1] - 2026-12-21
 
 ### Fixed

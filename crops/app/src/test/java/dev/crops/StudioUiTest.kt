@@ -86,16 +86,26 @@ class StudioUiTest {
         // Play from the end: starts over. What reaches the speaker is the mix, every sample, across the cut.
         val heard = ByteArrayOutputStream()
         ShadowAudioTrack.addAudioDataListener { _, bytes, _ -> synchronized(heard) { heard.write(bytes) } }
+        // The player, parked on the last frame, first queues that frame's sound; starting over must drop it, not play it.
+        waitUntil(step = 10) { sp.exo.playbackState == androidx.media3.common.Player.STATE_READY || sp.ended }
+        val queued = synchronized(heard) { heard.size() }
         val play = a.findViewById<View>(R.id.studio_play)
+        val story = mutableListOf<String>() // Robolectric's speaker takes sound instantly, so playing is over in a blink
+        sp.exo.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { story += if (isPlaying) "play ${sp.position / 1000}, button ${play.contentDescription}" else "stop" }
+            override fun onMediaItemTransition(item: androidx.media3.common.MediaItem?, reason: Int) { story += "run ${sp.exo.currentMediaItemIndex}" }
+        })
         play.performClick()
-        waitUntil { sp.exo.isPlaying }
-        assertEquals("Pause", play.contentDescription.toString())
-        waitUntil(step = 10) { sp.ended }
+        waitUntil(step = 10) { sp.ended && story.lastOrNull() == "stop" }
+        println("played: $story")
+        assertTrue("$story", Regex("run 0, play \\d\\d?, button Pause, run 1, stop").matches(story.joinToString()))
         idle()
         assertEquals(s.length, t.position); assertEquals("Play", play.contentDescription.toString())
         val mix = File(a.cacheDir, "studio").listFiles()!!.single().let { d -> s.runs().indices.map { File(d, "$it.wav").readBytes().drop(44).toByteArray() }.reduce { x, y -> x + y } }
-        println("heard ${heard.size()} bytes of ${mix.size}")
-        assertArrayEquals(mix, heard.toByteArray())
+        println("queued $queued, then heard ${heard.size() - queued} bytes of ${mix.size}")
+        val fade = Studio.RATE / 50 * Studio.FRAME_BYTES // ExoPlayer fades in the first 20 ms, so starting doesn't click
+        assertEquals(mix.size, heard.size() - queued)
+        assertArrayEquals(mix.drop(fade).toByteArray(), heard.toByteArray().drop(queued + fade).toByteArray())
 
         // Back to picking and Next again: same clips, same timeline. Other tabs get the source player back.
         steps.getTabAt(0)!!.select(); idle()
@@ -116,7 +126,7 @@ class StudioUiTest {
         val before = a.findViewById<View>(R.id.player).height
         a.findViewById<View>(R.id.export).performClick()
         waitUntil { a.mixed && a.wave != null }; settle()
-        val t = a.studioTimeline
+        val t = a.studioTimeline; val s = a.studio!!
         shot(a, "14_studio_20")
         assertEquals("the preview keeps its size", before, a.findViewById<View>(R.id.player).height)
         val first = t.drawn.toList()
@@ -134,6 +144,8 @@ class StudioUiTest {
 
         // The ring zooms around the white line.
         drag(t, -(1_500_000 * t.scale).toFloat(), 0f)
+        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(300)); t.drawToBitmap()
+        assertTrue("the rows follow the clip under the white line: ${t.drawn}", s.runs()[s.runIndexAt(t.position)].block!!.id in t.drawn)
         val here = t.position; val scale = t.scale
         drag(a.findViewById(R.id.studio_zoom), -2f * a.resources.getDimensionPixelSize(R.dimen.wheel_step), 0f)
         assertTrue("zoomed in", t.scale > scale * 1.9); assertEquals(here, t.position)

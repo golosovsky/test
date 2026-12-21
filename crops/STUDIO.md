@@ -1,6 +1,6 @@
 # Studio: plan
 
-Status: **plan, nothing built yet.** A new 🎞️ Studio tab turns the crops of one video into a new video on a multi-track timeline.
+Status: **steps 1 and 2 are built (0.12.0)**: model, Select → Next, playable timeline. Next: gestures. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
 
 ## What it does
 
@@ -23,7 +23,7 @@ picked clips in pick order, or all of them in the order they were made if none a
 | Drag sideways / up and down | scrub / scroll the rows |
 | Pinch, zoom ring | zoom |
 | Tap a pair | select both bars |
-| Long-press and drag | move the pair along the timeline |
+| Long-press and drag | move the pair along the timeline; up or down moves it to another row, and higher rows cover lower ones |
 | Double-tap | trim mode: the row grows, and each bar gets a left and a right handle |
 | Discard / Apply | leave trim mode |
 
@@ -49,9 +49,9 @@ Colours: start at purple and turn the hue by the golden angle (137.5°) each tim
 | Need | Piece |
 |---|---|
 | Preview | ExoPlayer (already used): a playlist of `ClippingMediaSource` runs, each merged with its slice of the audio mix |
-| Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` to a WAV in the cache; the export uses the same graph |
+| Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` through memory into one WAV per run in the cache; the export uses the same graph. One WAV per run because ExoPlayer clips PCM only to whole buffers (up to 100 ms), which would drift at every cut |
 | Export picture | FFmpeg `setpts` to the exact timeline time + `interleave`; `color` for black |
-| Rows | RecyclerView, `GestureDetector`, `OverScroller` |
+| Rows | one view (`StudioTimeline`) that draws the rows on screen, `GestureDetector`, `OverScroller`; simpler than a RecyclerView with a shared sideways scroll |
 | Waveform, ruler, zoom ring, thumbnails, saving, dates | what Crops has |
 
 Rejected:
@@ -77,17 +77,17 @@ be proven. Today's "Export N joined" opens one input per clip in the same way, s
 
 ## Not known until it runs on the phone
 
-- Whether the picture hitches at cuts: a cut that isn't on a keyframe makes the decoder catch up. If it does, fall back to a small
+- Whether the picture hitches at cuts (the `studio play:` log lines tell): a cut that isn't on a keyframe makes the decoder catch up. If it does, fall back to a small
   all-keyframe proxy made by FFmpeg.
-- How many MediaCodec decoders the S25 FE opens at once (sets the batch size).
+- How many MediaCodec decoders the S25 FE opens at once (sets the batch size; the `codec` log lines say `up to N at once`).
 - Frame times while dragging with 20 rows (`FrameLog`).
 
 ## Order of work
 
 Each step ends with tests, a commit and an APK.
 
-1. **Model:** `Studio.kt` with moves, trims, walls, snapping, flattening and colours.
-2. **Preview on the phone, early:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
+1. **Done. Model:** `Studio.kt` with moves, trims, walls, snapping, flattening and colours.
+2. **Done, to be tried on the phone. Preview:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
 3. **Gestures:** select, move, trim, Discard / Apply, vertical scrolling, waveforms.
 4. **Export:** batches, audio mix, progress, dates and origin. Snapshots of a Studio video come from that video itself at first.
 

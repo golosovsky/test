@@ -30,7 +30,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     var onPinch: (Int) -> Unit = {}
 
     var studio: Studio? = null
-        set(v) { field = v; rowScroll = rowScroll.coerceIn(0, maxRowScroll()); invalidate() }
+        set(v) { field = v; follow?.cancel(); rowScroll = 0; shown = -1; invalidate() }
     var wave: Wave? = null
         set(v) { field = v; invalidate() }
     /** Timeline time under the white line. */
@@ -53,7 +53,24 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
 
     fun show(us: Long) {
         val t = us.coerceIn(0, studio?.length ?: 0)
-        if (t != position) { position = t; invalidate() }
+        if (t != position) { position = t; invalidate(); followClip() }
+    }
+
+    private var shown = -1
+    private var follow: android.animation.ValueAnimator? = null
+
+    /** When the picture moves on to another clip whose row is off screen, glide to that row. */
+    private fun followClip() {
+        val s = studio ?: return
+        val id = s.runs()[s.runIndexAt(position)].block?.id ?: return
+        if (id == shown) return
+        shown = id
+        val top = s.blocks.indexOfFirst { it.id == id } * rowHeight
+        val space = height - rulerHeight
+        if (space <= 0) return
+        val to = when { top < rowScroll -> top; top + rowHeight > rowScroll + space -> top + rowHeight - space; else -> return }
+        follow?.cancel()
+        follow = android.animation.ValueAnimator.ofInt(rowScroll, to).setDuration(180).apply { addUpdateListener { scrollRows(it.animatedValue as Int) }; start() }
     }
 
     // ---- touch --------------------------------------------------------------------------------------
@@ -86,6 +103,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
 
     private val gestures = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
         override fun onDown(e: MotionEvent): Boolean {
+            follow?.cancel()
             if (!fling.isFinished) { fling.forceFinished(true); endDrag() }
             return true
         }
