@@ -173,12 +173,15 @@ class StudioUiTest {
         val v = a.studioTimeline; val down = SystemClock.uptimeMillis()
         fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).let { v.dispatchTouchEvent(it); it.recycle() }
         fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(ms))
+        // Frames come with Android's clock here; otherwise each frame asked for moves the clock on, and scrolling at the edge never ends.
+        org.robolectric.shadows.ShadowChoreographer.setPaused(true); org.robolectric.shadows.ShadowChoreographer.setFrameDelay(java.time.Duration.ofMillis(16))
         send(MotionEvent.ACTION_DOWN, x0, y0)
         if (hold > 0) pass(hold)
         if (x1 != x0 || y1 != y0) for (i in 1..20) { pass(16); send(MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 20, y0 + (y1 - y0) * i / 20) }
         if (wait > 0) pass(wait)
         during()
         send(MotionEvent.ACTION_UP, x1, y1)
+        pass(32); org.robolectric.shadows.ShadowChoreographer.setPaused(false)
     }
     private fun later() { shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) } // past the double-tap window
     private fun tap(a: MainActivity, x: Float, y: Float) { finger(a, x, y); later() }
@@ -209,11 +212,11 @@ class StudioUiTest {
         assertEquals(was, s.blocks); assertTrue(t.position > 0)
         drag(t, 5000f, 0f); later(); assertEquals(0L, t.position)
 
-        // Held, it moves: half a second later leaves black between the clips.
-        val from = s.start(s.block(2)); val dx = (0.5e6 * t.scale).toFloat()
+        // Held, it moves: 0.3 s later leaves black between the clips.
+        val from = s.start(s.block(2)); val dx = (0.3e6 * t.scale).toFloat()
         finger(a, x2, rowY(a, 2), x2 + dx, hold = 700)
         assertEquals("GRAB", "GRAB".takeIf { t.haptics.felt["GRAB"] == 1 })
-        assertEquals(from + 500_000.0, s.start(s.block(2)).toDouble(), 2 / t.scale)
+        assertEquals(from + 300_000.0, s.start(s.block(2)).toDouble(), 2 / t.scale)
         assertEquals(listOf(1, null, 2), s.runs().map { it.block?.id })
         assertEquals("picture and sound together", s.videoFrom(s.block(2)), s.audioFrom(s.block(2)))
         assertPlaysTheTimeline(a); settle(); shot(a, "17_studio_gap")
@@ -285,7 +288,7 @@ class StudioUiTest {
         val short = s.block(1)
         assertEquals(was[0].audioTo - 500_000.0, short.audioTo.toDouble(), 3 / t.scale); assertEquals(null, t.trimming)
         val x = t.xOf(s.start(short) + 200_000)
-        finger(a, x, rowY(a, 1), x + 40, hold = 700)
+        finger(a, x, rowY(a, 1), x + 90, hold = 700)
         assertEquals("trimmed ranges travel together", short, s.block(1).copy(offset = short.offset)); assertTrue(s.block(1).offset > short.offset)
         assertPlaysTheTimeline(a)
     }

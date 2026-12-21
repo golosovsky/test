@@ -225,7 +225,7 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
     }
 
     private fun hold(what: Drag, b: Studio.Block, x: Float, y: Float) {
-        drag = what; held = b.id; downX = x; downY = y; fingerX = x; fingerY = y; moved = false; caught = null; walled = true; startedAs = describe(b)
+        drag = what; held = b.id; downX = x; downY = y; fingerX = x; fingerY = y; moved = false; caught = null; walled = true; exactRow = rowScroll.toFloat(); startedAs = describe(b)
     }
 
     /** The finger is at [x], [y]: bring the pair or the handle there. */
@@ -233,8 +233,13 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
         fingerX = x; fingerY = y
         if (!moved) {
             if (abs(x - downX) < slop && abs(y - downY) < slop) return
-            moved = true; walled = false; scrolledAt = SystemClock.uptimeMillis(); postOnAnimation(edgeScroll)
+            moved = true; walled = false
         }
+        bringHere(x, y)
+        if (!scrolling && push(x, y).any { it != 0f }) { scrolling = true; scrolledAt = SystemClock.uptimeMillis(); postOnAnimation(edgeScroll) }
+    }
+
+    private fun bringHere(x: Float, y: Float) {
         val s = studio ?: return
         val was = s.block(held)
         val now: Long?; val wall: Boolean
@@ -261,26 +266,32 @@ class StudioTimeline(context: Context, attrs: AttributeSet?) : View(context, att
 
     /** Holding a pair or a handle near the side scrolls the timeline, near the top or bottom the rows; faster further out. */
     private var scrolledAt = 0L
+    private var scrolling = false
+    /** How hard a finger at [x], [y] pushes sideways and up or down: 0 away from the edges, 1 right at them. */
+    private fun push(x: Float, y: Float): FloatArray {
+        val zone = 44 * d
+        fun at(v: Float, from: Float, to: Float) = when { v < from + zone -> maxOf(-1f, (v - from - zone) / zone); v > to - zone -> minOf(1f, (v - to + zone) / zone); else -> 0f }
+        return floatArrayOf(at(x, gutter.toFloat(), width.toFloat()), if (drag == Drag.MOVE && maxRowScroll() > 0) at(y, rulerHeight.toFloat(), height.toFloat()) else 0f)
+    }
     private val edgeScroll = object : Runnable {
-        override fun run() {
+        override fun run() { // runs only while there is something to scroll
+            scrolling = false
             if (drag != Drag.MOVE && drag != Drag.TRIM) return
             val t = SystemClock.uptimeMillis(); val dt = (t - scrolledAt).coerceAtMost(50); scrolledAt = t
-            val zone = 44 * d
-            fun push(at: Float, from: Float, to: Float) = when { at < from + zone -> maxOf(-1f, (at - from - zone) / zone); at > to - zone -> minOf(1f, (at - to + zone) / zone); else -> 0f }
-            val px = push(fingerX, gutter.toFloat(), width.toFloat()) * 900 * d * dt / 1000
-            val py = if (drag == Drag.MOVE) push(fingerY, rulerHeight.toFloat(), height.toFloat()) * 400 * d * dt / 1000 else 0f
-            val at = position; val row = rowScroll
-            if (px != 0f) show(position + (px / scale).toLong())
-            if (py != 0f) { scrollRows((rowScroll + py).roundToInt()) }
-            if (position != at || rowScroll != row) follow(fingerX, fingerY)
-            postOnAnimation(this)
+            val (sideways, down) = push(fingerX, fingerY)
+            val at = position; val row = exactRow
+            show(position + (sideways * 900 * d * dt / 1000 / scale).toLong())
+            if (down != 0f) { exactRow = (exactRow + down * 400 * d * dt / 1000).coerceIn(0f, maxRowScroll().toFloat()); scrollRows(exactRow.roundToInt()) }
+            if (dt > 0 && position == at && exactRow == row) return
+            bringHere(fingerX, fingerY)
+            scrolling = true; postOnAnimation(this)
         }
     }
 
     private fun letGo() {
         val was = drag; val s = studio ?: return
         drag = Drag.NONE; grip = null
-        removeCallbacks(edgeScroll)
+        removeCallbacks(edgeScroll); scrolling = false
         if (moved) { // everything shifts right if a trim reached before 0; the picture under the white line stays put
             val shift = s.settle()
             position = (position + shift).coerceIn(0, s.length)
