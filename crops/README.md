@@ -100,6 +100,7 @@ A snapshot of an artifact follows the record back: frame *j* of the artifact is 
 - The picked video is opened **read-only**.
 - FFmpeg writes only into the app's private cache. The finished export is saved through **MediaStore** (`MediaStore.Downloads`): `insert()` always creates a new entry, and if the name is taken Android names the new file `name (1).mp4`.
 - The app requests **no storage permission**, so Android's scoped storage blocks it from modifying or deleting any file it didn't create. The only deletes in the code are of its own cache scratch folder.
+- Exports and compression keep running when the app is minimized or the screen is off: `WorkService`, Android's foreground service for media processing, shows their progress as a notification.
 
 ## Logs
 
@@ -209,7 +210,7 @@ ffmpeg [-c:v hevc_mediacodec -ndk_codec 1 -noautorotate -ss IN₁ -t LEN₁ -i s
                    [cv]scale=<fit 1920x1080 / 1080x1920, never upscale>,format=nv12[v]"
   -map [v] -map [ca] -fps_mode passthrough
   -c:v h264_mediacodec -ndk_codec 1 -profile:v high -bitrate_mode vbr -b:v 8M|12M -g <1 s>
-  -c:a aac -b:a 384k -ar 48000 -ac 2  encoded.mp4
+  -c:a aac -b:a 384k -ar 48000 -ac 2 -aac_rc abr  encoded.mp4
 ffmpeg -display_rotation:v:0 -90 -i encoded.mp4 -map 0 -c copy -movflags +faststart final.mp4
 → copied into a new MediaStore.Downloads item in Download/crops
 ```
