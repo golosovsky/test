@@ -53,6 +53,48 @@ class ModelTest {
         assertEquals(-41.5f, l.loudest)
     }
 
+    /** A quiet room (-50 LUFS) then a street (-30), each with short events 15 LU above it, plus ±1 LU of jitter. */
+    private fun scene(): Loudness {
+        val rnd = java.util.Random(1)
+        val ms = DoubleArray(400) { it * 100.0 } // 40 s, one point per 100 ms like ebur128
+        val lufs = FloatArray(400) { i ->
+            val floor = if (i < 200) -50f else -30f
+            val event = i % 50 in 20..22 // 300 ms every 5 s: a laugh, a word
+            floor + (if (event) 15f else 0f) + (rnd.nextFloat() * 2 - 1)
+        }
+        return Loudness(ms, lufs)
+    }
+
+    @Test fun eventsStandOnTheLocalBackground() {
+        val l = scene(); val e = l.events
+        val isEvent = { i: Int -> i % 50 in 20..22 }
+        val nearStep = { i: Int -> i in 150..250 } // the window straddles the room → street change
+        for (i in e.indices) {
+            if (isEvent(i)) assertTrue("event at ${i * 100} ms shows (${e[i]})", e[i] > 0.5f)
+            else if (!nearStep(i)) assertEquals("background at ${i * 100} ms is ground", 0f, e[i], 0.02f)
+        }
+        // The quiet room's events are as tall as the street's: each is measured from its own floor.
+        assertEquals(e[70], e[370], 0.15f)
+        // The plain loudness area, for contrast: the street's background alone is taller than the room's events.
+        assertTrue(l.lufs[300] > l.lufs[70])
+    }
+
+    @Test fun eventlessAudioStaysFlat() {
+        val rnd = java.util.Random(2)
+        val e = Loudness(DoubleArray(600) { it * 100.0 }, FloatArray(600) { -35f + rnd.nextFloat() * 4 - 2 }).events
+        assertTrue("steady hum ±2 LU never rises above 5% (max ${e.max()})", e.all { it < 0.05f })
+    }
+
+    @Test fun eventsAreCheapForAnHourOfAudio() {
+        val rnd = java.util.Random(3)
+        val n = 36_000 // 1 h at 10 points per second
+        val l = Loudness(DoubleArray(n) { it * 100.0 }, FloatArray(n) { -40f + rnd.nextFloat() * 6 + (if (it % 97 == 0) 20f else 0f) })
+        repeat(3) { Events.of(l) } // warm up the JIT
+        val t0 = System.nanoTime(); Events.of(l); val ms = (System.nanoTime() - t0) / 1e6
+        println("events for 1 h of audio: %.1f ms".format(ms))
+        assertTrue("1 h in $ms ms", ms < 500)
+    }
+
     @Test fun playerPositionsMapToFrames() {
         for (i in pts.indices) {
             assertEquals(i, Export.frameAt(pts, Export.ms(pts, i)))

@@ -67,6 +67,9 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
     /** The loudest moment; the lane is drawn relative to it, like [Wave.loudest]. */
     val loudest = lufs.maxOrNull()?.coerceAtLeast(FLOOR + 1) ?: (FLOOR + 1)
 
+    /** The "events" lane's heights, 0..1 per point ([Events]); computed once, on first use. */
+    val events: FloatArray by lazy { Events.of(this) }
+
     companion object {
         /** Quieter than this draws as silence (ebur128 reports -120.7 LUFS before its window fills). */
         const val FLOOR = -60f
@@ -84,5 +87,63 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
             }
             return Loudness(ms.toDoubleArray(), lufs.toFloatArray())
         }
+    }
+}
+
+/**
+ * The "events" audio lane: where something happens (a laugh, a word, a clap), not how loud the room is.
+ * Built from the same EBU R128 points as [Loudness], in three standard steps an editor's meter or a
+ * dynamics processor would recognise:
+ *  1. Baseline: the local noise floor, a rolling low percentile ([FLOOR_PERCENTILE]) of the loudness over
+ *     ±[WINDOW_MS]. A constant hum, wind or traffic sits on it, so it becomes the ground (drawn as nothing).
+ *     Being local, it follows the video from a quiet room to a busy street.
+ *  2. Gate: only what rises more than [GATE_LU] above that floor counts.
+ *  3. Normalise + expand: the rise is divided by a robust top (the [TOP_PERCENTILE] of all rises, never
+ *     less than [MIN_RANGE_LU] so a quiet, eventless video is not blown up into noise), clipped to 1, then
+ *     raised to [EXPANSION]: a downward expander, so small bumps shrink and spikes stand out.
+ * Cost: one pass when the meter's points arrive (O(n·window), about 2 000 points for 3 minutes), nothing per frame.
+ */
+object Events {
+    const val WINDOW_MS = 5_000.0
+    const val FLOOR_PERCENTILE = 0.2
+    const val GATE_LU = 3f
+    const val TOP_PERCENTILE = 0.98
+    const val MIN_RANGE_LU = 12f
+    const val EXPANSION = 1.5
+
+    /** 0..1 per loudness point: 0 = at the local floor, 1 = among the strongest events of the video. */
+    fun of(l: Loudness): FloatArray {
+        val n = l.lufs.size
+        if (n == 0) return FloatArray(0)
+        val rise = FloatArray(n)
+        val window = FloatArray(n)
+        var lo = 0; var hi = 0 // the points within ±WINDOW_MS of point i (ms is sorted)
+        for (i in 0 until n) {
+            while (l.ms[lo] < l.ms[i] - WINDOW_MS) lo++
+            while (hi + 1 < n && l.ms[hi + 1] <= l.ms[i] + WINDOW_MS) hi++
+            val k = hi - lo + 1
+            System.arraycopy(l.lufs, lo, window, 0, k)
+            val floor = select(window, k, ((k - 1) * FLOOR_PERCENTILE).toInt())
+            rise[i] = (l.lufs[i] - floor - GATE_LU).coerceAtLeast(0f)
+        }
+        val sorted = rise.copyOf().also { it.sort() }
+        val top = maxOf(sorted[((n - 1) * TOP_PERCENTILE).toInt()], MIN_RANGE_LU)
+        return FloatArray(n) { Math.pow((rise[it] / top).coerceAtMost(1f).toDouble(), EXPANSION).toFloat() }
+    }
+
+    /** The [k]-th smallest of a[0 until size] (quickselect; reorders a). */
+    private fun select(a: FloatArray, size: Int, k: Int): Float {
+        var l = 0; var r = size - 1
+        while (l < r) {
+            val p = a[(l + r) ushr 1]
+            var i = l; var j = r
+            while (i <= j) {
+                while (a[i] < p) i++
+                while (a[j] > p) j--
+                if (i <= j) { val t = a[i]; a[i] = a[j]; a[j] = t; i++; j-- }
+            }
+            if (k <= j) r = j else if (k >= i) l = i else return a[k]
+        }
+        return a[k]
     }
 }
