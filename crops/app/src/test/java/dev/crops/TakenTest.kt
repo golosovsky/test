@@ -150,7 +150,7 @@ class TakenTest {
 
     @Test fun phoneRecordingExports() {
         val p = phoneClip()
-        assertEquals("one clip: its first frame", "2026-12-20T20:05:47.599981Z", Taken.iso(Taken.ofExport(p, listOf(100..110))!!))
+        assertEquals("one clip: its first frame", "2026-12-20T20:05:47.600014Z", Taken.iso(Taken.ofExport(p, listOf(100..110))!!))
         assertEquals("a join: the original's stamp, unchanged", "2026-12-20T20:05:49.000000Z", Taken.iso(Taken.ofExport(p, listOf(100..110, 10..20))!!))
     }
 

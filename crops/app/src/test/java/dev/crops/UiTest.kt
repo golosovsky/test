@@ -79,7 +79,7 @@ class UiTest {
             // The ruler: whole seconds at 1 s per tile, spaced so labels never crowd.
             a.strip.drawToBitmap()
             assertTrue("ruler ${a.ruler.drawn}", a.ruler.drawn.size >= 2 && a.ruler.drawn.all { Regex("\\d:\\d\\d").matches(it) } && "0:00" in a.ruler.drawn)
-            assertEquals("🎬 ref.mp4", a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
+            assertEquals("🎬 " + java.io.File(DesktopEngine.video).name, a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
             assertEquals(DesktopEngine.video, a.findViewById<android.widget.TextView>(R.id.context_path).text.toString())
 
             // Turn the zoom wheel four detents (finger right to left): 1 s per tile down to single frames.
@@ -140,7 +140,7 @@ class UiTest {
             waitUntil(120_000) { !a.exporting }
             settle(a); shot(a, "07_exported")
             val out = FakeMediaStore.files.getValue(a.lastExport ?: error("export failed"))
-            assertTrue(out.path, Regex(".*/Download/crops/ref_\\d{8}-\\d{6}_c2-c1\\.mp4").matches(out.path))
+            assertTrue(out.path, Regex(".*/Download/crops/${java.io.File(DesktopEngine.video).nameWithoutExtension}_\\d{8}-\\d{6}_c2-c1\\.mp4").matches(out.path))
             val (ids, _) = ExportTest.identify(out.path)
             assertEquals((in2..out2).toList() + (in1..out1).toList(), ids)
             ExportTest.assertNoGaps(out.path, ids.size)
@@ -176,7 +176,7 @@ class UiTest {
             a.findViewById<View>(R.id.snapshot).performClick()
             waitUntil { !a.snapshotting }
             val snap = FakeMediaStore.files.getValue(a.lastSnapshot ?: error("snapshot failed"))
-            assertTrue(snap.path, Regex(".*/Download/crops/snapshots/ref_snapshot_\\d{8}-\\d{6}_f$snapFrame\\.png").matches(snap.path))
+            assertTrue(snap.path, Regex(".*/Download/crops/snapshots/${java.io.File(DesktopEngine.video).nameWithoutExtension}_snapshot_\\d{8}-\\d{6}_f$snapFrame\\.png").matches(snap.path))
             assertSnapshot(snap, ExportTest.probe, snapFrame)
 
             // Everything made so far waits in Artifacts (badge on its tab): two crops and the snapshot.
@@ -222,7 +222,7 @@ class UiTest {
             card("h264q").go.performClick()
             waitUntil(120_000) { a.compressing == null }
             val small = FakeMediaStore.files.getValue(a.lastCompressed ?: error("compress failed"))
-            assertTrue(small.path, Regex(".*/Download/crops/compressed/ref_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
+            assertTrue(small.path, Regex(".*/Download/crops/compressed/${java.io.File(DesktopEngine.video).nameWithoutExtension}_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
             assertEquals(ExportTest.probe.pts.indices.toList(), ExportTest.identify(small.path).first)
             assertTrue("smaller: ${small.length()} bytes", small.length() < File(DesktopEngine.video).length() * 0.7)
             val saved = a.findViewById<android.widget.TextView>(R.id.status).text.toString()
