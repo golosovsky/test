@@ -56,19 +56,21 @@ class UiTest {
         var settings: Intent? = null
         ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
             waitUntil { a.probe != null }
-            assertEquals("pencil line by default", LANE_LINE, a.laneStyle())
-            waitUntil { a.wave != null } // the audio lane under the thumbnails
+            assertEquals("loudness area by default", LANE_AREA, a.laneStyle())
+            waitUntil { a.loudness != null } // the audio lane under the thumbnails: FFmpeg's EBU R128 meter
             settle(a); shot(a, "01_opened")
             assertLanePinned(a)
 
-            // Settings › Timeline › Audio lane = Loudness area: FFmpeg's EBU R128 meter, loaded on return.
-            androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, LANE_AREA).commit()
-            a.applyLaneStyle()
-            waitUntil { a.loudness != null }
-            settle(a); shot(a, "01b_lane_area")
+            // Settings › Timeline › Audio lane: the other looks draw the peaks, loaded on first use.
+            fun lane(style: String) { androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, style).commit(); a.applyLaneStyle() }
+            lane(LANE_BARS)
+            waitUntil { a.wave != null }
+            settle(a); shot(a, "01b_lane_bars")
             assertLanePinned(a)
-            androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, LANE_LINE).commit()
-            a.applyLaneStyle(); settle(a)
+            lane(LANE_LINE)
+            settle(a); shot(a, "01c_lane_line")
+            assertLanePinned(a)
+            lane(LANE_BARS); settle(a) // bars for the rest: the look that used to jiggle
             assertAllTilesExact(a)
             assertEquals(0, a.currentFrame())
 
@@ -194,6 +196,7 @@ class UiTest {
 
         // Settings > Storage, opened from the gear button while the video is still open.
         val exports = FakeMediaStore.files.values.filter { it.parent!!.endsWith("Download/crops") }
+        androidx.preference.PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit().remove(LANE_KEY).commit()
         ActivityScenario.launch<SettingsActivity>(settings!!).onActivity { s ->
             val f = s.supportFragmentManager.findFragmentById(R.id.settings) as androidx.preference.PreferenceFragmentCompat
             waitUntil { f.findPreference<androidx.preference.Preference>("downloads/Download/crops") != null }
@@ -208,8 +211,8 @@ class UiTest {
             assertTrue("export scratch is gone", f.findPreference<androidx.preference.Preference>("folders/cache/export") == null)
             assertTrue(f.findPreference<androidx.preference.Preference>("app_info")!!.intent!!.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
-                assertEquals(LANE_LINE, p.value); assertEquals("Pencil line (peak level)", p.summary.toString())
-                assertEquals(listOf("Pencil line (peak level)", "Loudness area (EBU R128)"), p.entries.map { it.toString() })
+                assertEquals(LANE_AREA, p.value); assertEquals("Loudness area (EBU R128)", p.summary.toString())
+                assertEquals(listOf("Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
             assertEquals("Crops 0.9.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))

@@ -32,7 +32,7 @@ class StorageFragment : PreferenceFragmentCompat() {
         preferenceScreen.addPreference(timeline)
         timeline.addPreference(androidx.preference.ListPreference(requireContext()).apply {
             key = LANE_KEY; setTitle(R.string.audio_lane); isIconSpaceReserved = false
-            setEntries(R.array.audio_lane_names); setEntryValues(R.array.audio_lane_values); setDefaultValue(LANE_LINE)
+            setEntries(R.array.audio_lane_names); setEntryValues(R.array.audio_lane_values); setDefaultValue(LANE_DEFAULT)
             summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
         })
         val context = requireContext().applicationContext

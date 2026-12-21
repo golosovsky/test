@@ -37,12 +37,14 @@
     <string name="timeline">Timeline</string>
     <string name="audio_lane">Audio lane</string>
     <string-array name="audio_lane_names">
-        <item>Pencil line (peak level)</item>
         <item>Loudness area (EBU R128)</item>
+        <item>Bars (peak level)</item>
+        <item>Pencil line (peak level)</item>
     </string-array>
     <string-array name="audio_lane_values" translatable="false">
-        <item>line</item>
         <item>area</item>
+        <item>bars</item>
+        <item>line</item>
     </string-array>
     <string name="info">File info</string>
     <string name="path">Path</string>
