@@ -4,7 +4,17 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
-## [0.9.0] - 2026-12-21
+## [0.10.0] - 2026-12-21
+
+### Added
+- **Compress** 🗜 tab: shrink the whole open video on the phone with FFmpeg, no messenger in between. Six presets, most useful first: **HEVC balanced** (recommended), **HEVC hardware**, **Low light (HEVC 10-bit)**, **HEVC smaller**, **H.264 quick** and **YouTube 1080p (H.264)**. Each card shows what it does, its measured size and quality on test clips, pros and cons, and the exact FFmpeg flags (tap the card). The original is only read; results go to `Download/crops/compressed/<name>_compressed_<yyyyMMdd-HHmmss>_<preset>.mp4`, listed under the presets (tap to play).
+- Progress while compressing is FFmpeg's own statistics line (frame, fps, position, size, bitrate, speed), plus Cancel.
+- **Events** look for the audio lane, now the default: the local background noise becomes the ground, and only what rises above it (a laugh, a word, a clap) is drawn, scaled so the video's strongest moments fill the lane.
+
+### Changed
+- ffprobe also reads the colour transfer, so HDR video keeps 10-bit when compressed (8-bit presets say why they're unavailable).
+
+
 
 ### Added
 - The first setting: **⚙ Settings › Timeline › Audio lane**. Choose a **loudness area** (FFmpeg's EBU R128 loudness meter, filled underneath; the default for now), **bars** (the mirrored peak-level look of 0.8.0) or a **pencil line** (peak level).
@@ -90,6 +100,8 @@ Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 ### Added
 - First APK: open a video, mark IN/OUT clips, select one or several (numbered in pick order), export with FFmpeg 9.1 to Download/crops using YouTube's 1080p settings.
 
+[0.10.0]: https://github.com/golosovsky/test/compare/abbb4e8...claude/eager-tesla-mpkgnh
+[0.9.0]: https://github.com/golosovsky/test/commit/abbb4e8
 [0.7.0]: https://github.com/golosovsky/test/compare/3f5ea46...claude/gifted-cerf-835qw4
 [0.6.0]: https://github.com/golosovsky/test/commit/3f5ea46
 [0.5.0]: https://github.com/golosovsky/test/commit/fc4b5f5

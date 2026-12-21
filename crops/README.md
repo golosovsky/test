@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.7.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.10.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -11,13 +11,14 @@ Version 0.7.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 1. **Open:** the system file picker opens on launch. You can also use "Open with" or "Share" from Gallery or My Files.
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
 3. **Zoom:** turn the **zoom wheel** like a lens's focus ring (one haptic click per level; tap a level to jump to it), or pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
-4. **Listen with your eyes:** the line along the bottom of the strip is the audio, like an editor's audio lane. It follows the zoom, so you can spot a clap or a word and land on its exact frame. Each point is pinned to a moment of the video, so it slides with the thumbnails without changing shape. Choose its look in ⚙ Settings › Timeline › Audio lane: a filled **loudness area** (default), mirrored **bars** of peak level, or a **pencil line** of peak level.
+4. **Listen with your eyes:** the line along the bottom of the strip is the audio, like an editor's audio lane. It follows the zoom, so you can spot a clap or a word and land on its exact frame. Each point is pinned to a moment of the video, so it slides with the thumbnails without changing shape. Choose its look in ⚙ Settings › Timeline › Audio lane: **events** (default: only what rises above the background, see below), a filled **loudness area**, mirrored **bars** of peak level, or a **pencil line** of peak level.
 5. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Selected clips turn green, on the strip and on their chips.
 6. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 7. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
-8. **Viewing room 🎦:** every export, newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports show a badge on the tab.
-9. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
-10. **(i):** the full path and FFmpeg's details of the video on screen (source or export), with Copy.
+8. **Compress 🗜:** shrink the whole open video on the phone (FFmpeg, nothing leaves it). Pick a preset (see [Compress](#compress-shrink-a-video-without-a-visible-loss)); progress is FFmpeg's own statistics line, and Cancel stops it. The result is a new file, `Download/crops/compressed/<original name>_compressed_<yyyyMMdd-HHmmss>_<preset>.mp4`, listed under the presets: tap to play.
+9. **Viewing room 🎦:** every export, newest first. Tap one to play it in the same player; back on **Crops 🌾**, your video returns at the same frame. New exports show a badge on the tab.
+10. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). Very long logs keep their newest 400k characters, because Android's clipboard is limited to about 1 MB.
+11. **(i):** the full path and FFmpeg's details of the video on screen (source or export), with Copy.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -26,6 +27,39 @@ At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on sc
 - Each picture becomes a Bitmap in Android's `LruCache` (64 MB, oldest dropped first). Nothing is written to storage, and there's no image encoding or decoding.
 - Until a frame arrives, its tile shows the nearest keyframe, which Android decodes instantly.
 - The thumbnail window uses the same frame-exact cut as the export.
+
+## Audio lane: events above the background
+
+A plain loudness meter is accurate but busy: a street, wind or a hum fills the lane all the time, and the moment someone laughs is a small bump on top. Editors solve this with the same few steps, and the **events** look uses them on FFmpeg's EBU R128 loudness (one point per 100 ms, the same data as the area look, so no extra FFmpeg run):
+
+1. **Baseline (noise floor):** for every point, the 20th percentile of the loudness within ±5 s. That's the local background, and it becomes the ground: drawn as nothing. Being local, it follows the video from a quiet room to a busy street (signal processing calls this baseline correction or detrending).
+2. **Gate:** only what rises more than 3 LU (dB) above that floor counts, like a noise gate.
+3. **Normalise:** the rise is divided by the 98th percentile of all rises (a robust maximum, so one shout doesn't flatten everything else), never less than 12 LU, so a video without events isn't blown up into noise.
+4. **Expand:** the result is raised to the power 1.5, a downward expander (the opposite of a compressor): small bumps shrink, spikes stand out.
+
+The loudness meter is already on a decibel (log) scale, the scale Premiere Pro's "Logarithmic Waveform Scaling" timeline option switches to. Steps 1–4 run once when the meter's points arrive, off the UI thread: 69–81 ms for an hour of audio on the desktop JVM, a few ms for a typical clip; drawing costs the same as the area look. `ModelTest` checks it on a synthetic quiet room then busy street: the background is ground in both, and the room's events are as tall as the street's.
+
+## Compress: shrink a video without a visible loss
+
+One FFmpeg run per video, the whole file, with the phone's own decoder (MediaCodec) feeding the encoder so the CPU is left to x265/x264 (falls back to FFmpeg's decoder if the phone refuses). Every preset:
+- keeps the frames as the camera coded them (`-noautorotate`, rotation stays a flag; the app checks it survived and restores it with a stream copy if not),
+- keeps the phone's own frame timing (`-fps_mode passthrough`), never upscales and fits 4K into 1080p,
+- **copies the AAC soundtrack untouched** (`-c:a copy`: no second generation of loss, no time; other audio becomes AAC 192k),
+- keeps the file's tags (`-map_metadata 0`: date, location) and writes the index first (`+faststart`),
+- keeps HDR (PQ/HLG) video 10-bit; 8-bit presets are disabled for it and say why.
+
+Presets, most useful first. Size is the share of the original's bytes; SSIM is luma SSIM against the original, frame for frame (1 = identical; above ~0.98 is generally invisible on a phone); speed is desktop FFmpeg on 4 Xeon cores, 1080p:
+
+| Preset | FFmpeg video options | Size | SSIM | Speed | Pros | Cons |
+|---|---|---|---|---|---|---|
+| **HEVC balanced** (recommended) | `libx265 -preset fast -crf 24` Main, `hvc1` | 16–24% | 0.980–0.982 | 16–20 fps | 4–6× smaller, looks identical at phone size | software: minutes for long videos on the phone |
+| **HEVC hardware** | `hevc_mediacodec -bitrate_mode vbr -b:v 7M` (10.5M above 30 fps), 1 s GOP | ~50% | phone only | phone only | many times faster, cool, low battery | bigger; quality depends on the chip |
+| **Low light (HEVC 10-bit)** | `libx265 -preset fast -crf 24` Main 10, `aq-mode=3` | 18–25% | 0.980–0.982 | 13–16 fps | no banding in dark gradients (10-bit + x265's dark-scene AQ) | ~30% slower; old TVs may not play Main 10 |
+| **HEVC smaller** | `libx265 -preset fast -crf 26` | 11–17% | 0.975–0.979 | 20–23 fps | 6–9× smaller | zoomed 2×, foliage is a little softer |
+| **H.264 quick** | `libx264 -preset veryfast -crf 21` High | 33–36% | 0.979–0.983 | 50–60 fps | fastest software, plays anywhere | biggest of the software presets but YouTube |
+| **YouTube 1080p (H.264)** | `libx264 -preset medium -crf 20 -maxrate 8M -bufsize 16M -bf 2 -g <½ s>` | 50–66% | 0.980–0.984 | 21–26 fps | YouTube's recommended upload settings | saves the least |
+
+How they were chosen (three S25 FE clips: night indoor portrait with motion, morning portrait, morning landscape; 1080p HEVC ~14 Mbit/s, 4–5 s): about 30 encoder settings measured for size, speed, SSIM and PSNR, then single frames compared side by side at 1:1 and 2× (flat wall for banding, roof grille for edges, bare trees for fine detail). x265 `medium` gave the same size as `fast` for more time; `veryfast` was up to 1.5× faster but 15–20% bigger; `ultrafast` and CRF 28 lost visible detail in foliage at 2×, so neither is offered. A 720p preset was left out (a visible loss on a 1080p phone screen). The phone's FFmpeg has libx264, libx265 and MediaCodec H.264/HEVC encoders, but no AV1 or Opus encoder, so those aren't options. GPU: FFmpeg on Android has no GPU filters or encoders; the phone's video encoder and decoder blocks (MediaCodec) are what the hardware preset and the decoding use, and x265/x264 run their ARM NEON code on every core.
 
 ## Settings: Timeline, Storage and About
 
@@ -47,11 +81,11 @@ Every visit also writes the full breakdown to the log (`storage: ...` lines).
 ## Logs
 
 Everything goes to Logcat, which an app can read for itself with `logcat -d -v threadtime` (millisecond timestamp, process and thread on every line):
-- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results and how long each took; first frame on screen (ms since open); every zoom, scrub (frames covered, time, seeks), IN/OUT mark and selection; each thumbnail batch (frames, size, time to first and last frame, hardware or software); each export attempt with its timing and result, and the copy to Downloads.
+- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results and how long each took; first frame on screen (ms since open); every zoom, scrub (frames covered, time, seeks), IN/OUT mark and selection; each thumbnail batch (frames, size, time to first and last frame, hardware or software); each export attempt with its timing and result, and the copy to Downloads; the audio lane's meter (`lane loudness: N points in … ms, events in … ms`); each compression (preset, source, decoder used, `saved …: A -> B bytes (N%) after … ms`, FFmpeg's last frame, fps and speed, or CANCELLED / FAILED).
 - Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration. Every run has `-benchmark`, so FFmpeg also reports its own user/system/real time and peak memory.
 - Tag `EventLogger`: Media3's player log (decoder chosen, video size, dropped frames), off while scrubbing so it doesn't flood.
 
-- `frames [...]` lines (AndroidX JankStats): for each scrub, wheel turn, playback, export and tab, the frame count, janky frames, and median / 95th percentile / worst frame time. Plus `startup: first frame drawn N ms after process start`.
+- `frames [...]` lines (AndroidX JankStats): for each scrub, wheel turn, playback, export, compression and tab, the frame count, janky frames, and median / 95th percentile / worst frame time. Plus `startup: first frame drawn N ms after process start`.
 
 The Logs tab copies all of that, plus any crash, or saves it as a new file.
 
@@ -66,8 +100,9 @@ The Logs tab copies all of that, plus any crash, or saves it as a new file.
 The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, frame timing, FFmpeg commands), `Timeline` (zoom levels, scrub geometry) and `Session` (marks, clips, selection order). FFmpeg sits behind the small `Engine` interface: FFmpegKit on the phone, a desktop FFmpeg 9.1 binary in tests. The desktop engine hands out **single-use** input URLs, as FFmpegKit's `saf:` URLs are, so reusing one fails a test. That makes every feature testable on a computer:
 
 - `ModelTest`: waveform peaks exact at every span, strip time matching frame times and time ↔ strip position round-trips at every zoom level, FFmpeg's loudness output parsed, frame mapping, strip position round-trips at every zoom level, marks starting exactly at the playhead, IN/OUT and selection numbering.
+- `CompressTest`: runs every software preset's own command line on the camera clip (in parallel) and checks every output frame against the source in order, the phone's frame timing, the rotation flag, codec / 10-bit / `hvc1`, the AAC soundtrack copied bit for bit, `+faststart`, a smaller file and SSIM above 0.975. FFmpeg's own progress reports must only go forward and end at the last frame. Plus the hardware preset's command line and HDR handling.
 - `ExportTest`: runs the app's own command lines on a real camera clip. It identifies **every output frame** against the source (13 single-frame to full-clip cuts, plus a 4-clip join in pick order) and checks for no gaps, A/V lengths, rotation, H.264 High / AAC 384k / faststart. Thumbnail windows streamed through memory must be byte-identical to the same frames from a whole-clip run, and upright. The waveform must cover the clip, be silent before the camera's audio starts (59 ms in) and loud after it; the loudness meter must give a point every 100 ms whose loudest moment lines up with the loudest peak; the (i) details must list codec, size, frame rate and rotation.
-- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, turns the zoom wheel detent by detent, marks, multi-selects (chips must turn green), exports, checks the exported frames, plays an export in the Viewing room, copies and saves logs in the Logs tab, returns to the source at the same frame, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all three looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
+- `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, turns the zoom wheel detent by detent, marks, multi-selects (chips must turn green), exports, checks the exported frames, plays an export in the Viewing room, copies and saves logs in the Logs tab, returns to the source at the same frame, starts HEVC balanced in the Compress tab, waits for FFmpeg's own progress line, cancels it (nothing saved), compresses with H.264 quick and checks the file's name, frames and size, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all four looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
 FFMPEG_DIR=/path/to/ffmpeg-9.1/bin CROPS_TEST_VIDEO=/path/to/camera-clip.mp4 ./gradlew testDebugUnitTest
@@ -79,11 +114,11 @@ Without those two variables, the FFmpeg-backed tests are skipped. Not covered of
 
 ## Performance
 
-`tools/profile.py` replays the exact FFmpeg command lines the tests ran (`ExportTest` saves them to `app/build/ffmpeg-commands.jsonl`): `hyperfine` for wall time, `perf` for CPU time per FFmpeg thread.
+`tools/profile.py` replays the exact FFmpeg command lines the tests ran (`ExportTest` saves them to `app/build/ffmpeg-commands.jsonl`, `CompressTest` to `app/build/ffmpeg-commands-compress.jsonl`): `hyperfine` for wall time, `perf` for CPU time per FFmpeg thread.
 
 ```
-FFMPEG_DIR=... CROPS_TEST_VIDEO=... ./gradlew testDebugUnitTest --tests dev.crops.ExportTest
-FFMPEG_DIR=... CROPS_TEST_VIDEO=... python3 tools/profile.py
+FFMPEG_DIR=... CROPS_TEST_VIDEO=... ./gradlew testDebugUnitTest --tests dev.crops.ExportTest --tests dev.crops.CompressTest
+FFMPEG_DIR=... CROPS_TEST_VIDEO=... python3 tools/profile.py            # or: python3 tools/profile.py compress:hevc
 ```
 
 Desktop software decode/encode, 4.7 s 1080p HEVC camera clip, 4-core Xeon:
@@ -123,7 +158,8 @@ The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte
 | Frame-by-frame scrubbing | Media3 `ExoPlayer.setScrubbingModeEnabled` |
 | Pinch zoom | `ScaleGestureDetector` |
 | Zoom wheel | RecyclerView ruler + `LinearSnapHelper` + system haptic ticks + fading edges (no maintained library exists) |
-| Audio lane | Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
+| Compress | FFmpeg `libx265` / `libx264` / `hevc_mediacodec`, FFmpegKit's statistics callback for progress, `FFmpegKit.cancel()`, the same MediaStore insert as exports; cards are Material `MaterialCardView`s in a RecyclerView |
+| Audio lane | Events: the area's loudness points, with a rolling-percentile baseline, gate, percentile normalisation and expansion (`Events` in `Wave.kt`). Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
 | File info (i) | `ffprobe -show_format -show_streams -of json` + `MaterialAlertDialogBuilder` |
 | Clips, selection, buttons, progress | Material 3 `Chip`/`ChipGroup`, `MaterialButton`, `LinearProgressIndicator` |
 
