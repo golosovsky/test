@@ -772,7 +772,7 @@ class MainActivity : AppCompatActivity() {
         val text = runCatching(read).onFailure { Log.e(TAG, "read log $name", it) }.getOrNull() ?: return@thread
         runOnUiThread {
             val cut = Library.copy(this, name, text)
-            Log.i(TAG, "logs: copied $name, ${text.length} characters" + if (cut > 0) ", first $cut cut" else "")
+            Log.i(TAG, "logs: copied $name, ${text.length} characters" + if (cut > 0) ", $cut left out" else "")
             status.text = getString(R.string.copied, name, android.text.format.Formatter.formatShortFileSize(this, text.length.toLong()))
         }
     }

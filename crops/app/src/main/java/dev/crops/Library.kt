@@ -61,10 +61,17 @@ object Library {
     /** Android's clipboard travels over Binder (~1 MB); keep the newest part of a longer log. */
     const val CLIP_MAX = 400_000
 
-    /** Copy [text] to the clipboard; returns how many characters were cut from the start. */
+    /** Lines worth keeping when a log is too long: the app's, both players', FFmpeg's, and any error. */
+    private val OURS = Regex("""^\S+ \S+ +\d+ +\d+ (?:[EF] .*|[VDIW] (?:crops|EventLogger|StudioEvents|ffmpeg-kit|AndroidRuntime) *:.*)$""")
+
+    /**
+     * Copy [text] to the clipboard; returns how many characters were left out. A log that doesn't fit loses Android's
+     * own chatter first (one play writes a megabyte of codec lines), and only then its oldest lines.
+     */
     fun copy(context: Context, label: String, text: String): Int {
-        val cut = (text.length - CLIP_MAX).coerceAtLeast(0)
-        val clip = if (cut == 0) text else "[… first $cut characters cut; the full log is in the saved file]\n" + text.takeLast(CLIP_MAX)
+        val kept = if (text.length <= CLIP_MAX) text else text.lineSequence().filter { OURS.matches(it) }.joinToString("\n").ifEmpty { text }
+        val cut = text.length - minOf(kept.length, CLIP_MAX)
+        val clip = if (cut == 0) text else "[… $cut characters left out, mostly Android's own lines; the full log is in the saved file]\n" + kept.takeLast(CLIP_MAX)
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, clip))
         return cut
     }
