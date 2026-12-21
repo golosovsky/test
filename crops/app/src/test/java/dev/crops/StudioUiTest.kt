@@ -245,6 +245,34 @@ class StudioUiTest {
         assertEquals(edits, a.studio!!.blocks.dropLast(1)); assertEquals(3, a.studio!!.blocks.last().id)
     }
 
+    /** The button makes the file the timeline shows, trim mode aside, and it turns up in Artifacts and opens like any video. */
+    @Test fun exportSavesTheTimelineAsANewVideo() = launch { a ->
+        val s = twoClips(a); val t = a.studioTimeline
+        val button = a.findViewById<View>(R.id.studio_export)
+        doubleTap(a, t.xOf(500_000), rowY(a, 1)); assertEquals("not while trimming", View.GONE, button.visibility)
+        a.findViewById<View>(R.id.studio_discard).performClick(); later(); assertEquals(View.VISIBLE, button.visibility)
+        val length = s.length; val shots = s.shots()
+        settle(); button.performClick(); idle()
+        assertTrue(a.exporting && !button.isEnabled); assertTrue(status(a), status(a).contains("_studio_"))
+        shot(a, "21_studio_exporting")
+        s.move(2, 1_000_000) // edits made meanwhile are not in the file
+        waitUntil { !a.exporting }; idle()
+        assertTrue(status(a), status(a).contains("Download/crops/studio/")); assertTrue(button.isEnabled)
+        val file = FakeMediaStore.files.getValue(a.lastExport ?: error("export failed"))
+        assertTrue(file.path, file.parent!!.endsWith("Download/crops/studio"))
+        val e = Engine.instance as DesktopEngine
+        val made = Export.parseProbe(e.ffprobe(Export.probeStreamsArgs(file.path)), e.ffprobe(Export.probeFramesArgs(file.path)))!!
+        assertEquals(shots.sumOf { it.frames!!.count() }, made.pts.size); assertEquals(length / 1e6, Taken.durationUs(made.pts) / 1e6, 0.034)
+        assertEquals("knows its source frames", Origin.STUDIO to shots.map { it.frames }, made.origin!!.kind to made.origin!!.clips)
+        assertEquals(a.probe!!.creationUs, made.creationUs)
+
+        a.findViewById<View>(R.id.tab_artifacts).performClick(); idle(); settle(); shot(a, "22_studio_artifact")
+        val row = a.rows.rows.indexOfFirst { it.title == "Studio (1) · Download/crops/studio" }
+        assertTrue(row >= 0); assertEquals(file.name, a.rows.rows[row + 1].title)
+        a.rows.rows[row + 1].onClick!!(); waitUntil { a.uri == a.lastExport && a.probe != null }
+        assertEquals(made.pts.size, a.probe!!.pts.size)
+    }
+
     @Test fun doubleTapTrimsPictureAndSoundSeparately() = launch { a ->
         val s = twoClips(a); val t = a.studioTimeline
         val buttons = a.findViewById<View>(R.id.studio_trim); val view = a.findViewById<androidx.media3.ui.PlayerView>(R.id.player)

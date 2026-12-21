@@ -67,7 +67,7 @@ class MainActivity : AppCompatActivity() {
     internal lateinit var tabs: BottomNavigationView
     private lateinit var editor: View
     internal lateinit var library: RecyclerView
-    private val rows = Library.Adapter()
+    internal val rows = Library.Adapter()
     internal lateinit var compressList: RecyclerView
     internal val presets = CompressList({ compress(it) }, { cancelCompress() })
     private lateinit var frameLog: FrameLog
@@ -604,6 +604,7 @@ class MainActivity : AppCompatActivity() {
         val selected = session.selection.size
         exportButton.isEnabled = selected > 0 && !exporting && compressing == null
         exportButton.text = if (selected > 1) getString(R.string.export_n, selected) else getString(R.string.export)
+        studioExport.isEnabled = !exporting && compressing == null
         if (tab == R.id.tab_studio) { // the same editor, but its clips go to the timeline instead of a file
             exportButton.isEnabled = session.clips.isNotEmpty()
             exportButton.text = if (session.clips.isEmpty()) getString(R.string.next) else getString(R.string.next_n, studioClips().size)
@@ -636,11 +637,39 @@ class MainActivity : AppCompatActivity() {
         val p = probe ?: return
         val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
         val name = Export.fileName(baseName, stamp(), chosen.map { it.id })
-        problem = null
         Log.i(TAG, "export ${chosen.joinToString { "#${it.id} f${it.a}..f${it.b}" }} as $name")
-        val totalMs = chosen.sumOf { Export.window(p.pts, it.a, it.b).second / 1000 }.coerceAtLeast(1)
+        val clips = chosen.map { it.frames }
+        // When it was filmed (one clip: the original's time + where the clip starts) and what it was cut from.
+        val taken = Taken.ofExport(p, clips)
+        runExport("crops", name, if (chosen.size > 1) "join ${chosen.size}" else "1 clip", clips.sumOf { Export.window(p.pts, it.first, it.last).second / 1000 }, taken) { hw, scratch ->
+            Export.exportJob({ engine.input(this, src) }, p, clips, hw, scratch, Export.metadataArgs(taken, Origin.of(Origin.EXPORT, src.toString(), fullPath(src), p, clips)))
+        }
+    }
+
+    /** Studio's timeline, as it is now, into one new video in Download/crops/studio. Editing can go on meanwhile. */
+    internal fun exportStudio() {
+        val src = uri ?: return
+        val p = probe ?: return
+        val now = studio?.takeIf { it.blocks.isNotEmpty() && it.length > 0 }?.snapshot() ?: return
+        studioPlayer?.exo?.pause() // the phone's decoders are for the export
+        val name = Export.studioName(baseName, stamp())
+        val shots = now.shots()
+        Log.i(TAG, "studio export: ${now.length / 1000} ms, ${shots.size} shots as $name: " +
+            shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
+        // With no black in it, every frame is one of the source's: dates and snapshots can then go back to the original.
+        val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
+        val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
+        val meta = Export.metadataArgs(taken, clips?.let { Origin.of(Origin.STUDIO, src.toString(), fullPath(src), p, it) })
+        runExport(STUDIO_FOLDER, name, "studio, ${shots.size} shots", now.length / 1000, taken) { hw, scratch -> now.exportJob({ engine.input(this, src) }, p, hw, scratch, meta) }
+    }
+
+    /** Run a [job] (for hardware or not, in a scratch folder) and save its result as [name] in Download/[folder]. */
+    private fun runExport(folder: String, name: String, what: String, ms: Long, taken: Long?, job: (Boolean, String) -> Export.Job) {
+        if (exporting || compressing != null) return
+        val totalMs = ms.coerceAtLeast(1)
+        problem = null
         exporting = true
-        frameLog.set("export", if (chosen.size > 1) "join ${chosen.size}" else "1 clip")
+        frameLog.set("export", what)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         progress.visibility = View.VISIBLE
         progress.setProgressCompat(0, false)
@@ -648,26 +677,28 @@ class MainActivity : AppCompatActivity() {
         refresh()
         thread(name = "export") {
             val started = System.currentTimeMillis()
-            val onProgress = { ms: Long -> runOnUiThread { progress.setProgressCompat((ms * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
             // FFmpeg only writes into the app's private cache; the result is then saved as a new download.
             val scratch = File(cacheDir, "export").apply { deleteRecursively(); mkdirs() }
-            // When it was filmed (one clip: the original's time + where the clip starts) and what it was cut from.
-            val clips = chosen.map { it.frames }
-            val taken = Taken.ofExport(p, clips)
-            val meta = Export.metadataArgs(taken, Origin.of(Origin.EXPORT, src.toString(), fullPath(src), p, clips))
             Log.i(TAG, "export: creation time ${taken?.let(Taken::iso) ?: "unknown (the source has none)"}")
             val saved = runCatching {
                 // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
                 val result = listOf(true, false).firstNotNullOfOrNull { hw ->
                     Log.i(TAG, "export: trying ${if (hw) "MediaCodec hardware" else "libx264 software"}")
-                    val job = Export.exportJob({ engine.input(this, src) }, p, chosen.map { it.frames }, hw, scratch.path, meta)
-                    File(job.result).takeIf { job.commands.all { c -> engine.ffmpeg(c, onProgress) } }
+                    val j = job(hw, scratch.path)
+                    j.texts.forEach { (path, text) -> File(path).writeText(text) }
+                    File(j.result).takeIf {
+                        j.commands.indices.all { i ->
+                            timed("export: run ${i + 1} of ${j.commands.size}") {
+                                engine.ffmpeg(j.commands[i]) { at -> runOnUiThread { progress.setProgressCompat(((j.startsMs[i] + at) * 100 / totalMs).toInt().coerceIn(0, 100), true) } }
+                            }
+                        }
+                    }
                 }
-                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/crops") { saveToDownloads("crops", name, "video/mp4", taken) { java.nio.file.Files.copy(r.toPath(), it) } } }
+                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/$folder") { saveToDownloads(folder, name, "video/mp4", taken) { java.nio.file.Files.copy(r.toPath(), it) } } }
             }.onFailure { Log.e(TAG, "export", it) }.getOrNull()
             scratch.deleteRecursively()
             val secs = (System.currentTimeMillis() - started) / 1000.0
-            Log.i(TAG, "export ${if (saved != null) "saved $saved" else "FAILED"} after $secs s")
+            Log.i(TAG, "export ${if (saved != null) "saved $saved" else "FAILED"} after $secs s, %.1fx real time".format(Locale.US, totalMs / 1000.0 / secs.coerceAtLeast(0.001)))
             runOnUiThread {
                 exporting = false
                 frameLog.clear("export"); frameLog.flush()
@@ -675,9 +706,10 @@ class MainActivity : AppCompatActivity() {
                 window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                 progress.visibility = View.GONE
                 refresh()
-                val msg = if (saved != null) getString(R.string.saved, "Download/crops/${displayName(saved)}", secs) else getString(R.string.failed)
+                showStudioPosition()
+                val msg = if (saved != null) getString(R.string.saved, "Download/$folder/${displayName(saved)}", secs) else getString(R.string.failed)
                 problem = msg.takeIf { saved == null }
-                if (tab == R.id.tab_crops) status.text = msg
+                if (tab == R.id.tab_crops || tab == R.id.tab_studio) status.text = msg
                 Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
                 if (saved != null) newArtifact()
             }
@@ -742,13 +774,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Artifacts: everything Crops made, newest first in three sections: crops (exports, Download/crops), compressed
+     * Artifacts: everything Crops made, newest first in sections: crops (exports, Download/crops), Studio videos, compressed
      * videos and snapshots (big thumbnails). Tapping a video makes it THE video the app works on; snapshots are images,
      * so they are only shown.
      */
     internal fun showArtifacts() {
         fun list(folder: String) = runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList())
         val crops = list("crops")
+        val studios = list(STUDIO_FOLDER)
         val compressed = list(Compress.FOLDER)
         val snapshots = list(SNAPSHOTS)
         fun videos(title: String, files: List<Library.Item>, empty: String, emptyDetails: String) =
@@ -756,13 +789,14 @@ class MainActivity : AppCompatActivity() {
                 files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
                     .ifEmpty { listOf(Library.Row(empty, emptyDetails)) }
         rows.rows = videos(getString(R.string.crops_section, crops.size), crops, getString(R.string.no_exports), getString(R.string.no_exports_details)) +
+            (if (studios.isEmpty()) emptyList() else videos(getString(R.string.studio_section, studios.size), studios, "", "")) +
             videos(getString(R.string.compressed_section, compressed.size), compressed, getString(R.string.no_compressed), getString(R.string.no_compressed_artifacts)) +
             listOf(Library.Row(getString(R.string.snapshots_section, snapshots.size), "", header = true)) +
             snapshots.map { f -> Library.Row(f.name, Library.details(this, f), image = f.uri, key = f.uri) }
                 .ifEmpty { listOf(Library.Row(getString(R.string.no_snapshots), getString(R.string.no_snapshots_details))) }
         rows.active = uri // the video the app is working on stays highlighted
         status.text = getString(R.string.artifacts_hint)
-        Log.i(TAG, "artifacts: ${crops.size} crops, ${compressed.size} compressed, ${snapshots.size} snapshots")
+        Log.i(TAG, "artifacts: ${crops.size} crops, ${studios.size} from Studio, ${compressed.size} compressed, ${snapshots.size} snapshots")
     }
 
     /** Work on an artifact: the whole app switches to it (Crops tab, new strip, its own marks), like opening it. */
@@ -895,6 +929,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playButton: MaterialButton
     internal lateinit var studioTimeline: StudioTimeline
     internal lateinit var studioWheel: ZoomWheel
+    private val studioExport by lazy { findViewById<View>(R.id.studio_export) }
     /** Studio's second step (the timeline) rather than its first (picking clips). */
     internal var arranging = false
         private set
@@ -923,12 +958,14 @@ class MainActivity : AppCompatActivity() {
         })
         studioWheel = ZoomWheel(findViewById(R.id.studio_zoom), Timeline.LEVELS.size) { zoomStudio(it) }
         playButton.setOnClickListener { playStudio() }
+        studioExport.setOnClickListener { exportStudio() }
         studioTimeline.onPinch = { factor -> pinchZoom(studioZoom, factor).let { zoomStudio(it); studioWheel.follow(it) } }
         studioTimeline.onEdited = ::studioEdited
         studioTimeline.onHandle = ::showSource
         studioTimeline.onPickUp = { studioPlayer?.exo?.pause() }
         studioTimeline.onTrimming = { on ->
             findViewById<View>(R.id.studio_trim).visibility = if (on) View.VISIBLE else View.GONE
+            studioExport.visibility = if (on) View.GONE else View.VISIBLE
             backDiscards.isEnabled = on
         }
         findViewById<View>(R.id.studio_apply).setOnClickListener { studioTimeline.endTrim(true) }
@@ -1122,7 +1159,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun showStudioPosition() {
         val s = studio ?: return
-        if (tab != R.id.tab_studio || !arranging) return
+        if (tab != R.id.tab_studio || !arranging || (exporting && !studioScrubbing && studioPlayer?.exo?.isPlaying != true)) return // an export's name stays until something moves
         val at = studioTimeline.position
         val b = s.runs().getOrNull(s.runIndexAt(at))?.block
         status.text = getString(R.string.studio_position, fmt(at / 1000), fmt(s.length / 1000), b?.let { "#${it.id} f${s.frameAt(at)!!.first}" } ?: getString(R.string.studio_black)) +
@@ -1430,6 +1467,7 @@ class MainActivity : AppCompatActivity() {
 const val LANE_KEY = "audio_lane"
 /** Snapshots' folder under Download. */
 const val SNAPSHOTS = "crops/snapshots"
+const val STUDIO_FOLDER = "crops/studio"
 const val LANE_LINE = "line"
 const val LANE_AREA = "area"
 const val LANE_BARS = "bars"

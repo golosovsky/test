@@ -51,6 +51,7 @@
     <string name="tab_artifacts">Artifacts</string>
     <string name="tab_logs">Logs</string>
     <string name="crops_section">Crops (%d) · Download/crops</string>
+    <string name="studio_section">Studio (%d) · Download/crops/studio</string>
     <string name="compressed_section">Compressed (%d) · Download/crops/compressed</string>
     <string name="snapshots_section">Snapshots (%d) · Download/crops/snapshots</string>
     <string name="no_exports">No crops yet</string>

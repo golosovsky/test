@@ -49,6 +49,9 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         runCache = null
     }
 
+    /** The timeline as it is now, untouched by later edits. */
+    fun snapshot() = Studio(pts, emptyList()).also { it.blocks = blocks }
+
     /** Go back to earlier [blocks] (Discard). */
     fun restore(to: List<Block>) { blocks = to; runCache = null }
 

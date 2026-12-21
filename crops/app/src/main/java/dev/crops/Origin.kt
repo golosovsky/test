@@ -44,6 +44,7 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
     companion object {
         const val EXPORT = "export"
         const val COMPRESS = "compress"
+        const val STUDIO = "studio"
 
         fun of(kind: String, sourceUri: String, path: String?, probe: Export.Probe, clips: List<IntRange>): Origin {
             // Chained artifacts: the first frame's true time already accounts for every step before.

@@ -276,6 +276,14 @@
                     android:contentDescription="@string/zoom"
                     android:scrollbars="none" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/studio_export"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:paddingHorizontal="16dp"
+                    android:text="@string/export" />
+
                 <LinearLayout
                     android:id="@+id/studio_trim"
                     android:layout_width="wrap_content"
