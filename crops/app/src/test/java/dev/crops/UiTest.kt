@@ -56,8 +56,19 @@ class UiTest {
         var settings: Intent? = null
         ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
             waitUntil { a.probe != null }
+            assertEquals("pencil line by default", LANE_LINE, a.laneStyle())
             waitUntil { a.wave != null } // the audio lane under the thumbnails
             settle(a); shot(a, "01_opened")
+            assertLanePinned(a)
+
+            // Settings › Timeline › Audio lane = Loudness area: FFmpeg's EBU R128 meter, loaded on return.
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, LANE_AREA).commit()
+            a.applyLaneStyle()
+            waitUntil { a.loudness != null }
+            settle(a); shot(a, "01b_lane_area")
+            assertLanePinned(a)
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, LANE_LINE).commit()
+            a.applyLaneStyle(); settle(a)
             assertAllTilesExact(a)
             assertEquals(0, a.currentFrame())
 
@@ -67,6 +78,7 @@ class UiTest {
             assertEquals(a.timeline.level, a.wheel.level)
             settle(a); assertAllTilesExact(a)
             settle(a); shot(a, "02_frame_zoom")
+            assertLanePinned(a)
 
             // Scratch forward ~30 frames by dragging the strip left, like Gallery.
             val tile = a.resources.getDimensionPixelSize(R.dimen.tile_width)
@@ -249,6 +261,25 @@ class UiTest {
         v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_MOVE, x0 + dx, y, 0))
         v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_UP, x0 + dx, y, 0))
         idle()
+    }
+
+    /**
+     * The audio lane is pinned to the video's time: scrolled a few pixels, every moment it draws keeps
+     * its height (it only slides). Bars sampled at fixed screen columns failed this and jiggled.
+     */
+    private fun assertLanePinned(a: MainActivity) {
+        a.strip.drawToBitmap()
+        val before = a.lane.drawn.toMap()
+        assertTrue("lane drawn (${before.size} points)", before.size > 20)
+        for (dx in listOf(7, 13, -5)) {
+            a.strip.scrollBy(dx, 0); a.strip.drawToBitmap()
+            val after = a.lane.drawn.toMap()
+            val common = before.keys.intersect(after.keys)
+            assertTrue("scrolled $dx px: ${common.size} moments drawn both times", common.size > before.size / 2)
+            common.forEach { ms -> assertTrue("y at $ms ms moved: ${before[ms]} -> ${after[ms]}", kotlin.math.abs(before.getValue(ms) - after.getValue(ms)) < 0.01f) }
+        }
+        a.strip.scrollBy(-15, 0); idle()
+        println("lane ${a.laneStyle()}: ${before.size} points pinned at ${a.timeline.levelLabel()} per tile")
     }
 
     private fun shot(a: android.app.Activity, name: String) {

@@ -86,6 +86,8 @@ class MainActivity : AppCompatActivity() {
     internal var timeline = Timeline(LongArray(0))
     internal var thumbs: Thumbs? = null
     internal var wave: Wave? = null
+    internal var loudness: Loudness? = null
+    internal val lane by lazy { AudioLane() } // needs resources, so not before onCreate
     internal var lastInfo: String? = null
     internal var session = Session()
     internal var exporting = false
@@ -166,6 +168,11 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
+    override fun onResume() {
+        super.onResume()
+        applyLaneStyle() // the lane's look may have changed in Settings
+    }
+
     override fun onPause() {
         frameLog.flush() // frame timing so far, in case the app isn't coming back
         super.onPause()
@@ -181,7 +188,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun open(u: Uri) {
         uri = u
-        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null
+        probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null; loudness = null
         baseName = contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         }?.substringBeforeLast('.') // MediaStore makes the final name file-system safe
@@ -210,7 +217,7 @@ class MainActivity : AppCompatActivity() {
                 strip.adapter?.notifyDataSetChanged()
                 refresh()
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
-                if (p?.hasAudio == true) loadWave(u)
+                applyLaneStyle()
             }
         }
     }
@@ -221,7 +228,7 @@ class MainActivity : AppCompatActivity() {
         strip.layoutManager = LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false)
         strip.adapter = TileAdapter()
         strip.itemAnimator = null // tiles are rebound as exact frames arrive; no cross-fades
-        strip.addItemDecoration(Waveform()) // under the marks
+        strip.addItemDecoration(lane) // under the marks
         strip.addItemDecoration(Marks())
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
@@ -320,56 +327,113 @@ class MainActivity : AppCompatActivity() {
         refresh()
     }
 
-    // ---- audio waveform -------------------------------------------------------------------------
+    // ---- audio lane ---------------------------------------------------------------------------
 
-    /** The audio's envelope, decoded by FFmpeg straight into memory once per video (audio decodes fast). */
-    private fun loadWave(u: Uri) = thread(name = "wave") {
-        val started = now()
-        var w: Wave? = null
-        val ok = engine.stream(Export.waveArgs(engine.input(this, u))) { w = Wave.read(it) }
-        Log.i(TAG, "wave: ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
-        runOnUiThread { if (uri == u && w != null) { wave = w; strip.invalidate() } }
+    /** The audio lane's look, chosen in Settings: [LANE_LINE] (pencil line of peak level) or [LANE_AREA] (loudness area). */
+    internal fun laneStyle() = androidx.preference.PreferenceManager.getDefaultSharedPreferences(this).getString(LANE_KEY, LANE_LINE)!!
+
+    private var laneLoading = mutableSetOf<String>()
+
+    /** Load what the chosen lane needs (once per video, off the UI thread), then redraw the strip. */
+    internal fun applyLaneStyle() {
+        val u = uri ?: return
+        if (probe?.hasAudio != true) return
+        val style = laneStyle()
+        strip.invalidate()
+        if ((style == LANE_LINE && wave != null) || (style == LANE_AREA && loudness != null) || !laneLoading.add(style)) return
+        thread(name = "lane-$style") {
+            val started = now()
+            if (style == LANE_LINE) {
+                // FFmpeg decodes the audio to PCM straight into memory; the peaks of every millisecond are kept.
+                var w: Wave? = null
+                val ok = engine.stream(Export.waveArgs(engine.input(this, u))) { w = Wave.read(it) }
+                Log.i(TAG, "lane line: ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+                runOnUiThread { laneLoading.remove(style); if (uri == u && w != null) { wave = w; strip.invalidate() } }
+            } else {
+                // FFmpeg's EBU R128 meter: momentary loudness every 100 ms, as text through memory.
+                var l: Loudness? = null
+                val ok = engine.stream(Export.loudnessArgs(engine.input(this, u))) { l = Loudness.parse(it.bufferedReader().readText()) }
+                Log.i(TAG, "lane area: ${l?.ms?.size ?: 0} loudness points in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+                runOnUiThread { laneLoading.remove(style); if (uri == u && l != null) { loudness = l; strip.invalidate() } }
+            }
+        }
     }
 
     /**
-     * The waveform across the bottom of the strip, like an editor's audio lane. Each pixel column shows
-     * the loudest moment in the stretch of video it covers, so it follows every zoom level and scroll.
+     * The audio lane along the bottom of the strip: a pencil line of peak level, or a filled loudness
+     * area. Every point is pinned to a moment of the video (a fixed time grid per zoom level, or the
+     * meter's own 100 ms points), and only its x moves while scrolling, so the line slides with the
+     * thumbnails without changing shape.
      */
-    private inner class Waveform : RecyclerView.ItemDecoration() {
-        private val paint = android.graphics.Paint().apply {
-            color = 0xF0FFFFFF.toInt(); strokeWidth = resources.displayMetrics.density * 1.5f
+    internal inner class AudioLane : RecyclerView.ItemDecoration() {
+        private val d = resources.displayMetrics.density
+        private val line = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.STROKE; strokeWidth = 2 * d; color = 0xFFFFFFFF.toInt()
+            strokeJoin = android.graphics.Paint.Join.ROUND; strokeCap = android.graphics.Paint.Cap.ROUND
+            pathEffect = android.graphics.CornerPathEffect(6 * d) // pencil-smooth corners
         }
-        private val scrim = android.graphics.Paint().apply { color = 0x99000000.toInt() }
-        private var lines = FloatArray(0)
+        private val areaLine = android.graphics.Paint(line).apply { strokeWidth = 1.5f * d; color = AMBER }
+        private val areaFill = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            style = android.graphics.Paint.Style.FILL; color = (AMBER and 0x00FFFFFF) or 0x70000000
+            pathEffect = android.graphics.CornerPathEffect(6 * d)
+        }
+        private val scrim = android.graphics.Paint().apply { color = 0x5A000000 }
+        private val path = android.graphics.Path()
+        private val fill = android.graphics.Path()
+        /** The last drawing as (video ms, y) pairs, so tests can check it is pinned to time. */
+        internal val drawn = ArrayList<Pair<Double, Float>>()
 
         override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
-            val w = wave ?: return
+            drawn.clear()
             val ref = rv.getChildAt(0) ?: return
             val refTile = rv.getChildAdapterPosition(ref).takeIf { it >= 0 } ?: return
-            val step = paint.strokeWidth * 2
-            // Its own lane along the bottom of the strip, darkened so it reads over any picture.
-            val top = rv.height * 0.62f; val bottom = rv.height * 0.86f
-            val mid = (top + bottom) / 2; val half = (bottom - top) / 2
-            val first = rv.getChildAt(0)!!; val lastChild = rv.getChildAt(rv.childCount - 1)!!
-            c.drawRect(first.left.toFloat().coerceAtLeast(0f), top, lastChild.right.toFloat().coerceAtMost(rv.width.toFloat()), bottom, scrim)
-            val cols = (rv.width / step).toInt() + 1
-            if (lines.size < cols * 4) lines = FloatArray(cols * 4)
-            var n = 0
-            fun timeAt(x: Float): Double? {
-                val pos = refTile + (x - ref.left) / ref.width
-                val tile = kotlin.math.floor(pos).toInt()
-                return if (tile < 0 || tile >= timeline.tileCount) null else timeline.msAt(tile, pos - tile)
+            if (ref.width == 0 || timeline.tileCount == 0) return
+            val top = rv.height * 0.5f; val bottom = rv.height * 0.8f // above the time labels
+            fun xOf(ms: Double) = (ref.left + (timeline.posAtMs(ms) - refTile) * ref.width).toFloat()
+            fun msAtX(x: Float): Double {
+                val pos = (refTile + (x - ref.left) / ref.width.toDouble()).coerceIn(0.0, timeline.tileCount - 0.001)
+                return timeline.msAt(pos.toInt(), (pos - pos.toInt()).toFloat())
             }
-            var x = 0f
-            while (x < rv.width) {
-                val a = timeAt(x); val b = timeAt(x + step)
-                if (a != null && b != null) {
-                    val h = maxOf(0.5f, w.peak(a, b).toFloat() / w.loudest * half) // dB, relative to the loudest moment
-                    lines[n++] = x; lines[n++] = mid - h; lines[n++] = x; lines[n++] = mid + h
+            val t0 = msAtX(0f); val t1 = msAtX(rv.width.toFloat())
+            val points = ArrayList<Pair<Double, Float>>()
+            val area = laneStyle() == LANE_AREA
+            if (!area) {
+                val w = wave ?: return
+                // A time grid fixed per zoom level (~2 dp apart), so each point always measures the same audio.
+                val msPerTile = if (timeline.perFrame) Export.frameUs(this@MainActivity.pts) / 1000.0 else timeline.stepMs.toDouble()
+                val step = maxOf(1.0, 2 * d * msPerTile / ref.width)
+                val i0 = kotlin.math.floor(t0 / step).toLong() - 4; val i1 = kotlin.math.ceil(t1 / step).toLong() + 4
+                val raw = (i0..i1).map { i -> if (i < 0 || i * step >= w.lengthMs) 0f else w.peak(i * step, (i + 1) * step).toFloat() / w.loudest }
+                for (k in 2 until raw.size - 2) { // a light 5-point average: a pencil line, not a seismograph
+                    val v = (raw[k - 2] + raw[k - 1] + raw[k] + raw[k + 1] + raw[k + 2]) / 5
+                    val ms = (i0 + k) * step + step / 2
+                    if (ms in 0.0..w.lengthMs.toDouble()) points += ms to bottom - v.coerceIn(0f, 1f) * (bottom - top)
                 }
-                x += step
+            } else {
+                val l = loudness ?: return
+                val lo = Loudness.FLOOR
+                var lastX = Float.NEGATIVE_INFINITY
+                for (i in l.ms.indices) {
+                    val ms = l.ms[i]
+                    if (ms < t0 - 400 || ms > t1 + 400) continue
+                    val y = bottom - ((l.lufs[i] - lo) / (l.loudest - lo)).coerceIn(0f, 1f) * (bottom - top)
+                    val x = xOf(ms)
+                    if (x - lastX < 1f && points.isNotEmpty()) { if (y < points.last().second) points[points.size - 1] = points.last().first to y; continue }
+                    points += ms to y; lastX = x
+                }
             }
-            c.drawLines(lines, 0, n, paint)
+            if (points.size < 2) return
+            path.rewind()
+            points.forEachIndexed { k, (ms, y) -> if (k == 0) path.moveTo(xOf(ms), y) else path.lineTo(xOf(ms), y) }
+            if (area) {
+                fill.rewind(); fill.addPath(path)
+                fill.lineTo(xOf(points.last().first), bottom); fill.lineTo(xOf(points.first().first), bottom); fill.close()
+                c.drawPath(fill, areaFill); c.drawPath(path, areaLine)
+            } else {
+                c.drawRect(maxOf(0f, xOf(0.0)), top - 2 * d, minOf(rv.width.toFloat(), xOf(wave!!.lengthMs.toDouble())), bottom + 2 * d, scrim)
+                c.drawPath(path, line)
+            }
+            drawn += points
         }
     }
 
@@ -718,3 +782,9 @@ class MainActivity : AppCompatActivity() {
     /** ① ② ③ … ⑳, then (21) (22) … */
     private fun badge(n: Int) = if (n in 1..20) (0x2460 + n - 1).toChar().toString() else "($n)"
 }
+
+/** Settings key and values for the audio lane's look. */
+const val LANE_KEY = "audio_lane"
+const val LANE_LINE = "line"
+const val LANE_AREA = "area"
+private const val AMBER = 0xFFFFD65A.toInt()
