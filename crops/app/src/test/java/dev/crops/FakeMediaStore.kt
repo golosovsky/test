@@ -27,7 +27,8 @@ class FakeMediaStore : ContentProvider() {
         val pending: MutableSet<Uri> = ConcurrentHashMap.newKeySet()
     }
 
-    override fun onCreate() = true
+    /** A new phone for each test: nothing made yet. */
+    override fun onCreate() = true.also { files.clear(); taken.clear(); pending.clear() }
 
     override fun insert(uri: Uri, values: ContentValues?): Uri {
         val dir = File(root, values!!.getAsString(MediaStore.MediaColumns.RELATIVE_PATH)).apply { mkdirs() }

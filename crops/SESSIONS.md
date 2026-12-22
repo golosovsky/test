@@ -9,7 +9,7 @@ calls whenever the app leaves the screen. After `onStop` Android may end the pro
 (`Sessions.io`), whichever window it comes from.
 
 **Coming back:** if Android itself ended the app, returning to it restores the project by itself (`onSaveInstanceState` keeps its id). Otherwise tap it in
-the Projects tab. If the video can't be opened any more (moved, deleted, or only shared to Crops once), Crops asks for it, and takes it only if it has the same
+the projects, behind the file name. If the video can't be opened any more (moved, deleted, or only shared to Crops once), Crops asks for it, and takes it only if it has the same
 number of frames and the same last frame time.
 
 **Removing:** only the owner does. The file is renamed to `<id>.json.removed`, which Undo reverses, until the next one is removed. A file that can't be read is listed as such and never changed.
@@ -23,14 +23,17 @@ JSON, written and read with Android's `org.json` and replaced whole or not at al
   "crops_session": 1, "id": "20261222-091500-1a2b", "saved": 1798013700000,
   "video": { "uri": "content://…", "name": "20261219_114857.mp4", "path": "/storage/…", "frames": 5743, "lastUs": 192419000 },
   "clips": [ { "id": 1, "from": 27, "to": 155 } ],
-  "picks": [1], "multi": false, "pendingIn": 296, "nextId": 2,
+  "picks": [1], "pendingIn": 296, "nextId": 2,
   "frame": 296, "zoom": 5, "tab": "studio",
-  "studio": { "edited": true, "at": 900000, "zoom": 4.5, "open": true,
+  "studio": { "edited": true, "at": 900000, "layers": true,
     "rows": [ { "id": 1, "from": 27, "to": 155, "soundFrom": 900000, "soundTo": 5201000, "offset": -900000, "seen": true, "heard": true } ] },
   "jobs": [ { "id": "20261222-091702-9f3c", "at": 1798013822000, "clips": [ { "id": 1, "from": 27, "to": 155 } ],
     "stages": [ { "what": "export", "state": "failed", "error": "FFmpeg's last lines" } ] } ]
 }
 ```
+
+`tab` is `studio` while the result is in view, and `edited` says that clips were placed by hand rather than back to back; the names are older than the one screen. `soundFrom` and `soundTo` differ from the picture only in projects of 0.17.0
+and before; they still sound the same.
 
 Frames are numbers in the source, ends included. Times are µs, except `saved` and `at` of a job (ms since 1970). `rows` run from the top; `offset` is where the source's time 0 falls on the timeline.
 

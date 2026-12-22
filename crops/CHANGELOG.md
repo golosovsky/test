@@ -4,6 +4,28 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.18.0] - 2026-12-22
+
+The third step of the redesign: one screen. No tabs, no modes: the video, what was filmed, what will be saved, and a shutter.
+
+### Added
+- **The shutter.** Tap it for a photo, hold it for a clip. Slide up while holding to lock it, scrub to the end, and tap.
+- **The result**, a row under the zoom ring: every clip joins it as you cut. Touch it to see and play what will be saved. Hold a clip and drag it to change the order.
+- **Layers:** the stack button gives each clip a row of its own, to overlap, hide or mute, as Studio did.
+- **Tap a clip** to pick it: grips on the strip trim it, Save saves only that one, and the bin removes it.
+- **Undo**, for every edit.
+- **Save** joins everything in the result; with nothing cut it is Compress. It stops the work while something is being made.
+
+### Changed
+- Black, white and grey, in the Geist typeface. The strip, its sound curve and the zoom ring are as they were.
+- The file name opens the projects, and *Settings* and *Open Video…* with them. Hold it for the video's details. The button at the left holds everything Crops made.
+- A clip is one thing: its picture and sound are moved and trimmed together. Projects with sound trimmed apart keep it and sound the same.
+- Clips of older projects that weren't on Studio's timeline are now at the end of the result, so that none is lost.
+- The log is in Settings.
+
+### Removed
+- The six tabs, IN and OUT, the clip chips and their multi-select, and the trim mode with Apply and Discard.
+
 ## [0.17.0] - 2026-12-22
 
 The second step of the redesign: export and compress are two acts, never one.

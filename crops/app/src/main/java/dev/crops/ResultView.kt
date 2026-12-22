@@ -159,7 +159,7 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
                 flingX = 0
                 fling.fling(0, 0, -vx.toInt(), 0, -FLING_PX, FLING_PX, 0, 0)
             } else if (drag == Drag.ROWS) fling.fling(0, rowScroll, 0, -vy.toInt(), 0, 0, 0, maxRowScroll())
-            postInvalidateOnAnimation()
+            postOnAnimation(glide)
             return true
         }
     }).apply {
@@ -314,13 +314,16 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         return true
     }
 
-    override fun computeScroll() {
-        if (drag == Drag.NONE || !fling.computeScrollOffset()) return
-        if (drag == Drag.SCRUB) {
-            scrubTo(exact + (fling.currX - flingX) / scale); flingX = fling.currX
-            if (exact <= 0.0 || exact >= length) fling.forceFinished(true)
-        } else scrollRows(fling.currY)
-        if (fling.isFinished) endDrag() else postInvalidateOnAnimation()
+    /** After a fling, once per frame until it has run out. Not in computeScroll, which only runs when something is drawn. */
+    private val glide = object : Runnable {
+        override fun run() {
+            if ((drag != Drag.SCRUB && drag != Drag.ROWS) || !fling.computeScrollOffset()) return
+            if (drag == Drag.SCRUB) {
+                scrubTo(exact + (fling.currX - flingX) / scale); flingX = fling.currX
+                if (exact <= 0.0 || exact >= length) fling.forceFinished(true)
+            } else scrollRows(fling.currY)
+            if (fling.isFinished) endDrag() else postOnAnimation(this)
+        }
     }
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) { rowScroll = rowScroll.coerceIn(0, maxRowScroll()) }

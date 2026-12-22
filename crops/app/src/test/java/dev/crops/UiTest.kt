@@ -6,6 +6,7 @@ import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -270,7 +271,9 @@ class UiTest {
     private fun assertSnapshot(png: File, p: Export.Probe, frame: Int) {
         val info = String(ExportTest.engine.run("ffprobe", listOf("-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", png.path))).trim()
         assertEquals("png,1080,1920", info)
-        assertEquals("frame $frame", listOf(frame), ExportTest.identify(ExportTest.gray(png.path), ExportTest.gray(DesktopEngine.video)).first)
+        // Bit for bit: the camera stood still, so neighbours look the same.
+        fun pixels(vararg of: String) = ExportTest.engine.run("ffmpeg", listOf("-v", "error", *of, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"))
+        assertArrayEquals("frame $frame", pixels("-i", DesktopEngine.video, "-vf", "select=eq(n\\,$frame),scale=flags=accurate_rnd+full_chroma_int+full_chroma_inp,format=rgb24"), pixels("-i", png.path))
         // The camera stamps when recording stopped (20:05:49 UTC): it started one duration earlier, 20:05:44.267.
         val taken = p.creationUs!! - (p.pts.last() - p.pts.first() + Export.frameUs(p.pts)) + p.pts[frame]
         val exif = android.media.ExifInterface(png.path)

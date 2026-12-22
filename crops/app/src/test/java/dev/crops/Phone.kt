@@ -41,7 +41,7 @@ class Phone(val a: MainActivity) {
     fun settle() { repeat(15) { idle(); Thread.sleep(20) }; waitUntil(60_000) { a.thumbs?.busy != true } }
 
     /** [step]: also move Android's clock by this many ms per check, for playback. */
-    fun waitUntil(timeoutMs: Long = 60_000, step: Long = 0, cond: () -> Boolean) {
+    fun waitUntil(timeoutMs: Long = 30_000, step: Long = 0, cond: () -> Boolean) {
         val end = System.currentTimeMillis() + timeoutMs
         while (!cond()) {
             check(System.currentTimeMillis() < end) { "timed out" }
@@ -75,8 +75,8 @@ class Phone(val a: MainActivity) {
     /** Drag [v] from its middle, slowly. What Android's touch slop swallows is added, for views that wait for it. */
     fun drag(v: View, dx: Float, dy: Float = 0f) { finger(v, v.width / 2f, v.height / 2f, v.width / 2f + dx, v.height / 2f + dy); idle() }
 
-    /** The strip's white line on frame [f], without a finger. */
-    fun at(f: Int) { a.player.seekTo(Export.ms(a.probe!!.pts, f)); waitUntil { a.currentFrame() == f && a.frameUnderPlayhead() == f } }
+    /** The strip in view, with its white line on frame [f], without a finger. */
+    fun at(f: Int) { a.focus(false); a.player.seekTo(Export.ms(a.probe!!.pts, f)); waitUntil { a.currentFrame() == f && a.frameUnderPlayhead() == f } }
     fun ms(f: Int) = Export.ms(a.probe!!.pts, f)
 
     /** A clip with the shutter: hold at frame [from], slide up to lock, go to [to], tap. */
@@ -131,7 +131,8 @@ class Phone(val a: MainActivity) {
          */
         fun on(a: MainActivity, test: Phone.() -> Unit) {
             frames(true, 16)
-            try { Phone(a).run { test(); pass(64) } } finally { frames(false, 1) }
+            val phone = Phone(a)
+            try { phone.test() } finally { frames(false, 1); phone.pass(64) } // a frame still under way arrives; it would block the next window
         }
         private fun frames(clocked: Boolean, ms: Long) { ShadowChoreographer.setPaused(clocked); ShadowChoreographer.setFrameDelay(Duration.ofMillis(ms)) }
         fun intent(path: String = DesktopEngine.video) = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(path)), context, MainActivity::class.java)

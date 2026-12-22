@@ -1,41 +1,27 @@
-# Studio: plan
+# The result
 
-> **Planned, not built:** the second redesign keeps the picture and sound rules below but drops trimming a clip's sound apart from its
-> picture: [design/2-second-redesign](design/2-second-redesign/README.md#layers-a-clip-is-one-thing).
+What will be saved: the clips cut from one video, in a row, or in layers placed by hand. In the code it is `Studio`, after the tab it lived in until 0.17.0.
+The look and the reasons are in [design/2-second-redesign](design/2-second-redesign/README.md); this page is how it works inside, what was measured, and what was rejected.
 
-Status: **all four steps are built (since 0.14.0)**: model, Select → Next, playable timeline, gestures, export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
+## Rules
 
-## What it does
-
-**Step 1, Select.** The same editor as the Crops tab (same marks, same code). Every IN+OUT pair gets its own colour. **Next** takes the
-picked clips in pick order, or all of them in the order they were made if none are picked.
-
-**Step 2, Edit.** The preview shows the *new* video at the white line. Below it is the timeline:
-
-- One row per crop: a video bar and an audio bar in the crop's colour (one lighter, one darker, the strip's Events curve inside the audio bar).
-- Rows scroll vertically; the preview never shrinks, whether there are 2 crops or 20.
-- The white line stays centred and runs from the ruler to the bottom, over every row. Dragging sideways scrubs, as today.
-- Crops start back to back. Where videos overlap, the **top row** is seen. Audio is always mixed. Empty time is black and silent.
-
-**Step 3, Export.** One new file in `Download/crops/studio`. Never overwrites, like every other artifact.
-
-## Gestures
+- A clip is one thing: its picture and sound move and are trimmed together.
+- Every new clip joins at the end. As long as nothing was placed by hand (`edited` is false) clips lie back to back in their order, and reordering, trimming or removing one closes the gap.
+- Placed by hand, in layers: each keeps its place, a new one lands on the top row at the end. Where pictures overlap, the **top row** is seen. Sound is always mixed. Empty time is black and silent.
+- Projects of 0.17.0 and before may hold clips whose sound is longer or shorter than their picture. They keep it.
 
 | Gesture | Result |
 |---|---|
-| Drag sideways / up and down | scrub / scroll the rows |
-| Pinch, zoom ring | zoom |
-| Tap a pair | select both bars |
-| Long-press and drag | move the pair along the timeline; up or down moves it to another row, and higher rows cover lower ones |
-| Double-tap | trim mode: the row grows, and each bar gets a left and a right handle |
-| Discard / Apply, Back | leave trim mode |
+| Drag sideways | scrub the result; in layers, up and down scrolls the rows |
+| Pinch, zoom ring | zoom, the strip along with it |
+| Tap a clip | pick it: grips on the strip trim it, Save saves only it, the bin removes it |
+| Hold a clip and drag, one row | the others make room: reorder |
+| Hold a clip and drag, layers | move it along; up or down moves it to another row |
 | Tap a row's eye / speaker | hide its picture / mute its sound; nothing moves |
 
-- Trimming shows the frame under the finger in the preview, and stops at the start and end of the source video.
-- Moving stops when the pair's earliest edge, video or audio, reaches 0.
-- Trimmed pictures land on frames, and moves and trims snap to the other crops' edges and to the white line, with a haptic tick. Without this, placing by finger
-  would leave one-frame black slivers.
-- The first crop sits at 0, so it would have no room to grow left. Trim mode allows it: when the finger lifts, the whole timeline shifts right.
+- Trimming shows the frame under the finger in the preview, moves by whole frames, and stops at the ends of the source video.
+- Moves catch on the other clips' edges and the white line, with a haptic tick. Without this, placing by finger would leave one-frame black slivers.
+- Moving stops when the clip's start reaches 0.
 
 ## Model (`Studio.kt`, no Android)
 
@@ -55,7 +41,7 @@ Colours: start at purple and turn the hue by the golden angle (137.5°) each tim
 | Preview | ExoPlayer (already used): a playlist of `ClippingMediaSource` runs, each merged with its stretch of the timeline as sound (`MixSound`) |
 | Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` into one file in the cache; the export uses the same graph. The playlist's own sound track only holds each sample's place on the timeline, and an `AudioProcessor` just before the speaker swaps it for the mix's sample there. So sound is exact across cuts, and a new mix (mute, unmute) needs no reload |
 | Export picture | FFmpeg `setpts` to the exact timeline time + `interleave`; `color` for black |
-| Rows | one view (`StudioTimeline`) that draws the rows on screen, `GestureDetector`, `OverScroller`; simpler than a RecyclerView with a shared sideways scroll |
+| Row and layers | one view (`ResultView`) that draws the rows on screen, `GestureDetector`, `OverScroller`; simpler than a RecyclerView with a shared sideways scroll |
 | Sound curve, ruler, zoom ring, thumbnails, saving, dates | what Crops has |
 
 Rejected:
@@ -93,20 +79,10 @@ instead of 941 MB. Files are 15 to 20% bigger, because there are no B-frames; th
 - Whether the S25 FE opens 4 decoders and an encoder at once (`Studio.BATCH`; if not, the export falls back to software and the log says so; the `codec` log lines say `up to N at once`).
 - Frame times while dragging with 20 rows (`FrameLog`).
 
-## Order of work
-
-Each step ends with tests, a commit and an APK.
-
-1. **Done. Model:** `Studio.kt` with moves, trims, walls, snapping, flattening and colours.
-2. **Done. Preview:** Studio tab, Select → Next, read-only timeline, playback. Settles the unknowns above first.
-3. **Done. Gestures:** select, move, trim, Discard / Apply, vertical scrolling, sound curves.
-4. **Done, to be tried on the phone. Export:** batches, audio mix, progress, dates and origin. Snapshots of a Studio video go back to the original, unless it has black in it.
-
 ## Tests
 
-- **Model:** every wall, snap and overlap, plus random edits checked against a brute-force "which frame is on top at time t".
-- **Gestures:** `UiTest` sends real touch events for each row of the gesture table, with 2 and 20 crops, and takes screenshots.
-- **Export:** every output frame is identified against the source, with its time; black where it should be; audio compared with a
-  mix computed in the test.
+- **Model** (`StudioTest`): every wall, catch and overlap, undo, plus random edits checked against a brute-force "which frame is on top at time t".
+- **By finger** (`ResultUiTest`): each row of the gesture table, with up to 20 clips, with screenshots.
+- **Export** (`StudioExportTest`): every output frame is identified against the source, with its time; black where it should be; audio compared with a mix computed in the test.
 - **Preview = export:** the playlist and the FFmpeg command are checked against the same `flatten()` result.
-- Not testable off the phone: the moving picture itself and MediaCodec, as today.
+- Not testable off the phone: the moving picture itself and MediaCodec.
