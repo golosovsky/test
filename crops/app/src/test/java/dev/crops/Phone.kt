@@ -1,0 +1,138 @@
+package dev.crops
+
+import android.content.Intent
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.Looper
+import android.os.SystemClock
+import android.provider.MediaStore
+import android.view.MotionEvent
+import android.view.View
+import android.widget.TextView
+import androidx.core.view.drawToBitmap
+import androidx.recyclerview.widget.RecyclerView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
+import org.robolectric.Robolectric
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.shadows.ShadowChoreographer
+import org.robolectric.shadows.ShadowLog
+import java.io.File
+import java.time.Duration
+
+/**
+ * The real activity in a hand: everything the UI tests do goes through a finger, and [touches] counts how often it came
+ * down, which is what the design promises (README's table). Time is Android's own, moved on by [pass].
+ */
+class Phone(val a: MainActivity) {
+    var touches = 0
+    val d = a.resources.displayMetrics.density
+
+    fun <T : View> v(id: Int): T = a.findViewById(id)
+    fun text(id: Int) = v<TextView>(id).text.toString()
+    fun shown(id: Int) = v<View>(id).isShown
+
+    /** One frame passes. The screen refreshes with Android's clock ([setUp]), so a clock that stands still draws nothing. */
+    fun idle() = pass(16)
+    fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
+    fun settle() { repeat(15) { idle(); Thread.sleep(20) }; waitUntil(60_000) { a.thumbs?.busy != true } }
+
+    /** [step]: also move Android's clock by this many ms per check, for playback. */
+    fun waitUntil(timeoutMs: Long = 60_000, step: Long = 0, cond: () -> Boolean) {
+        val end = System.currentTimeMillis() + timeoutMs
+        while (!cond()) {
+            check(System.currentTimeMillis() < end) { "timed out" }
+            if (step > 0) { pass(step); Thread.sleep(step) } else { idle(); Thread.sleep(10) }
+        }
+        idle()
+    }
+
+    /** A finger on [v]: down at [x0], [y0], [hold] ms still, then to [x1], [y1], [wait] ms there, and up. [during] sees the screen just before. */
+    fun finger(v: View, x0: Float, y0: Float, x1: Float = x0, y1: Float = y0, hold: Long = 0, wait: Long = 0, up: Boolean = true, during: () -> Unit = {}) {
+        assertTrue("$v can be touched", v.isShown)
+        touches++
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, x: Float, y: Float) = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).let { v.dispatchTouchEvent(it); it.recycle() }
+        send(MotionEvent.ACTION_DOWN, x0, y0)
+        if (hold > 0) pass(hold)
+        if (x1 != x0 || y1 != y0) {
+            for (i in 1..40) { pass(16); send(MotionEvent.ACTION_MOVE, x0 + (x1 - x0) * i / 40, y0 + (y1 - y0) * i / 40) }
+            repeat(8) { pass(16); send(MotionEvent.ACTION_MOVE, x1, y1) } // at rest: no fling
+        }
+        if (wait > 0) pass(wait)
+        during()
+        if (up) send(MotionEvent.ACTION_UP, x1, y1)
+        pass(32)
+    }
+
+    /** A clip as long as the shutter is held: at least [frames]. */
+    fun held(frames: Int = 6) = a.shutter.let { s -> finger(s, s.width / 2f, s.height / 2f, hold = 300) { val from = a.began!!; waitUntil(step = 10) { a.currentFrame() > from + frames } } }
+    fun tap(v: View, x: Float = v.width / 2f, y: Float = v.height / 2f) { finger(v, x, y); pass(100) }
+    fun tap(id: Int) = tap(v<View>(id))
+    /** Drag [v] from its middle, slowly. What Android's touch slop swallows is added, for views that wait for it. */
+    fun drag(v: View, dx: Float, dy: Float = 0f) { finger(v, v.width / 2f, v.height / 2f, v.width / 2f + dx, v.height / 2f + dy); idle() }
+
+    /** The strip's white line on frame [f], without a finger. */
+    fun at(f: Int) { a.player.seekTo(Export.ms(a.probe!!.pts, f)); waitUntil { a.currentFrame() == f && a.frameUnderPlayhead() == f } }
+    fun ms(f: Int) = Export.ms(a.probe!!.pts, f)
+
+    /** A clip with the shutter: hold at frame [from], slide up to lock, go to [to], tap. */
+    fun cut(from: Int, to: Int): Int {
+        at(from)
+        val s = a.shutter
+        finger(s, s.width / 2f, s.height / 2f, y1 = s.height / 2f - 60 * d, hold = 300)
+        assertEquals(Shutter.State.LOCKED, s.state); assertEquals(from, a.began)
+        at(to); tap(s)
+        assertEquals(minOf(from, to)..maxOf(from, to), a.studio.clips.maxBy { it.id }.frames)
+        return a.studio.clips.maxOf { it.id }
+    }
+
+    /** Where clip [id] is on the result: a point in its row's middle, [us] after its start. */
+    fun spot(id: Int, us: Long = 100_000) = a.studio.run { a.result.xOf(start(block(id)) + us) } to rowY(id)
+    fun rowY(id: Int) = a.result.run { rowOnScreen(if (layers) a.studio.blocks.indexOfFirst { it.id == id } else 0).let { (t, b) -> (t + b) / 2 } }
+    fun tapClip(id: Int, us: Long = 100_000) = spot(id, us).let { (x, y) -> tap(a.result, x, y) }
+
+    /** Save, then what its menu calls [name]. */
+    fun save(name: String) {
+        tap(R.id.save)
+        val m = a.saveMenu!!.menu; val i = (0 until m.size()).first { m.getItem(it).title.toString() == name }
+        touches++
+        m.performIdentifierAction(m.getItem(i).itemId, 0); idle()
+    }
+    fun saved(what: String = SavedSession.EXPORT): File {
+        waitUntil(120_000) { Work.running == null && WorkService.title == null }
+        return FakeMediaStore.files.getValue((if (what == SavedSession.EXPORT) a.lastExport else a.lastCompressed) ?: error("$what failed: ${text(R.id.note_text)}"))
+    }
+
+    /** Everything written so far is in its file, and what waited for it on the screen is done. */
+    fun flush() { idle(); Sessions.io.submit {}.get(); idle() }
+    fun projects() { a.closeSheet(); tap(R.id.project); flush() }
+
+    fun shot(name: String, root: View = a.window.decorView) =
+        File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { root.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
+    /** The open sheet, by itself: a screenshot shows one window. */
+    fun shotSheet(name: String) = shot(name, a.sheet!!.window!!.decorView)
+
+    companion object {
+        val context get() = ApplicationProvider.getApplicationContext<android.app.Application>()
+        fun setUp(engine: Engine = DesktopEngine(DesktopEngine.ffDir)) {
+            assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
+            Engine.instance = engine
+            // 60 frames a second of Android's clock; otherwise each frame asked for moves the clock on, and scrolling at the edge never ends.
+            ShadowChoreographer.setPaused(true); ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
+            ShadowLog.stream = System.out // the app's Logcat lines appear in the test output
+            Library.liveLog = { ShadowLog.getLogs().joinToString("\n") { "${it.tag}: ${it.msg}" } } // no logcat binary on the JVM
+            Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+        }
+        fun intent(path: String = DesktopEngine.video) = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(path)), context, MainActivity::class.java)
+
+        /** The app with the reference clip open, ready for a finger. */
+        fun open(path: String = DesktopEngine.video, engine: Engine = DesktopEngine(DesktopEngine.ffDir), test: Phone.() -> Unit) {
+            setUp(engine)
+            ActivityScenario.launch<MainActivity>(intent(path)).use { app -> app.onActivity { a -> Phone(a).run { waitUntil { a.probe != null && a.sessionId != null }; test() } } }
+        }
+    }
+}

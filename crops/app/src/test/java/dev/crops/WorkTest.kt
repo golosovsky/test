@@ -64,7 +64,7 @@ class WorkTest {
     @After fun tearDown() { assertTrue("half files: ${FakeMediaStore.pending}", FakeMediaStore.pending.isEmpty()) }
     private lateinit var source: Work.Source
 
-    private val clips = listOf(Session.Clip(2, 40, 44), Session.Clip(1, 10, 19))
+    private val clips = listOf(Clip(2, 40, 44), Clip(1, 10, 19))
     private val frames = (40..44) + (10..19)
     private fun job(vararg stages: String = arrayOf(EXPORT, COMPRESS)) = SavedSession.Job("j", 1, "h264q", if (EXPORT in stages) clips else emptyList(), stages = stages.map { SavedSession.Stage(it) })
     private fun idle() = shadowOf(Looper.getMainLooper()).idle()
@@ -150,27 +150,26 @@ class WorkTest {
         val small = file(j.at); assertEquals(source.probe.pts.size, probe(small).pts.size); assertEquals(Origin.COMPRESS, probe(small).origin!!.kind)
     }
 
-    /** From the app: hold Export for the presets; the app killed in stage 2, and the export deleted, and the video gone. */
-    @Test fun holdExportForAPresetAndTryAgainAfterTheAppWasKilled() {
+    /** From the app: Save offers the presets; the app killed in stage 2, and the export deleted, and the video gone. */
+    @Test fun saveWithAPresetAndTryAgainAfterTheAppWasKilled() {
         ActivityScenario.launch<MainActivity>(android.content.Intent(android.content.Intent.ACTION_VIEW, source.uri, context, MainActivity::class.java)).use { app -> app.onActivity { a ->
             waitUntil { a.probe != null }
-            for (f in listOf(10, 19)) { a.player.seekTo(Export.ms(a.probe!!.pts, f)); waitUntil { a.currentFrame() == f }; a.mark() }
-            val id = a.sessionId!!; a.session.tap(1)
-            assertTrue(a.findViewById<android.view.View>(R.id.export).performLongClick())
+            val phone = Phone(a); phone.cut(10, 19)
+            val id = a.sessionId!!
+            phone.tap(R.id.save)
             val menu = a.saveMenu!!.menu
             assertEquals(listOf("Original") + Compress.on(a).map { "Original, then ${it.name}" }, (0 until menu.size()).map { menu.getItem(it).title.toString() }); assertEquals(5, menu.size())
             menu.performIdentifierAction(menu.getItem(0).itemId, 0) // ids are all 0: the first one, the original
             waitUntil { WorkService.title == null }
-            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals(1, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
-            a.export(Compress.preset("h264q")); waitUntil { WorkService.title == null }
-            assertEquals("both files are news", 3, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
-            assertEquals("Export", a.findViewById<android.widget.TextView>(R.id.export).text.toString())
+            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", phone.text(R.id.save_title)); assertTrue(phone.shown(R.id.note_share))
+            a.save(Compress.preset("h264q")); waitUntil { WorkService.title == null }
+            a.showMade(); assertEquals("both files are there", 3, a.rows.rows.count { it.video != null }); a.closeSheet()
 
             // Killed while compressing.
             val done = store.load(id)!!.jobs.last()
             val cut = done.with(SavedSession.Stage(COMPRESS, SavedSession.State.RUNNING))
             Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
-            fun projects() { a.findViewById<android.view.View>(R.id.tab_crops).performClick(); a.findViewById<android.view.View>(R.id.tab_sessions).performClick(); idle(); Sessions.io.submit {}.get(); idle() }
+            fun projects() = phone.projects()
             projects(); engine.runs.clear()
             assertEquals("↻ Try again: compress, Plays anywhere", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details.startsWith("Cut short"))
             a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }

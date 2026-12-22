@@ -81,7 +81,7 @@ class ExportTest {
         }
 
         /** [clips], back to back in this order. */
-        fun studio(p: Export.Probe, clips: List<IntRange>) = Studio(p.pts, clips.mapIndexed { i, c -> Session.Clip(i + 1, c.first, c.last) })
+        fun studio(p: Export.Probe, clips: List<IntRange>) = Studio(p.pts, clips.mapIndexed { i, c -> Clip(i + 1, c.first, c.last) })
 
         /** Run the app's export job (software path) and move its result to [out]. */
         fun encode(clips: List<IntRange>, out: File) {

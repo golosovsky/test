@@ -25,7 +25,7 @@ class StudioExportTest {
         ExportTest.setUp()
     }
 
-    private fun studio(vararg clips: IntRange) = Studio(pts, clips.mapIndexed { i, c -> Session.Clip(i + 1, c.first, c.last) })
+    private fun studio(vararg clips: IntRange) = Studio(pts, clips.mapIndexed { i, c -> Clip(i + 1, c.first, c.last) })
 
     private fun export(s: Studio, name: String, batch: Int = Studio.BATCH): File {
         val dir = File(ExportTest.work, "studio-$name").apply { deleteRecursively(); mkdirs() }
@@ -72,8 +72,8 @@ class StudioExportTest {
         .let { b -> ShortArray(b.size / 2).also { ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) } }
 
     @Test fun overlapsGapsHiddenAndMutedClipsComeOutFrameByFrame() {
-        val s = studio(30..60, 90..130, 0..25, 60..80, 100..110)
-        s.trimAudio(1, pts[20], pts[75]); s.settle()       // sound longer than its picture on both sides
+        val s = Studio(pts, studio(30..60, 90..130, 0..25, 60..80, 100..110).blocks
+            .map { if (it.id == 1) it.copy(audioFrom = pts[20], audioTo = pts[75]) else it }, true) // sound longer than its picture on both sides: older projects have that
         s.move(2, -650_010)                                // under #1, coming out in the middle of a frame
         s.move(3, 900_000)                                 // black before it
         s.toRow(4, 0); s.move(4, 700_123)
@@ -107,9 +107,9 @@ class StudioExportTest {
                 when (r.nextInt(6)) {
                     0, 1 -> s.move(id, r.nextInt(1_200_000) - 700_000L)
                     2 -> s.toRow(id, r.nextInt(5))
-                    3 -> { s.trimVideo(id, r.nextInt(70), 71 + r.nextInt(70)); s.settle() }
+                    3 -> { s.trim(id, r.nextBoolean(), r.nextInt(140)); s.settle() }
                     4 -> s.toggleVideo(id)
-                    5 -> { s.trimAudio(id, r.nextInt(2_000_000).toLong(), 2_100_000L + r.nextInt(2_000_000)); s.settle() }
+                    5 -> s.toggleAudio(id)
                 }
             }
             check(s, export(s, "random$seed", batch = 1 + seed))

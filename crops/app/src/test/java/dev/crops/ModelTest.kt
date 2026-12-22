@@ -161,30 +161,6 @@ class ModelTest {
         assertEquals("60 s", t.levelLabel()); assertFalse(t.canZoomOut)
     }
 
-    @Test fun marksMakeInclusiveClipsInEitherOrder() {
-        val s = Session()
-        assertNull(s.mark(30)); assertEquals(30, s.pendingIn)
-        assertEquals(Session.Clip(1, 30, 45), s.mark(45))
-        assertNull(s.pendingIn)
-        s.mark(80); assertEquals(Session.Clip(2, 60, 80), s.mark(60))
-        s.mark(5); assertEquals(Session.Clip(3, 5, 5), s.mark(5))
-    }
-
-    @Test fun tapSelectsOneLongPressNumbersPicksInOrder() {
-        val s = Session()
-        repeat(4) { s.mark(it * 10); s.mark(it * 10 + 5) }
-        assertEquals(1, s.tap(1)?.id); assertEquals(listOf(1), s.selection); assertNull(s.pickNumber(1))
-        assertNull(s.tap(1)); assertTrue(s.selection.isEmpty())
-        s.longPress(3); s.tap(1); s.tap(4)
-        assertEquals(listOf(3, 1, 4), s.selection)
-        assertEquals(listOf(1, 2, 3), listOf(3, 1, 4).map { s.pickNumber(it) })
-        s.tap(1) // deselect the middle pick: later picks renumber
-        assertEquals(listOf(1, 2), listOf(3, 4).map { s.pickNumber(it) })
-        assertEquals(listOf(3, 4), s.selectedClips().map { it.id })
-        s.remove(3); s.remove(4)
-        assertFalse(s.multi)
-    }
-
     @Test fun fileNameHoldsOriginalStampAndClipIds() {
         assertEquals("20261220_210543_20261220-213000_c3-c1-c4.mp4", Export.fileName("20261220_210543", "20261220-213000", listOf(3, 1, 4)))
     }

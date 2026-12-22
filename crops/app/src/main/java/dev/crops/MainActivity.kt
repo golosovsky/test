@@ -313,7 +313,7 @@ class MainActivity : AppCompatActivity() {
         } }.getOrNull() ?: u.lastPathSegment ?: "video"
         videoName = fileName
         baseName = fileName.substringBeforeLast('.') // MediaStore makes the final name file-system safe
-        projectName.text = baseName
+        projectName.text = baseName; projectName.requestLayout() // its width follows the name
         videoPath = null; videoBytes = 0
         openedAt = now()
         Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
@@ -414,7 +414,7 @@ class MainActivity : AppCompatActivity() {
         })
         val taps = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onSingleTapUp(e: MotionEvent) = tapStrip(e.x)
-        })
+        }).apply { setOnDoubleTapListener(null) } // two quick taps are two taps
         strip.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
             override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
                 pinch.onTouchEvent(e)
@@ -950,7 +950,7 @@ class MainActivity : AppCompatActivity() {
     /** Tell [text] over the preview for a while, with a way to share the file it is about. */
     internal fun say(text: String, file: Uri? = null, type: String = "video/mp4") {
         Log.i(TAG, "says: $text")
-        findViewById<TextView>(R.id.note_text).text = text
+        findViewById<TextView>(R.id.note_text).run { this.text = text; requestLayout() }
         findViewById<View>(R.id.note_share).run { isVisible = file != null; setOnClickListener { share(file!!, type) } }
         note.isVisible = true
         note.removeCallbacks(quiet)
@@ -1012,10 +1012,10 @@ class MainActivity : AppCompatActivity() {
         haptics.play(Feel.PRESS)
         val cut = studio.blocks.isNotEmpty(); val on = Compress.on(this)
         saveMenu = android.widget.PopupMenu(this, saveButton).apply {
-            if (cut) menu.add(R.string.original).setOnMenuItemClickListener { save(); true }
-            for (x in on) x.unavailable(p).let { why ->
+            if (cut) menu.add(0, 1, 0, R.string.original).setOnMenuItemClickListener { save(); true }
+            for ((i, x) in on.withIndex()) x.unavailable(p).let { why ->
                 val name = if (cut) getString(R.string.original_then, x.name) else x.name
-                menu.add(if (why == null) name else "${x.name}: $why").setEnabled(why == null).setOnMenuItemClickListener { save(x); true }
+                menu.add(0, 2 + i, 0, if (why == null) name else "${x.name}: $why").setEnabled(why == null).setOnMenuItemClickListener { save(x); true }
             }
             if (on.isEmpty()) menu.add(R.string.pick_presets).setOnMenuItemClickListener { openSettings(); true }
             show()

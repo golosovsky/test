@@ -40,7 +40,7 @@ class StudioPlayerTest {
         ShadowMediaCodec.addDecoder("c2.test.hevc.decoder", ShadowMediaCodec.CodecConfig(2_000_000, 2_000_000) { i, o -> o.put(i) })
         val e = DesktopEngine(DesktopEngine.ffDir); val v = DesktopEngine.video
         val probe = Export.parseProbe(e.ffprobe(Export.probeStreamsArgs(v)), e.ffprobe(Export.probeFramesArgs(v)))!!
-        val s = Studio(probe.pts, listOf(Session.Clip(1, 10, 40), Session.Clip(2, 95, 125), Session.Clip(3, 50, 80)))
+        val s = Studio(probe.pts, listOf(Clip(1, 10, 40), Clip(2, 95, 125), Clip(3, 50, 80)))
         val sp = StudioPlayer(ApplicationProvider.getApplicationContext()) {}
         val story = mutableListOf<String>()
         sp.exo.addAnalyticsListener(object : AnalyticsListener {

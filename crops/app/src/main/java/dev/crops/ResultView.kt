@@ -162,7 +162,10 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             postInvalidateOnAnimation()
             return true
         }
-    }).apply { setIsLongpressEnabled(false) } // a clip is picked up sooner than Android's long press: [pickUp]
+    }).apply {
+        setIsLongpressEnabled(false) // a clip is picked up sooner than that: [pickUp]
+        setOnDoubleTapListener(null) // two quick taps are two taps
+    }
 
     // ---- editing --------------------------------------------------------------------------------------
 

@@ -1,366 +1,268 @@
 package dev.crops
 
-import android.content.Intent
-import android.graphics.Bitmap
 import android.net.Uri
-import android.os.Looper
-import android.os.SystemClock
-import android.provider.MediaStore
-import android.view.MotionEvent
 import android.view.View
 import androidx.core.view.drawToBitmap
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
-import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import org.robolectric.shadows.ShadowLog
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.shadows.ShadowLog
 import java.io.File
 
 /**
- * The real activity on a Robolectric Android 16 runtime, sized like a Galaxy S25 FE. FFmpeg is the
- * desktop 9.1 binary (same command lines), and the strip's exact thumbnails come from it through the same
- * in-memory pipe code as on the phone. The test drags the
- * scrub strip with touch events, zooms, marks IN/OUT, multi-selects in pick order and exports, then
- * checks every frame of the exported file. Screenshots of each step go to app/build/screens/.
+ * The real activity on a Robolectric Android 16 runtime, sized like a Galaxy S25 FE, driven by a finger ([Phone]). FFmpeg is
+ * the desktop 9.1 binary (same command lines), and the strip's exact thumbnails come from it through the same in-memory
+ * pipe code as on the phone. Here: the strip, the shutter, trimming, saving, photos, what was made, Settings. Every frame of
+ * the saved files is checked. Screenshots of each step go to app/build/screens/.
  */
 @RunWith(AndroidJUnit4::class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-port-xxhdpi")
 class UiTest {
+    @Before fun setUp() { assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available); ExportTest.setUp() }
 
-    private val screens = File("build/screens").apply { mkdirs() }
+    @Test fun stripLaneRulerAndRing() = Phone.open {
+        assertEquals("events by default", LANE_EVENTS, a.laneStyle())
+        waitUntil { a.loudness != null } // the audio lane under the thumbnails: FFmpeg's EBU R128 meter
+        settle(); shot("01_opened")
+        assertLanePinned(a)
+        // Settings, Audio lane: the other looks draw the peaks, loaded on first use.
+        fun lane(style: String) { androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, style).commit(); a.applyLaneStyle() }
+        lane(LANE_AREA); settle(); assertLanePinned(a)
+        lane(LANE_BARS); waitUntil { a.wave != null }; settle(); assertLanePinned(a)
+        lane(LANE_LINE); settle(); assertLanePinned(a)
+        lane(LANE_BARS); settle() // bars for the rest: the look that used to jiggle
+        assertAllTilesExact(a); assertEquals(0, a.currentFrame())
+        // The ruler: whole seconds at 1 s per tile, spaced so labels never crowd.
+        a.strip.drawToBitmap()
+        assertTrue("ruler ${a.ruler.drawn}", a.ruler.drawn.size >= 2 && a.ruler.drawn.all { Regex("\\d:\\d\\d").matches(it) } && "0:00" in a.ruler.drawn)
+        assertEquals(File(DesktopEngine.video).nameWithoutExtension, text(R.id.project_name))
+        assertEquals("0:00.000", text(R.id.time)); assertEquals("f0", text(R.id.time_sub))
+        assertEquals("nothing cut: the whole video is what Save is about", a.probe!!.pts.last() + Export.frameUs(a.probe!!.pts), a.result.length)
+        assertEquals("Compress", text(R.id.save_title)); assertEquals(android.text.format.Formatter.formatShortFileSize(a, File(DesktopEngine.video).length()), text(R.id.save_sub))
 
-    @Before fun setUp() {
-        assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
-        ExportTest.setUp()
-        Engine.instance = ExportTest.engine
-        ShadowLog.stream = System.out // the app's Logcat lines appear in the test output
-        MainActivity.liveLog = { ShadowLog.getLogs().joinToString("\n") { "${it.tag}: ${it.msg}" } } // no logcat binary on the JVM
-        Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
+        // Turn the ring four detents (finger right to left): 1 s per tile down to single frames.
+        turnWheel(+4)
+        assertTrue("at ${a.timeline.levelLabel()}", a.timeline.perFrame)
+        assertEquals(a.timeline.level, a.wheel.level)
+        assertEquals("a click per detent", 4, a.wheel.felt["DETENT"])
+        assertTrue("ridge ticks between detents: ${a.wheel.felt}", (a.wheel.felt["RIDGE"] ?: 0) >= 8)
+        a.strip.drawToBitmap()
+        assertTrue("frame ruler ${a.ruler.drawn}", a.ruler.drawn.isNotEmpty() && a.ruler.drawn.all { Regex("\\d:\\d\\d\\.\\d{3}").matches(it) })
+        turnWheel(+3) // already at the finest: the ring stops (and thuds), the zoom stays
+        assertTrue(a.timeline.perFrame); assertEquals("STOP", a.wheel.lastFeel)
+        settle(); assertAllTilesExact(a); shot("02_frame_zoom"); assertLanePinned(a)
+
+        // Scratch forward ~30 frames by dragging the strip left, like Gallery.
+        drag(a.strip, -30f * a.resources.getDimensionPixelSize(R.dimen.tile_width))
+        assertEquals("playhead and player agree", a.currentFrame(), a.frameUnderPlayhead())
+        assertTrue("dragged ~30 frames, at ${a.currentFrame()}", a.currentFrame() in 27..31)
+        assertEquals("f${a.currentFrame()}", text(R.id.time_sub))
+
+        // Zoom moves continuously: a fraction of a notch changes the scale a little, around the same frame.
+        a.zoomTo(Timeline.DEFAULT_LEVEL.toFloat()); settle(); a.strip.measureAndLayout()
+        fun edge() = a.strip.let { r -> r.getChildAt(0).let { v -> v.left - r.getChildAdapterPosition(v) * v.width } }
+        val here = a.currentFrame(); val t0 = System.nanoTime(); var steps = 0; var origin = edge()
+        for (k in 1..40) {
+            a.zoomTo(Timeline.DEFAULT_LEVEL + k / 100f); a.strip.measureAndLayout(); steps++
+            assertEquals(here, a.frameUnderPlayhead()!!, 1) // stays under the white line
+            assertTrue("a small step, not a jump: $origin to ${edge()}", origin - edge() in -4..40); origin = edge()
+        }
+        println("zoom: %.2f ms per step".format((System.nanoTime() - t0) / 1e6 / steps))
+        // One ring turns both: a second is as long on the result as on the strip.
+        assertEquals(56 * d * a.timeline.tileScale / Timeline.tileUs(a.timeline.level.toFloat(), Export.frameUs(a.probe!!.pts)), a.result.scale, a.result.scale * 0.02)
     }
 
-    /** Where the camera paused, one frame lasts a second: the IN mark there is still a line, in its clip's colour. */
-    @Test fun theInMarkIsThinOnAFrameThatLastsASecond() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(DesktopEngine.video)), ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
-            waitUntil { a.probe != null }
-            val p = a.probe!!
-            a.probe = Export.Probe(LongArray(p.pts.size) { if (it <= 30) p.pts[it] else p.pts[it] + 1_020_000 }, p.shortSide, p.hwDecoder, p.hasAudio)
-            a.timeline = Timeline(a.probe!!.pts); a.strip.adapter!!.notifyDataSetChanged()
-            fun markAt(f: Int): Float {
-                a.player.seekTo(Export.ms(a.probe!!.pts, f)); settle(a); a.mark()
-                a.centerOn(f); settle(a); a.strip.drawToBitmap()
-                assertEquals(f, a.session.pendingIn)
-                return a.inDrawn!!.let { (l, r) ->
-                    val b = a.strip.drawToBitmap()
-                    assertEquals("the clip's own colour", Studio.color(a.session.nextId), b.getPixel(((l + r) / 2).toInt(), b.height / 3))
-                    r - l
-                }
-            }
-            val normal = markAt(10); a.mark()
-            val held = markAt(30)
-            shot(a, "05_in_on_held_frame")
-            assertEquals("as thin as any other", normal, held, 0.01f)
-            assertTrue("$held px", held <= 3 * a.resources.displayMetrics.density + 0.01f)
+    /** Hold for a clip, slide to lock, the way back, trim, bin, undo: each with one finger. */
+    @Test fun theShutterCutsAndGripsTrim() = Phone.open {
+        val s = a.shutter
+        assertEquals("Tap for a photo · hold for a clip", text(R.id.hint)); assertTrue(!shown(R.id.undo) && !shown(R.id.layers) && !shown(R.id.bin))
+        // Held: it begins at the frame that was there at the press, plays, and ends where it is let go.
+        at(20)
+        finger(s, 60f, 60f, hold = 300) {
+            waitUntil(step = 10) { a.currentFrame() > 30 }
+            assertEquals(20, a.began); assertEquals(Shutter.State.HELD, s.state); assertTrue(a.player.isPlaying)
+            assertEquals("Release to cut", text(R.id.hint)); assertTrue(shown(R.id.lock))
+            idle(); shot("03_held")
+        }
+        assertEquals("one clip, begun where the finger came down", 20, a.studio.clips.single().a); assertTrue(a.studio.clips.single().b > 20)
+        assertNull(a.began); assertTrue(!a.player.isPlaying); assertEquals("CUT", a.haptics.last)
+        assertTrue(shown(R.id.undo)); tap(R.id.undo); assertTrue(a.studio.blocks.isEmpty() && !shown(R.id.undo))
+        assertEquals("Compress", text(R.id.save_title))
+
+        // Slid up: locked, the video stops, and the strip goes to the end by hand; the clip grows on both.
+        at(30); finger(s, 60f, 60f, 60f, 60f - 60 * d, hold = 300)
+        assertEquals(Shutter.State.LOCKED, s.state); assertTrue(!a.player.isPlaying); assertEquals("Scrub to the end, then tap", text(R.id.hint)); assertTrue(!v<View>(R.id.save).isEnabled)
+        at(59); a.result.show(a.result.length); settle(); shot("04_locked")
+        assertEquals(ms(59) - ms(30), a.result.growing!! / 1000, 1)
+        tap(s); assertEquals(30..59, a.studio.clips.single().frames); assertEquals("Save", text(R.id.save_title)); assertEquals("1.0 s", text(R.id.save_sub))
+        // The other way round is the same clip; too short is none; Back drops one that was begun.
+        assertEquals(2, cut(119, 90))
+        at(5); finger(s, 60f, 60f, 60f, 60f - 60 * d, hold = 300); at(5); tap(s)
+        assertEquals(2, a.studio.blocks.size); assertEquals("Too short for a clip", text(R.id.note_text))
+        at(5); finger(s, 60f, 60f, 60f, 60f - 60 * d, hold = 300); a.onBackPressedDispatcher.onBackPressed(); idle()
+        assertNull(a.began); assertEquals(Shutter.State.READY, s.state); assertEquals(2, a.studio.blocks.size)
+        assertEquals("2 clips · 2.0 s", text(R.id.save_sub))
+
+        // A tap on its mark picks a clip: grips, bin, and Save is about it alone. Back lets go of it.
+        at(45); tap(a.strip); assertEquals(1, a.picked); assertEquals("Save #1", text(R.id.save_title)); assertTrue(shown(R.id.bin) && !shown(R.id.made))
+        settle(); shot("05_picked")
+        val px = a.resources.getDimensionPixelSize(R.dimen.tile_width) * a.timeline.tileScale
+        fun x(f: Int) = (a.strip.width / 2f + ((a.timeline.positionOf(f).let { it.first + it.second.toDouble() }) - a.timeline.positionOf(a.currentFrame()).let { it.first + it.second.toDouble() }) * px).toFloat()
+        val y = a.strip.height / 2f
+        finger(a.strip, x(60), y, x(70), y) {
+            assertTrue("the preview shows its last frame", a.currentFrame() in 68..70); assertEquals("f${a.currentFrame()}", text(R.id.time_sub))
+            assertEquals(45, a.frameUnderPlayhead()!!, 1) // the strip stays
+        }
+        val longer = a.studio.block(1)
+        assertTrue("$longer", longer.video.first == 30 && longer.video.last in 68..70); assertTrue("picture and sound", a.studio.whole(longer))
+        assertEquals("the next one follows", a.studio.end(longer), a.studio.start(a.studio.block(2))); assertEquals("back where it was", 45, a.currentFrame())
+        finger(a.strip, x(30), y, x(46), y); assertEquals("a start catches on the white line", 45, a.studio.block(1).video.first)
+        assertTrue("DETENT" in a.haptics.felt)
+        val n = a.studio.blocks
+        finger(a.strip, x(45), y, x(45) + 2, y); assertEquals("a touch is no trim", n, a.studio.blocks)
+        tap(R.id.undo); tap(R.id.undo); assertEquals(30..59, a.studio.block(1).video); assertNull(a.picked)
+        // Held at the side, the strip rolls on under the grip.
+        a.pick(1); a.zoomTo(Timeline.LEVELS.lastIndex - 1f); at(55); settle()
+        finger(a.strip, a.strip.run { x(60) }, y, a.strip.width - 8f, y, wait = 1200)
+        assertTrue("rolled to ${a.studio.block(1).video}", a.studio.block(1).video.last > 75)
+        tap(R.id.undo); a.pick(2); tap(R.id.bin); assertEquals(listOf(1), a.studio.blocks.map { it.id }); assertEquals("GONE", a.haptics.last)
+        a.pick(1); a.onBackPressedDispatcher.onBackPressed(); idle(); assertNull(a.picked); assertTrue(!a.isFinishing)
+        assertTrue("the log tells how long the video took to start", ShadowLog.getLogsForTag(TAG).any { Regex("shutter: playing \\d+ ms after the clip began, .*").matches(it.msg) })
+    }
+
+    /** What the design is about: how often a finger comes down for each job (README's table; Save's menu still costs a tap of its own). */
+    @Test fun touchesPerJob() = Phone.open {
+        fun job(name: String, most: Int, what: () -> Unit) { touches = 0; what(); println("$name: $touches touches"); assertTrue("$name took $touches", touches <= most) }
+        at(10)
+        job("a photo", 1) { tap(a.shutter); waitUntil { !a.snapshotting }; assertTrue(a.lastSnapshot != null) }
+        job("compress the whole video", 2) { save("Plays anywhere"); saved(SavedSession.COMPRESS) }
+        job("cut one, save it", 3) { held(); save("Original"); saved() }
+        at(100); job("one more, joined", 3) { held(); save("Original"); saved() }
+        val before = a.studio.blocks.map { it.id }
+        job("swap them, save both files", 3) {
+            val (x, y) = spot(1); val r = a.result
+            finger(r, x, y, x + ((a.studio.length + 200_000) * r.scale).toFloat(), y, hold = 300)
+            assertEquals(before.reversed(), a.studio.blocks.map { it.id }); save("Original, then Plays anywhere"); saved(SavedSession.COMPRESS)
         }
     }
 
-    @Test fun scrubMarkSelectExport() {
-        val intent = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(DesktopEngine.video)),
-            ApplicationProvider.getApplicationContext(), MainActivity::class.java)
-        var settings: Intent? = null
-        ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
-            waitUntil { a.probe != null }
-            assertEquals("events by default", LANE_EVENTS, a.laneStyle())
-            waitUntil { a.loudness != null } // the audio lane under the thumbnails: FFmpeg's EBU R128 meter
-            settle(a); shot(a, "01_opened")
-            assertLanePinned(a)
+    @Test fun savePhotosWhatWasMadeAndSettings() {
+        Phone.open {
+            val (one, two) = (20..34) to (80..99)
+            cut(two.first, two.last); cut(one.first, one.last) // joined in the order they were cut
+            save("Original"); assertTrue(a.exporting); assertEquals("Saving", text(R.id.save_title)); shot("06_saving")
+            val out = saved(); settle(); shot("07_saved")
+            assertTrue(out.path, Regex(".*/Download/crops/${File(DesktopEngine.video).nameWithoutExtension}_\\d{8}-\\d{6}_c1-c2\\.mp4").matches(out.path))
+            assertEquals(two.toList() + one, ExportTest.identify(out.path).first); ExportTest.assertNoGaps(out.path, one.count() + two.count())
+            assertTrue(text(R.id.note_text), text(R.id.note_text).contains("Download/crops/")); assertTrue(shown(R.id.note_share)); assertEquals("SAVED", a.haptics.last)
 
-            // Settings › Timeline › Audio lane: the other looks draw the peaks, loaded on first use.
-            fun lane(style: String) { androidx.preference.PreferenceManager.getDefaultSharedPreferences(a).edit().putString(LANE_KEY, style).commit(); a.applyLaneStyle() }
-            lane(LANE_AREA)
-            settle(a); shot(a, "01a_lane_area")
-            assertLanePinned(a)
-            lane(LANE_BARS)
-            waitUntil { a.wave != null }
-            settle(a); shot(a, "01b_lane_bars")
-            assertLanePinned(a)
-            lane(LANE_LINE)
-            settle(a); shot(a, "01c_lane_line")
-            assertLanePinned(a)
-            lane(LANE_BARS); settle(a) // bars for the rest: the look that used to jiggle
-            assertAllTilesExact(a)
-            assertEquals(0, a.currentFrame())
-            // The ruler: whole seconds at 1 s per tile, spaced so labels never crowd.
-            a.strip.drawToBitmap()
-            assertTrue("ruler ${a.ruler.drawn}", a.ruler.drawn.size >= 2 && a.ruler.drawn.all { Regex("\\d:\\d\\d").matches(it) } && "0:00" in a.ruler.drawn)
-            assertEquals("🎬 " + java.io.File(DesktopEngine.video).name, a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
-            assertEquals(DesktopEngine.video, a.findViewById<android.widget.TextView>(R.id.context_path).text.toString())
-
-            // Turn the zoom wheel four detents (finger right to left): 1 s per tile down to single frames.
-            turnWheel(a, +4)
-            assertTrue("at ${a.timeline.levelLabel()}", a.timeline.perFrame)
-            assertEquals(a.timeline.level, a.wheel.level)
-            assertEquals("a click per detent", 4, a.wheel.felt["DETENT"])
-            assertTrue("ridge ticks between detents: ${a.wheel.felt}", (a.wheel.felt["RIDGE"] ?: 0) >= 8)
-            a.strip.drawToBitmap()
-            assertTrue("frame ruler ${a.ruler.drawn}", a.ruler.drawn.isNotEmpty() && a.ruler.drawn.all { Regex("\\d:\\d\\d\\.\\d{3}").matches(it) })
-            turnWheel(a, +3) // already at the finest: the ring stops (and thuds), the zoom stays
-            assertTrue(a.timeline.perFrame); assertEquals("STOP", a.wheel.lastFeel)
-            settle(a); assertAllTilesExact(a)
-            settle(a); shot(a, "02_frame_zoom")
-            assertLanePinned(a)
-
-            // Scratch forward ~30 frames by dragging the strip left, like Gallery.
-            val tile = a.resources.getDimensionPixelSize(R.dimen.tile_width)
-            drag(a.strip, -30f * tile)
-            val in1 = a.currentFrame()
-            assertEquals("playhead and player agree", in1, a.frameUnderPlayhead())
-            assertTrue("dragged ~30 frames, at $in1", in1 in 27..31)
-            a.findViewById<View>(R.id.mark).performClick()
-            settle(a); shot(a, "03_in_marked")
-
-            // Scratch back and forth, ending ~15 frames later, then OUT.
-            drag(a.strip, -20f * tile); drag(a.strip, +5f * tile)
-            val out1 = a.currentFrame()
-            assertEquals(in1 + 15, out1, 2)
-            a.findViewById<View>(R.id.mark).performClick()
-            assertEquals(Session.Clip(1, in1, out1), a.session.clips.single())
-            settle(a); shot(a, "04_clip1")
-
-            // Zoom out to 1 s per tile: clip #1 stays visible on the strip; make clip #2 around 3 s.
-            turnWheel(a, -4)
-            assertEquals(Timeline.DEFAULT_LEVEL, a.timeline.level)
-            drag(a.strip, -1.6f * tile)
-            val in2 = a.currentFrame()
-            a.findViewById<View>(R.id.mark).performClick()
-            drag(a.strip, -0.6f * tile)
-            val out2 = a.currentFrame()
-            a.findViewById<View>(R.id.mark).performClick()
-            assertTrue("clip 2 after clip 1: $in2..$out2", in2 > out1 && out2 > in2)
-            settle(a); shot(a, "05_two_clips_zoomed_out"); assertAllTilesExact(a)
-
-            // Zoom moves continuously: a fraction of a notch changes the scale a little, around the same frame.
-            fun edgeOf2() = a.strip.let { r -> r.getChildAt(0).let { v -> v.left - r.getChildAdapterPosition(v) * v.width } }
-            val here = a.currentFrame(); val t0 = System.nanoTime(); var steps = 0; var origin = edgeOf2()
-            for (k in 1..40) {
-                a.zoomTo(Timeline.DEFAULT_LEVEL + k / 100f); a.strip.measureAndLayout(); steps++
-                assertEquals(here, a.frameUnderPlayhead()!!, 1) // stays under the white line
-                assertTrue("a small step, not a jump: $origin to ${edgeOf2()}", origin - edgeOf2() in -4..40); origin = edgeOf2()
-            }
-            println("zoom: %.2f ms per step".format((System.nanoTime() - t0) / 1e6 / steps))
-            a.zoomTo(Timeline.DEFAULT_LEVEL.toFloat()); settle(a)
-
-            // Long-press #2 (becomes ①), then tap #1 (②): export joins them in that order.
-            val chips = a.findViewById<ChipGroup>(R.id.clips)
-            (chips.getChildAt(1) as Chip).performLongClick()
-            (chips.getChildAt(0) as Chip).performClick()
-            assertEquals(listOf(2, 1), a.session.selection)
-            assertTrue((chips.getChildAt(1) as Chip).text.startsWith("① #2"))
-            assertTrue((chips.getChildAt(0) as Chip).text.startsWith("② #1"))
-            val green = a.getColor(R.color.selected_container)
-            for (i in 0..1) (chips.getChildAt(i) as Chip).let { assertEquals("selected chip is green", green, it.chipBackgroundColor!!.getColorForState(it.drawableState, 0)) }
-            settle(a); shot(a, "06_multi_select")
-
-            a.findViewById<View>(R.id.export).performClick()
-            waitUntil(120_000) { !a.exporting }
-            settle(a); shot(a, "07_exported")
-            val out = FakeMediaStore.files.getValue(a.lastExport ?: error("export failed"))
-            assertTrue(out.path, Regex(".*/Download/crops/${java.io.File(DesktopEngine.video).nameWithoutExtension}_\\d{8}-\\d{6}_c2-c1\\.mp4").matches(out.path))
-            val (ids, _) = ExportTest.identify(out.path)
-            assertEquals((in2..out2).toList() + (in1..out1).toList(), ids)
-            ExportTest.assertNoGaps(out.path, ids.size)
-            println("exported ${out.name}: frames $in2..$out2 then $in1..$out1 (${ids.size})")
-
-            // Export the same selection again: a second, new file; the first one keeps its bytes.
+            // The picked clip is saved alone; the same twice is two files; the first one keeps its bytes.
             val firstBytes = out.readBytes().contentHashCode()
-            a.findViewById<View>(R.id.export).performClick()
-            waitUntil(120_000) { !a.exporting }
-            val again = FakeMediaStore.files.getValue(a.lastExport ?: error("second export failed"))
-            println("exported again: ${again.name}")
-            assertTrue("new file ${again.name}", again != out && again.length() > 0)
+            tapClip(2); assertEquals(2, a.picked); save("Original"); val again = saved()
+            assertTrue("new file ${again.name}", again != out); assertEquals(one.toList(), ExportTest.identify(again.path).first)
             assertEquals(firstBytes, out.readBytes().contentHashCode())
-
-            // The Logcat story a shared log would tell.
             val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
             listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "work: trying MediaCodec", "work: trying software", "work: export SAVED")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
-            // (i): full path and ffprobe's details of the source video.
-            a.findViewById<View>(R.id.info).performClick()
-            waitUntil { a.lastInfo != null }
+            // Hold the name: full path and ffprobe's details of the source video.
+            v<View>(R.id.project).performLongClick(); waitUntil { a.lastInfo != null }
             listOf(DesktopEngine.video, "hevc (Main)", "1920×1080", "rotation -90°").forEach { assertTrue(it, a.lastInfo!!.contains(it)) }
-            settle()
-            org.robolectric.shadows.ShadowDialog.getLatestDialog()!!.let { d ->
-                File(screens, "07b_info.png").outputStream().use { d.window!!.decorView.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
-                d.dismiss()
-            }
-            idle()
+            settle(); org.robolectric.shadows.ShadowDialog.getLatestDialog()!!.let { shot("07b_info", it.window!!.decorView); it.dismiss() }
 
-            // 📷 Snapshot of the frame under the playhead: a lossless PNG dated when that moment was filmed.
-            val snapFrame = a.currentFrame()
-            a.findViewById<View>(R.id.snapshot).performClick()
-            waitUntil { !a.snapshotting }
-            val snap = FakeMediaStore.files.getValue(a.lastSnapshot ?: error("snapshot failed"))
-            assertTrue(snap.path, Regex(".*/Download/crops/snapshots/${java.io.File(DesktopEngine.video).nameWithoutExtension}_snapshot_\\d{8}-\\d{6}_f$snapFrame\\.png").matches(snap.path))
-            assertSnapshot(snap, ExportTest.probe, snapFrame)
+            // A photo of the frame on screen, on the strip and on the result: a lossless PNG dated when that moment was filmed.
+            a.pick(null); at(47); tap(a.shutter); waitUntil { !a.snapshotting }
+            val snap = FakeMediaStore.files.getValue(a.lastSnapshot ?: error("photo failed"))
+            assertTrue(snap.path, Regex(".*/Download/crops/snapshots/${File(DesktopEngine.video).nameWithoutExtension}_snapshot_\\d{8}-\\d{6}_f47\\.png").matches(snap.path))
+            assertSnapshot(snap, ExportTest.probe, 47); assertEquals("Photo saved", text(R.id.note_text))
+            a.focus(true); a.result.show(a.studio.start(a.studio.block(2)) + 1000); tap(a.shutter); waitUntil { !a.snapshotting }
+            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, one.first)
 
-            // Everything made so far waits in Artifacts (badge on its tab): two crops and the snapshot.
-            assertEquals(3, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
-            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
-            assertTrue(a.tabs.getBadge(R.id.tab_artifacts) == null)
-            val rows = a.library.adapter as Library.Adapter
-            assertEquals("three sections, newest first", listOf(a.getString(R.string.crops_section, 2), again.name, out.name,
-                a.getString(R.string.compressed_section, 0), a.getString(R.string.no_compressed),
-                a.getString(R.string.snapshots_section, 1), snap.name), rows.rows.map { it.title })
-            assertTrue("real sizes, not MediaStore's 0 before its scan", rows.rows[1].details.contains(android.text.format.Formatter.formatShortFileSize(a, again.length())))
-            val grid = a.library.layoutManager as androidx.recyclerview.widget.GridLayoutManager
-            assertEquals("a snapshot is a big thumbnail, half the width", 1, grid.spanSizeLookup.getSpanSize(6))
-            assertEquals(2, grid.spanSizeLookup.getSpanSize(1))
-            assertEquals("the open video stays highlighted", Uri.fromFile(File(DesktopEngine.video)), rows.active)
-            assertEquals("the player still shows the open video", Uri.fromFile(File(DesktopEngine.video)), a.player.currentMediaItem!!.localConfiguration!!.uri)
-            settle(); shot(a, "08_artifacts")
-            a.findViewById<View>(R.id.tab_crops).performClick(); idle()
+            // Everything made waits behind the button at the left.
+            tap(R.id.made); settle(); shotSheet("08_made")
+            val titles = a.rows.rows.map { it.title }
+            assertEquals("newest first", listOf(a.getString(R.string.crops_section, 2), again.name, out.name, a.getString(R.string.snapshots_section, 2)), titles.take(4))
+            assertTrue("real sizes, not MediaStore's 0 before its scan", a.rows.rows[1].details.contains(android.text.format.Formatter.formatShortFileSize(a, again.length())))
+            assertEquals("the open video stays highlighted", Uri.fromFile(File(DesktopEngine.video)), a.rows.active)
+            a.closeSheet()
 
-            // Compress: presets for the open video; start x265, watch FFmpeg's own progress, cancel; then x264 to the end.
-            a.findViewById<View>(R.id.tab_compress).performClick(); idle()
-            assertEquals(View.VISIBLE, a.compressList.visibility)
-            fun card(id: String): CompressList.Card {
-                val i = Compress.PRESETS.indexOfFirst { it.id == id }
-                a.compressList.scrollToPosition(i); a.compressList.measure(View.MeasureSpec.makeMeasureSpec(a.compressList.width, View.MeasureSpec.EXACTLY), View.MeasureSpec.makeMeasureSpec(a.compressList.height, View.MeasureSpec.EXACTLY))
-                a.compressList.layout(a.compressList.left, a.compressList.top, a.compressList.right, a.compressList.bottom); idle()
-                return a.compressList.findViewHolderForAdapterPosition(i)!! as CompressList.Card
-            }
-            assertTrue("the player keeps its space", a.findViewById<View>(R.id.player).height > a.compressList.height)
-            card("hevc").itemView.performClick(); idle() // open: pros, cons, flags
-            assertEquals(View.VISIBLE, card("hevc").flags.visibility)
-            assertTrue(card("hevc").flags.text.contains("-c:v libx265 -preset fast -crf 24"))
-            settle(); shot(a, "08b_compress")
-            card("hevc").go.performClick()
-            waitUntil { Regex("frame [1-9].* fps").containsMatchIn(a.presets.live.orEmpty()) } // FFmpeg's statistics, not an estimate
-            println("compress progress: ${a.presets.live}")
-            settle(); shot(a, "08c_compressing")
-            assertEquals(a.getString(R.string.cancel), card("hevc").go.text.toString())
-            assertTrue("other presets wait", !card("h264q").go.isEnabled)
-            card("hevc").go.performClick()
-            waitUntil(60_000) { a.compressing == null }
+            // Compress the whole video: start x265, cancel with the same button; then x264 to the end.
+            repeat(2) { a.pick(a.studio.blocks[0].id); tap(R.id.bin) }; assertEquals("Compress", text(R.id.save_title))
+            save("Small"); waitUntil { (Work.running?.stats?.frame ?: 0) > 0 } // FFmpeg's statistics, not an estimate
+            pass(600); Thread.sleep(550); assertEquals("Tap to cancel", text(R.id.save_sub)); shot("08b_compressing")
+            tap(R.id.save); waitUntil { Work.running == null }
             assertEquals("cancelled: nothing saved", 0, FakeMediaStore.files.values.count { it.parent!!.endsWith("Download/crops/compressed") })
-            card("h264q").go.performClick()
-            waitUntil(120_000) { a.compressing == null }
-            val small = FakeMediaStore.files.getValue(a.lastCompressed ?: error("compress failed"))
-            assertTrue(small.path, Regex(".*/Download/crops/compressed/${java.io.File(DesktopEngine.video).nameWithoutExtension}_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
+            waitUntil { WorkService.title == null }; save("Plays anywhere")
+            val small = saved(SavedSession.COMPRESS)
+            assertTrue(small.path, Regex(".*/Download/crops/compressed/${File(DesktopEngine.video).nameWithoutExtension}_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
             assertEquals(ExportTest.probe.pts.indices.toList(), ExportTest.identify(small.path).first)
             assertTrue("smaller: ${small.length()} bytes", small.length() < File(DesktopEngine.video).length() * 0.7)
-            val saved = a.findViewById<android.widget.TextView>(R.id.status).text.toString()
-            assertTrue(saved, Regex("Saved ${Regex.escape(small.name)}: .+ → .+ \\(\\d+%\\) in .+").matches(saved) && !saved.contains("?"))
-            assertEquals("header + the new file", listOf(a.getString(R.string.compressed_videos), small.name), a.presets.rows.map { it.title })
+            text(R.id.note_text).let { assertTrue(it, Regex("Saved ${Regex.escape(small.name)}: .+ → .+ \\(\\d+%\\) in .+").matches(it) && !it.contains("?")) }
             assertEquals("same creation time as the original", ExportTest.probe.creationUs, Export.parseProbe(ExportTest.engine.ffprobe(Export.probeStreamsArgs(small.path)), "0\n")?.creationUs)
             assertEquals(ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[small])
-            a.compressList.scrollToPosition(0); idle()
-            settle(); shot(a, "08d_compressed")
             val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-            // Artifacts lists it too (badge until visited). Tap it: the whole app now works on the compressed video.
-            assertEquals(1, a.tabs.getBadge(R.id.tab_artifacts)!!.number)
-            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
-            assertEquals(listOf(a.getString(R.string.compressed_section, 1), small.name), rows.rows.drop(3).take(2).map { it.title })
-            settle(); shot(a, "08e_artifacts_compressed")
-            val smallUri = FakeMediaStore.files.entries.first { it.value == small }.key
-            a.library.findViewHolderForAdapterPosition(4)!!.itemView.performClick()
-            waitUntil { a.probe != null }
-            assertEquals(R.id.tab_crops, a.tab); assertEquals(smallUri, a.uri)
-            assertEquals(smallUri, a.player.currentMediaItem!!.localConfiguration!!.uri)
-            assertEquals("🎬 ${small.name}", a.findViewById<android.widget.TextView>(R.id.context_name).text.toString())
-            assertEquals(small.path, a.findViewById<android.widget.TextView>(R.id.context_path).text.toString())
-            assertEquals("a fresh start: no marks", 0, a.session.clips.size)
-            assertEquals(Origin.COMPRESS, a.probe!!.origin!!.kind)
-            settle(a); shot(a, "08f_working_on_compressed")
-            assertAllTilesExact(a)
-            // A snapshot here comes from the original, frame for frame (the compressed video is 1:1).
-            drag(a.strip, -2.3f * a.resources.getDimensionPixelSize(R.dimen.tile_width))
-            val f2 = a.currentFrame()
-            a.findViewById<View>(R.id.snapshot).performClick()
-            waitUntil { !a.snapshotting }
-            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, f2)
+            listOf("compress hevc (Small)", "work: trying MediaCodec", "work: cancelled", "work: compress CANCELLED", "work: compress SAVED").forEach { assertTrue("log has '$it'", clog.contains(it)) }
+
+            // Open it: the whole app now works on the compressed video, and a photo there comes from the original, frame for frame.
+            fun made(f: File) { tap(R.id.made); a.rows.rows.first { it.title == f.name }.onClick!!(); waitUntil { a.probe != null && a.sessionId != null }; assertEquals(f, FakeMediaStore.files.getValue(a.uri!!)) }
+            made(small)
+            assertEquals(a.uri, a.player.currentMediaItem!!.localConfiguration!!.uri); assertEquals(small.nameWithoutExtension, text(R.id.project_name))
+            assertEquals("a fresh start", 0, a.studio.clips.size); assertEquals(Origin.COMPRESS, a.probe!!.origin!!.kind)
+            settle(); assertAllTilesExact(a); at(63)
+            tap(a.shutter); waitUntil { !a.snapshotting }
+            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, 63); assertEquals("Photo saved from the original", text(R.id.note_text))
             assertTrue(ShadowLog.getLogsForTag(TAG).any { it.msg.startsWith("snapshot saved") && it.msg.contains("of the original") })
-
-            // Now work on the first export (clips #2 then #1): its strip, and a snapshot that maps back to clip #2's frames.
-            a.findViewById<View>(R.id.tab_artifacts).performClick(); idle()
-            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
-            waitUntil { a.probe != null }
-            assertEquals(ids.size, a.probe!!.pts.size)
-            assertEquals(listOf(in2..out2, in1..out1), a.probe!!.origin!!.clips)
-            a.findViewById<View>(R.id.snapshot).performClick() // at its frame 0 = the original's frame in2
-            waitUntil { !a.snapshotting }
-            assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, in2)
-            assertEquals("one clip: the export's own date is its first frame's; two joined: the original's", ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[out])
-            turnWheel(a, -2); turnWheel(a, +6) // zoom out and in on the artifact too
-            assertTrue(a.timeline.perFrame)
-            settle(a); assertAllTilesExact(a); shot(a, "08g_working_on_export")
-            listOf("compress hevc (Small)", "work: trying MediaCodec", "work: cancelled", "work: compress CANCELLED", "work: compress SAVED")
-                .forEach { assertTrue("log has '$it'", clog.contains(it)) }
-
-            // Logs: copy the live log, save it as a file, copy the file.
-            a.findViewById<View>(R.id.tab_logs).performClick(); idle()
-            val clipboard = a.getSystemService(android.content.ClipboardManager::class.java)
-            fun clip() = clipboard.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
-            assertEquals(2, rows.itemCount) // live log + "save as a file"
-            a.library.findViewHolderForAdapterPosition(0)!!.itemView.performClick()
-            waitUntil { clip().contains("probe: 142 frames") }
-            a.library.findViewHolderForAdapterPosition(1)!!.itemView.performClick()
-            waitUntil { rows.itemCount == 3 }
-            assertTrue(rows.rows[2].title, Regex("crops_\\d{8}-\\d{6}\\.log").matches(rows.rows[2].title))
-            assertTrue("saved log shows its size: ${rows.rows[2].details}", !rows.rows[2].details.startsWith("0 B"))
-            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
-            a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
-            waitUntil { clip().contains("work: export SAVED") }
-            settle(); shot(a, "09_logs")
-
-            // Back to Crops: still the export, at the frame where we left it.
-            val editorFrame = a.currentFrame()
-            a.findViewById<View>(R.id.tab_crops).performClick(); idle()
-            assertEquals(a.uri, a.player.currentMediaItem!!.localConfiguration!!.uri)
-            assertEquals(editorFrame, a.currentFrame())
-
-            a.findViewById<View>(R.id.settings).performClick()
-            settings = shadowOf(a).nextStartedActivity
+            made(out)
+            assertEquals(listOf(two, one), a.probe!!.origin!!.clips); at(0)
+            tap(a.shutter); waitUntil { !a.snapshotting }; assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), ExportTest.probe, two.first)
+            assertEquals("two joined: the original's date", ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[out])
+            turnWheel(-2); turnWheel(+6); assertTrue(a.timeline.perFrame); settle(); assertAllTilesExact(a); shot("08g_working_on_export")
+            projects(); a.sheet!!.findViewById<View>(R.id.settings)!!.performClick(); assertEquals(SettingsActivity::class.java.name, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.component!!.className)
         }
+        settings()
+    }
 
-        // Settings > Storage, opened from the gear button while the video is still open.
+    /** Settings: the log, the lane, where the bytes are, the version. */
+    private fun settings() {
         val exports = FakeMediaStore.files.values.filter { it.parent!!.endsWith("Download/crops") }
-        assertEquals(2, exports.size)
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(ApplicationProvider.getApplicationContext()).edit().remove(LANE_KEY).commit()
-        ActivityScenario.launch<SettingsActivity>(settings!!).onActivity { s ->
+        ActivityScenario.launch(SettingsActivity::class.java).use { app -> app.onActivity { s ->
+            fun idle() = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            fun waitUntil(cond: () -> Boolean) { val end = System.currentTimeMillis() + 30_000; while (!cond()) { check(System.currentTimeMillis() < end) { "timed out" }; idle(); Thread.sleep(20) } }
             val f = s.supportFragmentManager.findFragmentById(R.id.settings) as androidx.preference.PreferenceFragmentCompat
-            waitUntil { f.findPreference<androidx.preference.Preference>("downloads/Download/crops") != null }
-            settle(); shot(s, "10_storage")
-            fun summary(key: String) = f.findPreference<androidx.preference.Preference>(key)!!.summary.toString().also { println("$key: $it") }
+            fun pref(key: String) = f.findPreference<androidx.preference.Preference>(key)
+            waitUntil { pref("downloads/Download/crops") != null }
+            repeat(15) { idle(); Thread.sleep(20) }
+            File("build/screens/10_settings.png").outputStream().use { s.window.decorView.drawToBitmap().compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            fun summary(key: String) = pref(key)!!.summary.toString().also { println("$key: $it") }
             val size = android.text.format.Formatter.formatShortFileSize(s, exports.sumOf { it.length() })
             assertEquals("$size · 2 files · Exports", summary("downloads/Download/crops"))
-            assertTrue(summary("downloads/Download/crops/logs").contains("1 file · Saved logs"))
             assertTrue(summary("memory/Thumbnails").matches(Regex("[1-9].* · [1-9]\\d* frames, up to 64 MB")))
-            assertTrue(summary("phone/Free space").contains(" of "))
-            assertTrue(summary("folders/cache").contains("Android may clear it"))
-            assertTrue("export scratch is gone", f.findPreference<androidx.preference.Preference>("folders/cache/export") == null)
-            assertTrue(f.findPreference<androidx.preference.Preference>("app_info")!!.intent!!.action == android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            assertTrue(summary("phone/Free space").contains(" of ")); assertTrue(summary("folders/cache").contains("Android may clear it"))
+            assertTrue("export scratch is gone", pref("folders/cache/export") == null)
+            assertEquals(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pref("app_info")!!.intent!!.action)
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
-                assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.17.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
-            assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
-        }
+            assertEquals("Crops 0.18.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
+            // The log: on the clipboard, and as a file.
+            pref("log_copy")!!.performClick(); waitUntil { summary("log_copy").startsWith("Copied") }
+            assertTrue(s.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.contains("probe: 142 frames"))
+            pref("log_save")!!.performClick(); waitUntil { summary("log_save").startsWith("Saved") }
+            FakeMediaStore.files.values.single { it.parent!!.endsWith("Download/crops/logs") }.let { assertTrue(it.name, Regex("crops_\\d{8}-\\d{6}\\.log").matches(it.name)); assertTrue(it.readText().contains("work: export SAVED")) }
+        } }
     }
+
+    private fun assertEquals(expected: Long, actual: Long, tolerance: Int) = assertTrue("expected $expected ±$tolerance, got $actual", kotlin.math.abs(expected - actual) <= tolerance)
 
     // ---- helpers ----
 
@@ -398,44 +300,10 @@ class UiTest {
     }
 
     /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */
-    private fun turnWheel(a: MainActivity, detents: Int) { // the ring stays where it is let go: add what Android's touch slop swallows
-        val slop = 18 * a.resources.displayMetrics.density * Integer.signum(detents)
-        drag(a.findViewById(R.id.zoom_wheel), -detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step) - slop, clock = true)
-        shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(400)) // the magnet, when it stopped next to a detent
-    }
-
-    private fun idle() = shadowOf(Looper.getMainLooper()).idle()
-
-    private fun waitUntil(timeoutMs: Long = 30_000, cond: () -> Boolean) {
-        val end = System.currentTimeMillis() + timeoutMs
-        while (!cond()) {
-            check(System.currentTimeMillis() < end) { "timed out" }
-            idle(); Thread.sleep(20)
-        }
-        idle()
-    }
-
-    /** Let async work (FFmpeg thumbnails, player) land before a screenshot. */
-    private fun settle(a: MainActivity? = null) {
-        repeat(15) { idle(); Thread.sleep(20) }
-        if (a != null) waitUntil(60_000) { a.thumbs?.busy != true }
-    }
-
-    /** A slow finger drag (no fling): negative dx = finger moves left = later frames. */
-    private fun drag(v: View, dx: Float, clock: Boolean = false) {
-        val y = v.height / 2f; val x0 = v.width / 2f
-        val down = SystemClock.uptimeMillis(); var t = down
-        v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_DOWN, x0, y, 0))
-        val steps = 40
-        for (i in 1..steps) {
-            t += 200
-            v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_MOVE, x0 + dx * i / steps, y, 0))
-            if (clock) shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(50)) else idle() // the wheel's haptics pace themselves by the clock
-        }
-        t += 1000
-        v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_MOVE, x0 + dx, y, 0))
-        v.dispatchTouchEvent(MotionEvent.obtain(down, t, MotionEvent.ACTION_UP, x0 + dx, y, 0))
-        idle()
+    private fun Phone.turnWheel(detents: Int) { // the ring stays where it is let go: add what Android's touch slop swallows
+        val slop = 18 * d * Integer.signum(detents); val v = v<View>(R.id.zoom_wheel)
+        finger(v, v.width / 2f, v.height / 2f, v.width / 2f - detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step) - slop)
+        pass(400) // the magnet, when it stopped next to a detent
     }
 
     /**
@@ -453,12 +321,8 @@ class UiTest {
             assertTrue("scrolled $dx px: ${common.size} moments drawn both times", common.size > before.size / 2)
             common.forEach { ms -> assertTrue("y at $ms ms moved: ${before[ms]} -> ${after[ms]}", kotlin.math.abs(before.getValue(ms) - after.getValue(ms)) < 0.01f) }
         }
-        a.strip.scrollBy(-15, 0); idle()
+        a.strip.scrollBy(-15, 0)
         println("lane ${a.laneStyle()}: ${before.size} points pinned at ${a.timeline.levelLabel()} per tile")
-    }
-
-    private fun shot(a: android.app.Activity, name: String) {
-        File(screens, "$name.png").outputStream().use { a.window.decorView.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     }
 
     private fun assertEquals(expected: Int, actual: Int, tolerance: Int) =

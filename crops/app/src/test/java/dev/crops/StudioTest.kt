@@ -11,7 +11,7 @@ import kotlin.math.abs
 class StudioTest {
     /** Irregular frame times, like the phone's. */
     private val pts = LongArray(300) { it * 33_333L + (it % 5) * 400 }
-    private fun studio(vararg clips: IntRange) = Studio(pts, clips.mapIndexed { i, c -> Session.Clip(i + 1, c.first, c.last) })
+    private fun studio(vararg clips: IntRange) = Studio(pts, clips.mapIndexed { i, c -> Clip(i + 1, c.first, c.last) })
 
     @Test fun clipsStartBackToBackInTheOrderGiven() {
         val s = studio(100..129, 0..9, 299..299)
@@ -22,38 +22,53 @@ class StudioTest {
     }
 
     @Test fun movingStopsWhenTheFirstEdgeReachesZeroAndKeepsSync() {
-        val s = studio(100..129)
-        s.trimAudio(1, pts[90], pts[110]); s.settle() // sound starts 10 frames before the picture
-        s.move(1, 2_000_000)
+        fun loose(video: IntRange) = Studio(pts, listOf(Studio.Block(1, video, pts[90], pts[110], 0)), true) // trimmed apart, before 0.18.0
+        val s = loose(100..129); s.move(1, 2_000_000)
         val gap = s.videoFrom(s.block(1)) - s.audioFrom(s.block(1))
         assertEquals(pts[100] - pts[90], gap)
         s.move(1, -99_000_000)
         assertEquals(0L, s.audioFrom(s.block(1)))
         assertEquals(gap, s.videoFrom(s.block(1)))
-        s.trimVideo(1, 80, 129); s.settle() // now the picture is first
-        s.move(1, -1)
-        assertEquals(0L, s.videoFrom(s.block(1)))
+        val p = loose(80..129); p.move(1, -99_000_000) // now the picture is first
+        assertEquals(0L, p.videoFrom(p.block(1)))
     }
 
-    @Test fun trimmingHasWallsAtTheSourcesEndsAndNeverEmptiesABar() {
+    @Test fun trimmingStopsAtTheSourcesEndsAndNeverEmptiesAClip() {
         val s = studio(100..129)
-        s.trimVideo(1, -5, 129); assertEquals(0..129, s.block(1).video)
-        s.trimVideo(1, 0, 9999); assertEquals(0..299, s.block(1).video)
-        s.trimVideo(1, 500, 299); assertEquals(299..299, s.block(1).video)
-        s.trimVideo(1, 299, 10); assertEquals("the right edge stops at the left one", 299..299, s.block(1).video)
-        val end = pts.last() + Export.frameUs(pts)
-        s.trimAudio(1, -1, 99_000_000); s.block(1).let { assertEquals(0L to end, it.audioFrom to it.audioTo) }
-        s.trimAudio(1, end + 5, end); s.block(1).let { assertEquals(Export.frameUs(pts), it.audioTo - it.audioFrom) }
+        s.trim(1, true, -5); assertEquals(0..129, s.block(1).video)
+        s.trim(1, false, 9999); assertEquals(0..299, s.block(1).video)
+        s.trim(1, true, 500); assertEquals("it stops at the other end", 299..299, s.block(1).video)
+        s.trim(1, false, 10); assertEquals(299..299, s.block(1).video)
+        assertTrue("picture and sound are one", s.whole(s.block(1))); assertEquals(Export.frameUs(pts), s.length)
+        val old = Studio(pts, listOf(Studio.Block(1, 100..129, pts[90], pts[110], 0)), true)
+        old.trim(1, false, 119); assertEquals("a sound trimmed apart keeps its own start", pts[90], old.block(1).audioFrom)
     }
 
-    @Test fun growingTheFirstClipLeftPushesEverythingRight() {
-        val s = studio(100..129, 0..9)
-        val second = s.start(s.block(2))
-        s.trimVideo(1, 90, 129)
-        assertTrue(s.start(s.block(1)) < 0)
-        s.settle()
-        assertEquals(0L, s.start(s.block(1)))
-        assertEquals(second + pts[100] - pts[90], s.start(s.block(2)))
+    /** One row: whatever is done, clips follow each other. Placed by hand, they stay where they are. */
+    @Test fun clipsFollowEachOtherUntilOneIsPlacedByHand() {
+        val s = studio(100..129, 0..9, 50..59)
+        fun closed() { assertEquals(0L, s.start(s.blocks[0])); s.blocks.zipWithNext { a, b -> assertEquals(s.end(a), s.start(b)) }; assertTrue(!s.edited && s.plain) }
+        s.trim(1, true, 90); closed(); s.trim(2, false, 5); closed()
+        s.reorder(3, 0); closed(); assertEquals(listOf(3, 1, 2), s.blocks.map { it.id })
+        s.remove(1); closed(); assertEquals(listOf(3, 2), s.blocks.map { it.id })
+        s.move(2, 500_000); assertTrue(s.edited && !s.plain)
+        val at = s.start(s.block(2)); s.trim(3, false, 51); assertEquals(at, s.start(s.block(2)))
+        assertEquals("the new one goes on top, at the end", 4, s.add(9, 7)); assertEquals(4, s.blocks[0].id); assertEquals(7..9, s.blocks[0].video)
+        s.trim(3, true, 0); assertTrue(s.start(s.block(3)) < 0); s.settle(); assertEquals(0L, s.start(s.block(3)))
+        s.remove(4); s.remove(2); assertTrue("one clip alone has no place", !s.edited)
+    }
+
+    @Test fun undoGoesBackStepByStep() {
+        val s = Studio(pts); assertTrue(!s.canUndo && !s.undo())
+        val was = mutableListOf<List<Studio.Block>>()
+        fun step(edit: () -> Unit) { was += s.blocks; edit() }
+        step { s.add(10, 19) }; step { s.add(30, 39) }
+        step { s.remember(); s.trim(1, true, 5); s.trim(1, true, 3) } // one drag, one step
+        s.remember(); s.forget() // a drag nothing came of
+        step { s.remember(); s.move(2, 900_000) }; step { s.toggleAudio(1) }; step { s.remove(2) }
+        while (was.isNotEmpty()) { assertTrue(s.undo()); assertEquals(was.removeLast(), s.blocks) }
+        assertTrue(!s.canUndo); assertEquals("numbers come back too", 1, s.nextId)
+        repeat(60) { s.add(0, 1) }; var n = 0; while (s.undo()) n++; assertEquals(50, n)
     }
 
     @Test fun draggingUpPutsAClipOnTop() {
@@ -78,20 +93,6 @@ class StudioTest {
         s.place(2, -99_000_000, 0, near); assertEquals("the wall", 0L, s.start(s.block(2)))
     }
 
-    @Test fun trimmingByHandLandsOnFramesAndCatches() {
-        val s = studio(0..59, 100..129)
-        val from = s.videoFrom(s.block(2))
-        assertEquals(null, s.trim(2, Studio.Edge.VIDEO_OUT, s.videoTo(s.block(2)) + 340_000, 0, 10_000))
-        assertEquals("ten frames more", 100..139, s.block(2).video)
-        assertEquals("only that edge moved", from, s.videoFrom(s.block(2)))
-        assertEquals(pts[130], s.block(2).audioTo)
-        assertEquals("sound catches on its own picture", s.videoTo(s.block(2)), s.trim(2, Studio.Edge.AUDIO_OUT, s.videoTo(s.block(2)) - 30_000, 0, 50_000))
-        assertEquals(s.videoTo(s.block(2)), s.audioTo(s.block(2)))
-        s.trim(2, Studio.Edge.VIDEO_OUT, 99_000_000, 0, 10_000)
-        assertEquals(299, s.block(2).video.last); assertTrue(s.atWall(s.block(2), Studio.Edge.VIDEO_OUT))
-        s.trim(1, Studio.Edge.AUDIO_IN, -5_000_000, 0, 10_000); assertTrue(s.atWall(s.block(1), Studio.Edge.AUDIO_IN))
-    }
-
     @Test fun hidingShowsWhatIsUnderAndMovesNothing() {
         val s = studio(0..59, 100..129); s.move(2, -1_000_000); s.toRow(2, 0)
         val length = s.length; val at = s.videoFrom(s.block(2))
@@ -102,12 +103,12 @@ class StudioTest {
         s.toggleVideo(2); assertEquals(100, s.frameAt(at)!!.first)
     }
 
-    @Test fun newPicksKeepTheEdits() {
-        val s = studio(0..59, 100..129, 200..209); s.move(2, 3_000_000)
-        val two = s.block(2); assertTrue(s.edited)
-        s.sync(listOf(Session.Clip(2, 100, 129), Session.Clip(4, 5, 9), Session.Clip(3, 200, 209)))
-        assertEquals(listOf(2, 3, 4), s.blocks.map { it.id }); assertEquals(two, s.block(2))
-        assertEquals("the new one joins at the end", s.end(two), s.start(s.block(4)))
+    /** 0.17.0 had clips beside the timeline; whatever it doesn't hold joins at the end. */
+    @Test fun clipsTheRowsDontHoldJoinAtTheEnd() {
+        val rows = studio(0..59, 100..129).also { it.move(2, 3_000_000) }.blocks
+        val s = Studio(pts, rows, true, listOf(Clip(2, 100, 129), Clip(4, 5, 9), Clip(1, 0, 59)), 6)
+        assertEquals(listOf(1, 2, 4), s.blocks.map { it.id }); assertEquals(rows, s.blocks.take(2))
+        assertEquals(s.end(s.block(2)), s.start(s.block(4))); assertEquals(6, s.nextId)
     }
 
     /** Random edits: at every moment, the runs show what "first row with video here" says, without holes. */
@@ -120,9 +121,9 @@ class StudioTest {
                 when (r.nextInt(5)) {
                     0 -> s.move(id, r.nextInt(6_000_000) - 3_000_000L)
                     1 -> s.toRow(id, r.nextInt(9))
-                    2 -> s.trimVideo(id, r.nextInt(300), r.nextInt(300))
+                    2 -> s.trim(id, r.nextBoolean(), r.nextInt(300))
                     4 -> s.toggleVideo(id)
-                    3 -> s.trimAudio(id, r.nextInt(9_000_000).toLong(), r.nextInt(9_000_000).toLong())
+                    3 -> if (s.edited) s.toggleAudio(id) else s.reorder(id, r.nextInt(9))
                 }
                 s.settle()
             }
@@ -152,8 +153,7 @@ class StudioTest {
         val e = DesktopEngine(DesktopEngine.ffDir); val v = DesktopEngine.video
         val p = Export.parseProbe(e.ffprobe(Export.probeStreamsArgs(v)), e.ffprobe(Export.probeFramesArgs(v)))!!
         val last = p.pts.lastIndex
-        val s = Studio(p.pts, listOf(Session.Clip(1, 30, 89), Session.Clip(2, 0, 20), Session.Clip(3, last, last)))
-        s.trimAudio(1, p.pts[20], p.pts[80]); s.settle()
+        val s = Studio(p.pts, Studio(p.pts, listOf(Clip(1, 30, 89), Clip(2, 0, 20), Clip(3, last, last))).blocks.map { if (it.id == 1) it.copy(audioFrom = p.pts[20], audioTo = p.pts[80]) else it }, true)
         s.move(2, -700_000); s.move(3, 400_000) // #2 overlaps #1; #3 is one frame after a silence
         fun shorts(b: ByteArray) = ShortArray(b.size / 2).also { java.nio.ByteBuffer.wrap(b).order(java.nio.ByteOrder.LITTLE_ENDIAN).asShortBuffer().get(it) }
         val whole = shorts(e.run("ffmpeg", listOf("-v", "error", "-i", v, "-af", "aresample=48000:async=1:first_pts=0", "-ac", "2", "-f", "s16le", "-")))
