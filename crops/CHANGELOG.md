@@ -4,6 +4,18 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.21.2] - 2026-12-22
+
+### Changed
+- **The log is far shorter and easy to search.** Every line of Crops' own begins with its topic (`pause:`, `play:`, `work:` …). FFmpeg's own words, 84% of a real log, are now whole lines and appear only while a file is made or when something fails; every other run is one line with its result, time and memory.
+- A log too long for the clipboard now loses its middle, not its beginning, which says what phone it is.
+
+### Fixed
+- Thumbnails could stay away for as long as a video was open, if it was read before the screen was first laid out. Seen in tests only.
+
+### Internal
+- The whole test suite takes about 2 min 25 s instead of 8 min 11 s: files FFmpeg made before are used again while nothing they depend on changed. `tools/release.sh` tests, builds and publishes in one go.
+
 ## [0.21.1] - 2026-12-22
 
 ### Fixed

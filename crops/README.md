@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.21.1. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.21.2. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -208,7 +208,9 @@ cd crops && ./gradlew testDebugUnitTest
 
 `tools/setup.sh` installs the desktop FFmpeg the tests use: **9.1, the phone's own release**, pinned package by package (`tools/env/ffmpeg-9.1-linux-64.lock`, conda-forge) into `.tools/ffmpeg/bin`. Gradle finds it and the reference clip `testdata/20261220_210543.mp4` (the three S25 FE clips are committed in `testdata/`) by itself; `FFMPEG_DIR` and `CROPS_TEST_VIDEO` still override them.
 
-Tests run in parallel: one JVM per test class, and the cut checks on separate threads (about 27 s for the whole suite on 4 CPUs).
+Four test classes run at a time, each in its own process, and the cut checks on separate threads. More at once gains nothing on 4 CPUs (measured: 180 s with six, 194 s with four).
+
+Most of the time went into FFmpeg making the same files again, so what it made is kept in `app/build/known` and used again while the command, its input files and FFmpeg itself are the same (`Known.kt`). Change any of them and it really runs. What is tested by watching or cancelling a save always runs. The whole suite, 122 tests on 4 CPUs, took 8 min 11 s before; it now takes about 2 min 25 s, or 6 min 30 s with nothing kept. `CROPS_FRESH=1` has everything really run, every time, for a release or when in doubt (10 min with the release build); `app/build/known/log.txt` lists what ran and took long.
 
 Without FFmpeg or the clip, the FFmpeg-backed tests are skipped (not failed). Not covered off-device: MediaCodec itself, the on-screen video (Robolectric can't decode it), Android's real MediaProvider, and `logcat`.
 

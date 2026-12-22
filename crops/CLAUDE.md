@@ -23,7 +23,7 @@ with `crops/signing/crops-debug.keystore`, so any machine's build installs over 
 - Prefer FFmpeg, the Android SDK/Jetpack or battle-tested libraries to new code; new code is the last resort.
 - No visible quality loss on a phone screen.
 - Progress shown to the user comes from FFmpeg itself.
-- Commit and push often, WIP included. Rebuild `crops/Crops.apk` (`./gradlew assembleRelease`, copy
-  `app/build/outputs/apk/release/app-release.apk`) and give the owner the raw GitHub link to it on the branch.
+- Commit and push often, WIP included. Publish with `CROPS_FRESH=1 tools/release.sh "what is new"`: all tests and the build side by side,
+  then `crops/Crops.apk` is replaced, committed and pushed, only if both are fine. Then give the owner the raw GitHub link to it on the branch.
 - Keep [STATE.md](STATE.md) true in the same commit as the work, and write every surprise the phone springs into its QUIRKS.md.
-- Bump `versionCode`/`versionName`, README's version line, UiTest's version check and CHANGELOG.md for each APK.
+- Bump `versionCode`/`versionName`, README's version line, CompressUiTest's version check and CHANGELOG.md for each APK.

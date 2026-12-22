@@ -7,7 +7,7 @@
 #
 # First bump versionCode and versionName, and write the version into README.md, CHANGELOG.md, STATE.md and CompressUiTest.
 # Tests take over what FFmpeg made before if nothing it depends on changed (Known.kt); CROPS_FRESH=1 has it all made again.
-set -euo pipefail
+set -euo pipefail # so no "| grep -q" below: it stops reading early, which fails the command before it
 cd "$(dirname "$0")/.."
 CERT=9745b2426053847c4680504f9c6451aca655a5c73bf0de014ef8f8f10c93b82c # any other key can't install over the phone's copy
 SDK=$(sed -n 's/^sdk.dir=//p' local.properties)
@@ -24,13 +24,14 @@ if [ "${1:-}" != --check ]; then
 fi
 
 start=$SECONDS
-if ! ./gradlew testDebugUnitTest assembleRelease >$LOG 2>&1; then
+fresh=(); [ -n "${CROPS_FRESH:-}" ] && fresh=(--rerun) # else Gradle may skip tests that passed on this very code
+if ! ./gradlew testDebugUnitTest "${fresh[@]}" assembleRelease >$LOG 2>&1; then
   grep -aE "^e:|^[A-Za-z]+ > .* FAILED|tests completed|What went wrong" -A3 $LOG | head -60 >&2; fail "see $LOG"
 fi
 apk=app/build/outputs/apk/release/app-release.apk
-"$SDK/build-tools/37.0.0/apksigner" verify --print-certs $apk 2>/dev/null | grep -q "$CERT" || fail "wrong certificate"
-"$SDK/build-tools/37.0.0/aapt2" dump badging $apk | grep -q "versionCode='$code' versionName='$version'" || fail "the APK isn't $version"
-echo "Crops $version ($code): $(grep -ac ' PASSED$' $LOG) tests passed in this run, $(stat -c %s $apk) bytes, $((SECONDS - start)) s"
+"$SDK/build-tools/37.0.0/apksigner" verify --print-certs $apk 2>/dev/null | grep "$CERT" >/dev/null || fail "wrong certificate"
+"$SDK/build-tools/37.0.0/aapt2" dump badging $apk | grep "versionCode='$code' versionName='$version'" >/dev/null || fail "the APK isn't $version"
+echo "Crops $version ($code): $(cat app/build/test-results/testDebugUnitTest/*.xml | grep -c '<testcase ') tests passed, $(stat -c %s $apk) bytes, $((SECONDS - start)) s"
 [ "$1" = --check ] && exit
 
 cp $apk Crops.apk
