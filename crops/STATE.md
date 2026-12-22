@@ -5,12 +5,12 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.15.0, branch `claude/sharp-davinci-4y4aeo`._
+_Last updated: 2026-12-22, version 0.16.0, branch `claude/jolly-tesla-w0ezei`._
 
 ## In short
 
 - Crops is the owner's own Android video editor for one phone, meant to be their daily driver for quick edits. FFmpeg 9.1 and Android's players do the work; the app is glue.
-- Tabs: Crops (mark and cut), Studio (put clips on a timeline, export one new video), Compress, Artifacts, Sessions (saved edits), Logs.
+- Tabs: Crops (mark and cut), Studio (put clips on a timeline, export one new video), Compress, Artifacts, Projects (every video opened, and what was made of it), Logs.
 - Studio is the feature that matters most. It is complete end to end: select, arrange, trim, layer, mute or hide, export.
 
 ## Threads
@@ -19,13 +19,15 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/sharp-davinci-4y4aeo`.
 |---|---|---|
 | confirmed on the phone | Studio's cuts play smoothly (second decoder) | `StudioPlayer.kt` |
 | tested here, **not yet on the phone** | Muting never touches the picture | `MixSound.kt`, `StudioUiTest` |
-| tested here, **not yet on the phone** | Sessions: save as you go, restore | [SESSIONS.md](SESSIONS.md), `SessionsTest` |
+| tested here, **not yet on the phone** | Projects: kept from the moment a video opens, failed or cut-short work tried again, a 0.15.0 file opens unchanged | [SESSIONS.md](SESSIONS.md), `SessionsTest` |
 | tested here, **not yet on the phone** | Studio export, and exporting while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
-| concept, nothing built | A redesign of the whole interface. The owner chose the direction: the second one (shutter, result row, one Save), with clips never split into picture and sound, export and compress as two stages, and every project kept | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
+| **being built**: step 1 of 6 (project storage) done | The approved redesign: shutter, result row, one Save, clips never split into picture and sound, export and compress as two stages, every project kept | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
 | not started | "Export N joined" in the Crops tab takes 1.4 GB for about 20 clips; Studio's batches would fix it | `Export.exportJob`, `Studio.exportJob` |
 
 ## Open questions, for a log from the phone
 
+- Does installing 0.16.0 over 0.15.0 keep every saved session, and does an export cut short by Android come back with Try again? Only faked in tests.
+- How long does the list take? Look for `projects: N, ... read in`.
 - Does Studio's export use the hardware encoder with 4 clips per batch, and how fast is it? Look for `export: trying` and `x real time`.
 - How long after tapping the speaker does the sound change? Expected about half a second: the mix, then the speaker's buffer.
 
@@ -37,7 +39,7 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/sharp-davinci-4y4aeo`.
 
 ## Next move
 
-Build the second redesign: [HANDOFF](design/2-second-redesign/HANDOFF.md) has the order of work. Also ask the owner for the 0.15.0 log after an export in Studio, then settle the open questions above.
+Step 2 of the [HANDOFF](design/2-second-redesign/HANDOFF.md): two stages and the preset list. Also ask the owner for the 0.16.0 log after an export in Studio, then settle the open questions above.
 
 ## Map
 
