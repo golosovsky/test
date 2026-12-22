@@ -34,7 +34,7 @@ class WorkTest {
     private val EXPORT = SavedSession.EXPORT; private val COMPRESS = SavedSession.COMPRESS
 
     /** Desktop FFmpeg, told to fail or to be cancelled at one of the stages. */
-    private inner class Wrapped(private val ff: DesktopEngine) : Engine by ff {
+    private inner class Wrapped(val ff: DesktopEngine) : Engine by ff {
         /** The stage to spoil, and how. */
         var spoil: String? = null; var how: () -> Unit = {}
         val runs = java.util.concurrent.CopyOnWriteArrayList<String>()
@@ -132,10 +132,12 @@ class WorkTest {
 
     /** Cancel is over at once, though FFmpeg takes seconds to let go of x265. */
     @Test fun cancelStopsFfmpegItself() {
+        engine.ff.real = true
         assertTrue(Work.start(context, "p", job(COMPRESS).copy(preset = "hevc"), source))
         waitUntil { (Work.running?.stats?.frame ?: 0) > 0 }
         val t = System.nanoTime(); Work.cancel(); waitUntil { WorkService.title == null }
         val ms = (System.nanoTime() - t) / 1_000_000; println("cancelled in $ms ms")
+        engine.ff.real = false
         // The next one can start right away, while the old FFmpeg is still stopping. It takes nothing of it away.
         assertEquals(listOf(SavedSession.State.SAVED), states(run(job(COMPRESS).copy(id = "next"))))
         assertEquals(SavedSession.State.CANCELLED, store.load("p")!!.jobs.first().at.state); assertTrue("$ms ms", ms < 300)

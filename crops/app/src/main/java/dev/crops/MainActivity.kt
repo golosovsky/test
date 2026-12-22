@@ -27,6 +27,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.doOnNextLayout
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
@@ -346,8 +347,11 @@ class MainActivity : AppCompatActivity() {
                 probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
                 // Tiny exact frames at half the tile's pixel size (even sizes for FFmpeg).
-                thumbs = p?.let { Thumbs(engine, { engine.input(this, u) }, it, tileWidth / 4 * 2, strip.height.coerceAtLeast(2) / 4 * 2) {
-                    runOnUiThread { if (thumbs != null) showNewThumbs() } } }
+                if (p != null) {
+                    fun make() { thumbs = Thumbs(engine, { engine.input(this, u) }, p, tileWidth / 4 * 2, strip.height / 4 * 2) { runOnUiThread { if (thumbs != null) showNewThumbs() } } }
+                    // Read before the screen was first laid out (a dark or locked phone): only then is it known how high they are.
+                    if (strip.height > 0) make() else strip.doOnNextLayout { if (run == openRun) { make(); strip.post { requestThumbs() } } }
+                }
                 if (p == null) say(getString(R.string.failed_probe))
                 else { result.whole = p.pts.last() + Export.frameUs(p.pts); show(Studio(p.pts)) }
                 strip.adapter?.notifyDataSetChanged()

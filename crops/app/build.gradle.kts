@@ -46,7 +46,7 @@ android {
 android.testOptions.unitTests.isIncludeAndroidResources = true
 android.testOptions.unitTests.all {
     // One JVM per test class at a time, side by side (UiTest, ExportTest and ModelTest share nothing).
-    it.maxParallelForks = Runtime.getRuntime().availableProcessors().coerceIn(1, 4) // 4 test classes
+    it.maxParallelForks = Runtime.getRuntime().availableProcessors().let { n -> System.getenv("CROPS_FORKS")?.toInt() ?: n.coerceIn(1, 4) }
     // ExportTest drives a desktop FFmpeg 9.1 on a real camera clip; both come from the environment.
     // Defaults: what tools/setup.sh installs (FFmpeg 9.1, the phone's release) and the S25 FE reference clip.
     val ff = rootProject.file(".tools/ffmpeg/bin").takeIf { it.isDirectory }?.path

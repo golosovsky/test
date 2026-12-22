@@ -47,6 +47,9 @@ Colours: start at purple and turn the hue by the golden angle (137.5°) each tim
 Rejected:
 - **Media3 `CompositionPlayer`**: made for this, but still `@ExperimentalApi` in 1.12.0-rc02, with reports against seeking and clip
   transitions (androidx/media #3482, #3452), and it runs a decoder per layer that nobody would see.
+- **VLC (libVLC for Android)**, looked at after the pause bug: 3.7.8 and 4.0.0-eap29 tell an app only a time (`getTime`, `setTime`, both in ms), never which
+  frame is on screen, and have no step by a frame. That is the very thing the fix needed, and ExoPlayer has it (`setVideoFrameMetadataListener`).
+  Its native libraries are 55 MB for arm64 (24 MB packed; the whole app is 41 MB), with an FFmpeg of its own beside ours; no second decoder ready at a cut either, as far as the API shows.
 - **FFmpeg `concat`** for the picture: drifts (below).
 - **Timeline libraries**: a first search found whole editor apps, not a reusable view. The timeline view is the one real piece of new UI code.
 

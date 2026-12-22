@@ -6,6 +6,7 @@ import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -16,6 +17,8 @@ import org.robolectric.annotation.GraphicsMode
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 @Config(sdk = [36], qualifiers = "w411dp-h891dp-port-xxhdpi")
 class PauseTest {
+    @get:Rule val decoder = PretendDecoder(200_000)
+
     @Test fun theFrameOnScreenIsWhereItRests() {
         val pts = LongArray(300) { it * 1_000_000L / 30 }
         assertEquals("two frames ahead, as in the owner's recording", 326, Export.restingFrame(LongArray(400) { it * 33_366L + 1 }, 10_833, 326 * 33_366L + 1))
@@ -27,7 +30,6 @@ class PauseTest {
     }
 
     @Test fun pauseParksOnTheLastFrameHandedOver() {
-        pretendDecoder(200_000)
         // It passes frames on as they lie in the file, so they must lie in order: the reference clip again, without B-frames.
         val plain = java.io.File("build/plain.mp4")
         DesktopEngine(DesktopEngine.ffDir).run("ffmpeg", listOf("-v", "error", "-y", "-i", DesktopEngine.video, "-vf", "scale=-2:240", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "bframes=0:log-level=none", "-tag:v", "hvc1", "-c:a", "copy", "-fps_mode", "passthrough", plain.path))

@@ -29,7 +29,7 @@ object Known {
     init {
         val old = System.currentTimeMillis() - 2 * 86_400_000L
         dir.listFiles()?.forEach { if (it.lastModified() < old) it.delete() }
-        Runtime.getRuntime().addShutdownHook(Thread { File(dir, "log.txt").appendText("${hits.get()} known, ${runs.get()} run\n") })
+        Runtime.getRuntime().addShutdownHook(Thread { File(dir, "log.txt").appendText("${hits.get()} known, ${runs.get()} run\n" + slow.joinToString("") { "$it\n" }) })
     }
 
     private val sums = ConcurrentHashMap<List<Any>, String>()
@@ -53,7 +53,8 @@ object Known {
         for ((i, a) in args.withIndex()) {
             if (i == args.lastIndex && makes != null) { said.append("\u0000to ").append(makes.extension); continue }
             val f = File(a)
-            if (f.isFile) said.append("\u0000file ").append(sum(f))
+            if (i > 0 && args[i - 1].startsWith("-metadata")) said.append('\u0000').append(a) // text, whatever it says
+            else if (f.isFile) said.append("\u0000file ").append(sum(f))
             else if (Regex("(?<![\\w.:])/(?:tmp|root|home)/").containsMatchIn(a)) return null // a path inside a filter or an option
             else said.append('\u0000').append(a)
         }
@@ -62,7 +63,7 @@ object Known {
 
     /** The output of [tool] with [args], from [run] if it isn't known; what the command makes as a file is then there too. Null: it failed. */
     fun output(ffDir: String, tool: String, args: List<String>, run: () -> ByteArray?): ByteArray? {
-        val (key, makes) = key(ffDir, tool, args) ?: return run().also { runs.incrementAndGet() }
+        val (key, makes) = key(ffDir, tool, args) ?: return really(tool, args, run)
         val said = File(dir, key); val made = File(dir, "$key.made")
         return alone(key) {
             if (said.isFile && (makes == null || made.isFile)) {
@@ -70,14 +71,20 @@ object Known {
                 if (makes != null) made.copyTo(makes, overwrite = true)
                 return@alone said.readBytes()
             }
-            runs.incrementAndGet()
-            val out = run() ?: return@alone null
+            val out = really(tool, args, run) ?: return@alone null
             if (out.size <= MAX && (makes == null || makes.isFile && makes.length() <= MAX)) {
                 if (makes != null) keep(made) { makes.copyTo(it, overwrite = true) }
                 keep(said) { it.writeBytes(out) } // last: it says that all is there
             }
             out
         }
+    }
+
+    private val slow = java.util.concurrent.ConcurrentLinkedQueue<String>()
+    /** Run it, and note what takes long: build/known/log.txt says where the suite's time still goes. */
+    fun <T> really(tool: String, args: List<String>, run: () -> T): T {
+        runs.incrementAndGet(); val from = System.nanoTime()
+        try { return run() } finally { ((System.nanoTime() - from) / 1e9).let { if (it > 1.5) slow += "%6.1f s  $tool ${args.joinToString(" ").replace('\n', ' ').take(900)}".format(it) } }
     }
 
     private fun keep(to: File, write: (File) -> Unit) {

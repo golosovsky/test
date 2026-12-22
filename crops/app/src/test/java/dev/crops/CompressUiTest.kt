@@ -23,15 +23,17 @@ import java.io.File
 class CompressUiTest {
     @Before fun setUp() { assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available); ExportTest.setUp() }
 
-    @Test fun compressCancelAndOpen() = Phone.open {
+    private val engine = DesktopEngine(DesktopEngine.ffDir)
+
+    @Test fun compressCancelAndOpen() = Phone.open(engine = engine) {
         // Compress the whole video: start x265, cancel with the same button; then x264 to the end.
         assertEquals("Compress", text(R.id.save_title))
-        save("Small"); waitUntil { (Work.running?.stats?.frame ?: 0) > 0 } // FFmpeg's statistics, not an estimate
+        engine.real = true; save("Small"); waitUntil { (Work.running?.stats?.frame ?: 0) > 0 } // FFmpeg's statistics, not an estimate
         pass(600); Thread.sleep(550); assertEquals("Tap to cancel", text(R.id.save_sub)); shot("08b_compressing")
         assertTrue(a.card.said(), Regex("Small: \\d+%").matches(a.card.said()))
         tap(R.id.save); waitUntil { Work.running == null }; assertEquals("nothing", a.card.said()); assertEquals("Cancelled", text(R.id.note_text))
         assertEquals("cancelled: nothing saved", 0, FakeMediaStore.files.values.count { it.parent!!.endsWith("Download/crops/compressed") })
-        waitUntil { WorkService.title == null }; save("Plays anywhere")
+        waitUntil { WorkService.title == null }; engine.real = false; save("Plays anywhere")
         val small = saved(SavedSession.COMPRESS)
         assertTrue(small.path, Regex(".*/Download/crops/compressed/${File(DesktopEngine.video).nameWithoutExtension}_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
         assertEquals(ExportTest.probe.pts.indices.toList(), ExportTest.identify(small.path).first)

@@ -12,7 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * Engine backed by a desktop FFmpeg 9.1 binary: same command lines as the phone, run on this machine.
  * Inputs behave like FFmpegKit's SAF ids: each URL from [input] opens once, then it is gone.
  */
-class DesktopEngine(private val ffDir: String) : Engine {
+class DesktopEngine(private val ffDir: String, /** Saving really runs, to be watched and cancelled; else its outcome may be known ([Known]). */ var real: Boolean = false) : Engine {
 
     companion object {
         val ffDir: String = System.getenv("FFMPEG_DIR").orEmpty()
@@ -37,7 +37,12 @@ class DesktopEngine(private val ffDir: String) : Engine {
      * FFmpeg's own progress, as on the phone: the same "frame= fps= size= time= bitrate= speed=" report that
      * FFmpegKit hands the app, read here from FFmpeg's -progress output (one key=value block per update).
      */
-    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean { // always really run: watching and cancelling it is what the app's tests do
+    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean {
+        if (!real) return runCatching { make(args, onStats) }.onFailure { Engine.failed(it.message.orEmpty()) }.isSuccess
+        return Known.really("ffmpeg", args) { watched(args, onStats) }
+    }
+
+    private fun watched(args: List<String>, onStats: (Stats) -> Unit): Boolean {
         val p = start("ffmpeg", listOf("-progress", "pipe:2", "-stats_period", "0.25") + args, stderr = true)
         val err = StringBuilder()
         progress(p.errorStream.bufferedReader(), err, onStats)
@@ -64,7 +69,11 @@ class DesktopEngine(private val ffDir: String) : Engine {
         }
     }
 
-    override fun cancel(of: Thread) { running[of]?.destroy() }
+    /** Like the phone's: FFmpeg ends in its own time, which x265 takes seconds for. After a few of them it has shown enough. */
+    override fun cancel(of: Thread) {
+        val p = running[of] ?: return
+        p.destroy(); java.util.concurrent.CompletableFuture.delayedExecutor(4, java.util.concurrent.TimeUnit.SECONDS).execute { p.destroyForcibly() }
+    }
     private val running = ConcurrentHashMap<Thread, Process>()
 
     /** Desktop FFmpeg is its own process: "pipe:1" is its stdout. What it says is known from before if nothing changed ([Known]). */
