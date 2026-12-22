@@ -4,6 +4,7 @@ import android.graphics.SurfaceTexture
 import android.view.Surface
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -29,11 +30,61 @@ class PauseTest {
         assertEquals("the last one", 299, Export.restingFrame(pts, 9_960, pts[299]))
     }
 
-    @Test fun pauseParksOnTheLastFrameHandedOver() {
-        // It passes frames on as they lie in the file, so they must lie in order: the reference clip again, without B-frames.
-        val plain = java.io.File("build/plain.mp4")
+    /** The owner's recording of 0.21.2: minimized while playing, it was still heard, and at the end it began the last frame again and again. */
+    @Test fun atTheEndItStops() = Phone.open(plain("end")) {
+        val last = a.probe!!.pts.lastIndex; var plays = 0
+        a.player.setVideoSurface(Surface(SurfaceTexture(0)))
+        a.player.addListener(object : Player.Listener { override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) plays++ } })
+        at(last - 10); tap(R.id.play)
+        waitUntil(step = 10) { a.player.playbackState == Player.STATE_ENDED || a.currentFrame() == last && !a.player.isPlaying }
+        repeat(60) { pass(16); Thread.sleep(16) }
+        assertEquals("times it began to play", 1, plays); assertTrue(!a.player.playWhenReady)
+        assertEquals(last, a.currentFrame()); assertEquals(last, a.frameUnderPlayhead())
+        assertEquals(a.getString(R.string.play), v<android.view.View>(R.id.play).contentDescription)
+        tap(R.id.play); waitUntil(step = 10) { a.player.isPlaying } // from the end, start over
+        assertTrue("f${a.currentFrame()}", a.currentFrame() < last - 10)
+        a.play()
+
+        // The result too: changed after it has played to its end, it must not start by itself.
+        cut(0, 10); val id = cut(20, 30); a.focus(true); val sp = a.resultPlayer!!; sp.exo.setVideoSurface(Surface(SurfaceTexture(0)))
+        a.play(); waitUntil(step = 10) { sp.ended }; idle()
+        assertTrue(!sp.exo.playWhenReady); assertEquals("the line stays at the end", a.studio.length, a.result.position)
+        tapClip(id); tap(R.id.bin)
+        repeat(30) { pass(16); Thread.sleep(16) }
+        assertTrue(!sp.exo.isPlaying && !sp.exo.playWhenReady)
+    }
+
+    @Test fun minimizedItIsSilentAndWaitsWhereItWas() = Phone.open(plain("away")) {
+        val android = InstrumentationRegistry.getInstrumentation()
+        /** Home while [p] plays, a while elsewhere, and back. */
+        fun away(what: String, p: Player, place: () -> Int?) {
+            assertTrue("$what plays", p.isPlaying); val from = place()!!
+            android.callActivityOnPause(a); android.callActivityOnStop(a)
+            assertTrue("$what plays on, unseen", !p.playWhenReady)
+            repeat(30) { idle(); Thread.sleep(5) }; val there = place()!!
+            assertTrue("$what: f$from, then f$there", there - from in 0..2) // up to the frame already on screen
+            android.callActivityOnRestart(a); android.callActivityOnStart(a); android.callActivityOnResume(a)
+            repeat(30) { idle(); Thread.sleep(5) }
+            assertTrue("$what starts by itself", !p.playWhenReady); assertEquals("$what is where it was", there, place()); assertEquals(there, a.frameUnderPlayhead())
+            tap(R.id.play); waitUntil(step = 5) { place()!! > there + 3 }; tap(R.id.play) // and goes on from there
+            assertTrue(!p.playWhenReady); assertTrue("${place()}", place()!! < there + 40)
+        }
+        a.player.setVideoSurface(Surface(SurfaceTexture(0)))
+        at(5); a.play(); waitUntil(step = 5) { a.currentFrame() > 12 }
+        away("the video", a.player) { a.currentFrame() }
+
+        cut(0, 100); a.focus(true); val sp = a.resultPlayer!!; sp.exo.setVideoSurface(Surface(SurfaceTexture(0)))
+        a.result.show(0); sp.seekTo(0); a.play(); waitUntil(step = 5) { sp.exo.isPlaying && sp.position > 200_000 }
+        away("the result", sp.exo) { a.studio.frameAt(a.result.position)?.first }
+    }
+
+    /** The pretend decoder passes frames on as they lie in the file, so they must lie in order: the reference clip again, without B-frames. */
+    private fun plain(name: String) = java.io.File("build/plain-$name.mp4").also { plain ->
         DesktopEngine(DesktopEngine.ffDir).run("ffmpeg", listOf("-v", "error", "-y", "-i", DesktopEngine.video, "-vf", "scale=-2:240", "-c:v", "libx265", "-preset", "ultrafast", "-x265-params", "bframes=0:log-level=none", "-tag:v", "hvc1", "-c:a", "copy", "-fps_mode", "passthrough", plain.path))
-        Phone.open(plain.path) {
+    }.path
+
+    @Test fun pauseParksOnTheLastFrameHandedOver() {
+        Phone.open(plain("pause")) {
             val pts = a.probe!!.pts; val seeks = mutableListOf<Int>() // by how many frames
             a.player.setVideoSurface(Surface(SurfaceTexture(0))) // Robolectric's PlayerView never gets one
             a.player.addListener(object : Player.Listener {

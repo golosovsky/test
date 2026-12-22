@@ -173,6 +173,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop() {
         super.onStop()
         Work.watched = false
+        pause() // out of sight it must not be heard either
         // The last moment Android promises: after this it may end the app without another word.
         keepSession("app minimized", wait = true)
         Work.running?.let { Log.i(TAG, "app: minimized while working: ${it.stage.name}") }
@@ -205,7 +206,11 @@ class MainActivity : AppCompatActivity() {
                 showPlaying(isPlaying)
                 if (isPlaying) { Log.i(TAG, "play: strip from ${player.currentPosition} ms, f${currentFrame()}"); strip.postOnAnimation(followPlayback) } else if (!trimming) rest()
             }
-            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED && began != null && !onResult) endClip() }
+            override fun onPlaybackStateChanged(state: Int) {
+                if (state != Player.STATE_ENDED) return
+                if (began != null && !onResult) endClip()
+                player.pause() // or it goes on by itself after the next seek: resting on the last frame then played that frame over and over
+            }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
                 if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++
                 if (onResult || trimming) return
@@ -496,7 +501,7 @@ class MainActivity : AppCompatActivity() {
      * clock's frame was a visible step back. The playback thread may hand over one more before it hears of the pause: ask behind it.
      */
     private fun rest() {
-        if (player.playWhenReady) return snapToFrame() // not paused: at the end, or waiting for data after a jump
+        if (player.playWhenReady) return snapToFrame() // not paused: waiting for data after a jump
         val jump = jumps
         player.settled {
             if (isDestroyed || pts.isEmpty() || player.isPlaying || onResult || trimming || userScrubbing || jump != jumps) return@settled

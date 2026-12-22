@@ -53,6 +53,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
                 if (isPlaying) pace.start() else studio?.let(pace::report)
                 onPlaying(isPlaying)
             }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED) exo.pause() } // or it goes on by itself after the next edit or seek
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pace.cut(exo.currentMediaItemIndex)
             }
@@ -142,7 +143,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
         val jump = jumps
         exo.settled {
             val s = studio
-            if (s == null || jump != jumps || exo.playWhenReady) return@settled
+            if (s == null || jump != jumps || exo.playWhenReady || ended) return@settled // at the end the line stays at the end
             val now = position; val i = exo.currentMediaItemIndex
             val at = listOfNotNull(s.runs().getOrNull(i), s.runs().getOrNull(i + 1)).map { it.from + handed }.firstOrNull { it - now in 0..Export.AHEAD_US }
             if (at == null) {

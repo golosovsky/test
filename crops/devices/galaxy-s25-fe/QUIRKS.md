@@ -28,6 +28,12 @@ Long clips average 29.84 fps, not 30.
 - **Now:** the last frame given (`setVideoFrameMetadataListener`) is where a pause rests. Asked for behind the playback thread, which may give one more before it hears of the pause.
 - **Tests:** `PauseTest`, with Robolectric's pretend decoder; it runs ahead of the clock just the same.
 
+### A player that reached the end is still set to play
+- **Seen:** minimized while playing, the video ran to its end unseen; then play and pause flickered and the last frame's sound repeated, seven times a second (owner's recording and log, 0.21.2).
+- **Why:** ExoPlayer keeps `playWhenReady` at the end, so any seek away from there plays on. Crops seeks to the last frame to rest on it. Not the phone's doing: it happens in the tests just the same.
+- **Now:** both players are paused when they end, and when the app leaves the screen (`onStop`).
+- **Tests:** `PauseTest.atTheEndItStops`, `PauseTest.minimizedItIsSilentAndWaitsWhereItWas`.
+
 ### One decoder freezes at cuts
 - **Seen:** Studio's preview (0.12.0) stood still for 1250 ms at one cut and 150 ms at another: the HEVC decoder first had to catch up from the previous keyframe.
 - **Now:** a second decoder warms up ahead of the cut (ExoPlayer's pre-warming). Later log: longest wait 42 ms, nothing dropped, and the owner finds cuts smooth.
