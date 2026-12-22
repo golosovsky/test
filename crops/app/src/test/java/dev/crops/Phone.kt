@@ -35,7 +35,7 @@ class Phone(val a: MainActivity) {
     fun text(id: Int) = v<TextView>(id).text.toString()
     fun shown(id: Int) = v<View>(id).isShown
 
-    /** One frame passes. The screen refreshes with Android's clock ([setUp]), so a clock that stands still draws nothing. */
+    /** One frame passes. The screen refreshes with Android's clock ([on]), so a clock that stands still draws nothing. */
     fun idle() = pass(16)
     fun pass(ms: Long) = shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(ms))
     fun settle() { repeat(15) { idle(); Thread.sleep(20) }; waitUntil(60_000) { a.thumbs?.busy != true } }
@@ -121,18 +121,25 @@ class Phone(val a: MainActivity) {
         fun setUp(engine: Engine = DesktopEngine(DesktopEngine.ffDir)) {
             assumeTrue("set FFMPEG_DIR and CROPS_TEST_VIDEO to run", DesktopEngine.available)
             Engine.instance = engine
-            // 60 frames a second of Android's clock; otherwise each frame asked for moves the clock on, and scrolling at the edge never ends.
-            ShadowChoreographer.setPaused(true); ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
             ShadowLog.stream = System.out // the app's Logcat lines appear in the test output
             Library.liveLog = { ShadowLog.getLogs().joinToString("\n") { "${it.tag}: ${it.msg}" } } // no logcat binary on the JVM
             Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
         }
+        /**
+         * [test] with a finger on [a], at 60 frames a second of Android's clock. Without that, each frame asked for moves the clock
+         * on, and scrolling at the edge never ends; but only so can a window open, so it is that way before and after.
+         */
+        fun on(a: MainActivity, test: Phone.() -> Unit) {
+            frames(true, 16)
+            try { Phone(a).run { test(); pass(64) } } finally { frames(false, 1) }
+        }
+        private fun frames(clocked: Boolean, ms: Long) { ShadowChoreographer.setPaused(clocked); ShadowChoreographer.setFrameDelay(Duration.ofMillis(ms)) }
         fun intent(path: String = DesktopEngine.video) = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(path)), context, MainActivity::class.java)
 
         /** The app with the reference clip open, ready for a finger. */
         fun open(path: String = DesktopEngine.video, engine: Engine = DesktopEngine(DesktopEngine.ffDir), test: Phone.() -> Unit) {
             setUp(engine)
-            ActivityScenario.launch<MainActivity>(intent(path)).use { app -> app.onActivity { a -> Phone(a).run { waitUntil { a.probe != null && a.sessionId != null }; test() } } }
+            ActivityScenario.launch<MainActivity>(intent(path)).use { app -> app.onActivity { a -> on(a) { waitUntil { a.probe != null && a.sessionId != null }; test() } } }
         }
     }
 }

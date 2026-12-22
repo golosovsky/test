@@ -103,9 +103,9 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         shown = id
         val top = s.blocks.indexOfFirst { it.id == id } * rowHeight
         val space = height - rowsTop
+        follow?.cancel() // towards a clip already passed
         if (space <= 0) return
         val to = when { top < rowScroll -> top; top + rowHeight > rowScroll + space -> top + rowHeight - space; else -> return }
-        follow?.cancel()
         follow = android.animation.ValueAnimator.ofInt(rowScroll, to).setDuration(180).apply { addUpdateListener { scrollRows(it.animatedValue as Int) }; start() }
     }
 

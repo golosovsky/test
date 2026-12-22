@@ -111,10 +111,10 @@ class ResultUiTest {
         val s = twoClips(); val t = a.result; val preview = v<View>(R.id.player).height
         tap(R.id.layers); drag(t, 5000f); settle(); assertTrue(t.layers && a.onResult); assertEquals(142 * d, t.height.toFloat(), 1f); assertTrue(v<View>(R.id.player).height < preview)
         shot("14_layers")
-        // 0.3 s later leaves black between the clips.
-        val (x2, y2) = spot(2, 200_000); val from = s.start(s.block(2)); val dx = (0.3e6 * t.scale).toFloat()
+        // 0.5 s later leaves black between the clips.
+        val (x2, y2) = spot(2, 200_000); val from = s.start(s.block(2)); val dx = (0.5e6 * t.scale).toFloat()
         finger(t, x2, y2, x2 + dx, y2, hold = 300)
-        assertEquals(from + 300_000.0, s.start(s.block(2)).toDouble(), 2 / t.scale)
+        assertEquals(from + 500_000.0, s.start(s.block(2)).toDouble(), 2 / t.scale)
         assertEquals(listOf(1, null, 2), s.runs().map { it.block?.id }); assertTrue(s.edited); assertPlaysTheResult(); settle(); shot("15_layers_gap")
         // Back, let go a few px short: it catches on clip 1's end, exactly.
         val (x, _) = spot(2, 200_000)

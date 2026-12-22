@@ -152,16 +152,16 @@ class WorkTest {
 
     /** From the app: Save offers the presets; the app killed in stage 2, and the export deleted, and the video gone. */
     @Test fun saveWithAPresetAndTryAgainAfterTheAppWasKilled() {
-        ActivityScenario.launch<MainActivity>(android.content.Intent(android.content.Intent.ACTION_VIEW, source.uri, context, MainActivity::class.java)).use { app -> app.onActivity { a ->
+        ActivityScenario.launch<MainActivity>(android.content.Intent(android.content.Intent.ACTION_VIEW, source.uri, context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone.on(a) {
             waitUntil { a.probe != null }
-            val phone = Phone(a); phone.cut(10, 19)
+            cut(10, 19)
             val id = a.sessionId!!
-            phone.tap(R.id.save)
+            tap(R.id.save)
             val menu = a.saveMenu!!.menu
             assertEquals(listOf("Original") + Compress.on(a).map { "Original, then ${it.name}" }, (0 until menu.size()).map { menu.getItem(it).title.toString() }); assertEquals(5, menu.size())
             menu.performIdentifierAction(menu.getItem(0).itemId, 0) // ids are all 0: the first one, the original
             waitUntil { WorkService.title == null }
-            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", phone.text(R.id.save_title)); assertTrue(phone.shown(R.id.note_share))
+            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", text(R.id.save_title)); assertTrue(shown(R.id.note_share))
             a.save(Compress.preset("h264q")); waitUntil { WorkService.title == null }
             a.showMade(); assertEquals("both files are there", 3, a.rows.rows.count { it.video != null }); a.closeSheet()
 
@@ -169,7 +169,6 @@ class WorkTest {
             val done = store.load(id)!!.jobs.last()
             val cut = done.with(SavedSession.Stage(COMPRESS, SavedSession.State.RUNNING))
             Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
-            fun projects() = phone.projects()
             projects(); engine.runs.clear()
             assertEquals("↻ Try again: compress, Plays anywhere", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details.startsWith("Cut short"))
             a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }
@@ -179,7 +178,7 @@ class WorkTest {
             Sessions.io.submit { store.record(id, cut) }.get(); file(cut.stages[0]).delete()
             projects(); engine.runs.clear(); a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }
             assertEquals(listOf(EXPORT, COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
-        } }
+        } } }
     }
 
     @Test fun settingsKeepAtMostFourPresetsOn() {

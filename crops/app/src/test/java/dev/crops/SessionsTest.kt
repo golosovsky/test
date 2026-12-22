@@ -74,7 +74,7 @@ class SessionsTest {
         val s = SavedSession.decode(o.toString())!!
         File(dir, "${s.id}.json").writeText(o.toString())
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a ->
-            Phone(a).run {
+            Phone.on(a) {
                 projects(); waitUntil { a.rows.rows.isNotEmpty() }
                 a.rows.rows.single().onClick!!(); waitUntil { a.studio.blocks.isNotEmpty() && a.mixed }
                 assertEquals(s.studio!!.rows, a.studio.blocks.take(2)); assertEquals(s.clips.toSet(), a.studio.clips.map { c -> if (c.id == 2) c.copy(a = 90) else c }.toSet())
@@ -165,9 +165,9 @@ class SessionsTest {
         start()
         var rows = emptyList<Studio.Block>(); var id: String? = null; var at = 0L; var zoom = 0f
         ActivityScenario.launch<MainActivity>(video()).use { app ->
-            app.onActivity { a -> Phone(a).run { rows = edit(); id = a.sessionId; at = a.result.position; a.zoomTo(4.4f); zoom = a.timeline.zoom } }
+            app.onActivity { a -> Phone.on(a) { rows = edit(); id = a.sessionId; at = a.result.position; a.zoomTo(4.4f); zoom = a.timeline.zoom } }
             app.recreate() // stopped, its state kept, destroyed, and made anew: what Android does to an app it ended
-            app.onActivity { a -> Phone(a).run { assertBack(rows, at); assertEquals(id, a.sessionId); assertEquals(zoom, a.timeline.zoom); assertEquals(1, a.sessions.list().size) } }
+            app.onActivity { a -> Phone.on(a) { assertBack(rows, at); assertEquals(id, a.sessionId); assertEquals(zoom, a.timeline.zoom); assertEquals(1, a.sessions.list().size) } }
         }
     }
 
@@ -176,12 +176,12 @@ class SessionsTest {
         var rows = emptyList<Studio.Block>(); var at = 0L
         val copy = File(context.cacheDir, "holiday.mp4").also { File(DesktopEngine.video).copyTo(it, true) }
         ActivityScenario.launch<MainActivity>(video(copy.path)).use { app ->
-            app.onActivity { a -> Phone(a).run { rows = edit(); at = a.result.position } }
+            app.onActivity { a -> Phone.on(a) { rows = edit(); at = a.result.position } }
             app.moveToState(Lifecycle.State.CREATED) // minimized, then swiped away: nothing but the file is left
             assertTrue(store().list().single().onResult)
         }
         // Another day: another video is opened first, and is a project of its own at once.
-        ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a -> Phone(a).run {
+        ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a -> Phone.on(a) {
             waitUntil { a.probe != null }
             flush(); assertEquals(listOf(a.sessionId, a.sessions.list().last().id), a.sessions.list().map { it.id })
             projects(); settle(); shotSheet("23_projects")
@@ -222,7 +222,7 @@ class SessionsTest {
             a.rows.rows[0].onHold!!(); flush(); a.closeSheet()
             }}
             app.moveToState(Lifecycle.State.CREATED); app.moveToState(Lifecycle.State.RESUMED)
-            app.onActivity { a -> Phone(a).run {
+            app.onActivity { a -> Phone.on(a) {
                 flush(); assertTrue("removed stays removed", a.sessions.list().none { it.studio?.edited == true })
                 a.studio.toggleAudio(1); a.edited("#1 muted")
                 flush(); assertTrue("until the edit goes on", a.sessions.list().any { it.studio?.edited == true })
@@ -234,9 +234,9 @@ class SessionsTest {
         start()
         var id: String? = null
         ActivityScenario.launch<MainActivity>(video()).use { app ->
-            app.onActivity { a -> Phone(a).run { waitUntil { a.probe != null }; flush(); id = a.sessions.list().single().id; assertEquals(id, a.sessionId); at(77) } }
+            app.onActivity { a -> Phone.on(a) { waitUntil { a.probe != null }; flush(); id = a.sessions.list().single().id; assertEquals(id, a.sessionId); at(77) } }
             app.recreate()
-            app.onActivity { a -> Phone(a).run {
+            app.onActivity { a -> Phone.on(a) {
                 waitUntil { a.sessionId != null && a.currentFrame() == 77 }; flush()
                 assertEquals("the same one, where it was left", id, a.sessions.list().single().id)
                 cut(20, 30); tapClip(1); tap(R.id.bin); assertTrue(a.studio.blocks.isEmpty()); flush()
@@ -256,7 +256,7 @@ class SessionsTest {
         var id = ""
         fun Phone.made(): SavedSession.Job { waitUntil { !a.exporting && a.compressing == null }; flush(); return a.sessions.load(id)!!.jobs.last() }
         fun file(j: SavedSession.Job) = FakeMediaStore.files.getValue(Uri.parse(j.at.file))
-        ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a -> Phone(a).run {
+        ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a -> Phone.on(a) {
             waitUntil { a.sessionId != null }; id = a.sessionId!!
             cut(40, 44); cut(10, 19)
             a.save(); assertNotNull("known while it runs", Sessions.live)
@@ -278,7 +278,7 @@ class SessionsTest {
         // The app is killed in the middle of an export: all that is left is what was written when it began.
         val cut = store().load(id)!!.jobs.first().let { it.copy(id = "cut", stages = listOf(SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.RUNNING))) }
         Sessions.io.submit { store().began(id, cut); Sessions.live = null }.get()
-        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone(a).run {
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone.on(a) {
             waitUntil { shown(R.id.note) }
             assertTrue(text(R.id.note_text).contains("cut short")); assertNull("told once", store().cutShort())
             projects()
@@ -292,7 +292,7 @@ class SessionsTest {
     @Test fun aProjectThatCantBeReadIsShownAndKept() {
         start()
         val f = File(context.filesDir, "sessions").apply { mkdirs() }.resolve("bad.json").apply { writeText("{\"crops_session\": 1, \"id\": \"bad\"") }
-        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone(a).run {
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone.on(a) {
             projects()
             a.rows.rows.single().let { assertEquals(a.getString(R.string.project_unreadable), it.title); assertTrue(it.details, it.details.startsWith("bad.json")); assertNull(it.onClick) }
             assertTrue(f.exists())
