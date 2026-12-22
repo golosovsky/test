@@ -10,6 +10,7 @@ Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 - **Crops played on when minimized,** and was heard. It now pauses when it leaves the screen, and waits where it was.
 - **At the end of the video, play and pause flickered** and the last frame's sound repeated without end: Crops went back to the last frame, but the player was still set to play. It now stops there once; play then starts over.
 - The result, changed after it had played to its end, could start playing by itself.
+- The result, paused in the very moment one clip gives way to the next, showed the new clip's picture while the line and the frame number stayed at the old clip's end.
 
 ## [0.21.2] - 2026-12-22
 

@@ -1,6 +1,7 @@
 package dev.crops
 
 import android.graphics.SurfaceTexture
+import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.Player
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -66,8 +67,15 @@ class PauseTest {
             android.callActivityOnRestart(a); android.callActivityOnStart(a); android.callActivityOnResume(a)
             repeat(30) { idle(); Thread.sleep(5) }
             assertTrue("$what starts by itself", !p.playWhenReady); assertEquals("$what is where it was", there, place()); assertEquals(there, a.frameUnderPlayhead())
-            tap(R.id.play); waitUntil(step = 5) { place()!! > there + 3 }; tap(R.id.play) // and goes on from there
-            assertTrue(!p.playWhenReady); assertTrue("${place()}", place()!! < there + 40)
+            // And goes on from there; from the end it starts over: Robolectric's speaker may have swallowed the whole result at once.
+            val starts = mutableListOf<Long>()
+            val l = object : Player.Listener { override fun onIsPlayingChanged(isPlaying: Boolean) { if (isPlaying) starts += p.currentPosition } }
+            val stood = p.currentPosition; p.addListener(l); tap(R.id.play); waitUntil(step = 5) { starts.isNotEmpty() }; p.removeListener(l)
+            val expected = if (there == 100 && p !== a.player) 0L else stood
+            assertTrue("$what stood at $stood ms, f$there, went on from $starts", starts.single() - expected in 0L..100L)
+            if (p === a.player) waitUntil(step = 5) { place()!! > there + 3 }
+            if (p.playWhenReady) tap(R.id.play)
+            idle(); assertTrue(!p.playWhenReady)
         }
         a.player.setVideoSurface(Surface(SurfaceTexture(0)))
         at(5); a.play(); waitUntil(step = 5) { a.currentFrame() > 12 }
@@ -133,6 +141,19 @@ class PauseTest {
                 if (f != clock) ahead++
             }
             assertTrue("$ahead", ahead > 0)
+
+            // Paused when the player is past the cut, even at the end, but the screen hasn't heard of it yet: the line goes along.
+            a.result.show(0); sp.seekTo(0); waitUntil(step = 5) { sp.exo.playbackState == Player.STATE_READY }
+            a.play(); waitUntil(step = 1) { sp.position >= cut - 250_000 }
+            val last = s2.blocks[1].video.run { pts[last] - pts[first] }; var waited = 0; var past = false
+            fun onlyThePlayer() { SystemClock.setCurrentTimeMillis(SystemClock.uptimeMillis() + 1); Thread.sleep(5) }
+            while (waited++ < 1000 && !(past && sp.handed >= last)) { val before = sp.handed; onlyThePlayer(); if (sp.handed < before) past = true }
+            repeat(60) { onlyThePlayer() } // the last frame's time, too
+            assertTrue("played through", past); assertEquals("and the screen doesn't know", 0, sp.exo.currentMediaItemIndex)
+            a.play(); repeat(20) { idle(); Thread.sleep(5) }
+            println("paused past the cut: line at ${a.result.position / 1000} ms, player ${sp.position / 1000} ms, ended ${sp.ended}, cut at ${cut / 1000} ms")
+            assertTrue(!sp.exo.playWhenReady); assertEquals(if (sp.ended) s2.length else sp.position, a.result.position)
+            assertEquals(s2.blocks[1].video.last, a.frameUnderPlayhead())
         }
     }
 }

@@ -136,15 +136,17 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
 
     /**
      * Paused: go to the frame the picture stopped at, a little ahead of the clock ([Export.AHEAD_US]) and perhaps already past
-     * the next cut, and tell [then]; not if it is the clock's frame, or if anything else happened meanwhile. Paused in the very
+     * the next cut, and tell [then] where that is; not if anything else happened meanwhile. Paused in the very
      * moment of a cut, it is the other way round: the player doesn't draw the new clip's first frame any more, so ask for it.
      */
     fun rest(then: (Long) -> Unit) {
         val jump = jumps
         exo.settled {
             val s = studio
-            if (s == null || jump != jumps || exo.playWhenReady || ended) return@settled // at the end the line stays at the end
+            if (s == null || jump != jumps || exo.playWhenReady) return@settled
             val now = position; val i = exo.currentMediaItemIndex
+            then(if (ended) s.length else now) // it may have passed a cut, or the end, since the pause was heard of
+            if (ended) return@settled
             val at = listOfNotNull(s.runs().getOrNull(i), s.runs().getOrNull(i + 1)).map { it.from + handed }.firstOrNull { it - now in 0..Export.AHEAD_US }
             if (at == null) {
                 val (f, from) = s.frameAt(now) ?: return@settled
