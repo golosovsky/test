@@ -18,7 +18,7 @@ _Last updated: 2026-12-22, version 0.21.3, branch `claude/jolly-tesla-w0ezei`._
 | Status | What | Where |
 |---|---|---|
 | confirmed on the phone | Cuts play smoothly (second decoder) | `StudioPlayer.kt` |
-| confirmed on the phone (0.20.0: the owner's recording, and their word that all of it works "perfectly well") | The one screen: shutter, trim grips on the strip, result row. **Only add to it; don't change how it works or looks unasked** | `Shutter.kt`, `ResultView.kt`, `UiTest`, `ResultUiTest` |
+| confirmed on the phone (0.20.0: the owner's recording, and their word that all of it works "perfectly well") | The one screen: shutter, trim grips on the strip, result row. **Only add to it; don't change how it works or looks unasked: [DESIGN.md](DESIGN.md)** | `Shutter.kt`, `ResultView.kt`, `UiTest`, `ResultUiTest` |
 | tested here with a pretend decoder, **not yet on the phone** | Minimized, it pauses and waits where it was; at the end it stops once (0.21.3) | `MainActivity.onStop`, `PauseTest` |
 | on the phone (0.21.2 log): the strip rests on the frame given to the screen. The result, and the owner's eye, still open | Pause rests on the frame on screen, on both timelines (0.21.1) | `MainActivity.rest`, `StudioPlayer.rest`, `Export.restingFrame`, `PauseTest` |
 | tested here, **not yet on the phone** | The log: every line begins with its topic, FFmpeg speaks only when it matters (0.21.2). How long a real one is now is open | [README, Logs](README.md#logs), `tools/log.sh`, `LogCopyTest` |
@@ -50,6 +50,8 @@ _Last updated: 2026-12-22, version 0.21.3, branch `claude/jolly-tesla-w0ezei`._
 
 ## Next move
 
+0.21.3 is published and waits for the owner's word: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
+
 Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 
 ## Map
@@ -61,6 +63,7 @@ Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: ho
 | The result: model, choices, measurements, what was rejected and why | [STUDIO.md](STUDIO.md) |
 | The save format | [SESSIONS.md](SESSIONS.md) |
 | The phone: facts, quirks, reference clips | [devices/](devices/README.md) |
+| The design philosophy, before any change to the interface | [DESIGN.md](DESIGN.md) |
 | Interface concepts, kept whole | [design/](design/README.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 

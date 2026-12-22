@@ -1,6 +1,6 @@
 # Design concepts
 
-The app is the second one, as of 0.20.0. Each folder keeps a whole concept, so none is lost when the next one is made.
+The app is the second one, as of 0.20.0. What holds for every change since: [DESIGN.md](../DESIGN.md). Each folder keeps a whole concept, so none is lost when the next one is made.
 
 | Folder | What | Live version |
 |---|---|---|
