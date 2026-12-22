@@ -36,6 +36,64 @@ class SessionsTest {
         listOf(Session.Clip(2, 10, 20), Session.Clip(5, 0, 99)), listOf(5, 2), true, 7, 6, 42, 3.25f, true,
         SavedSession.Edit(listOf(Studio.Block(5, 0..99, 0, 3_333_333, 12, seen = false), Studio.Block(2, 9..20, 1, 2, -3, heard = false)), true, 123_456_789_012, 4.5f, true))
 
+    private val job = SavedSession.Job("j1", 77, "hevc", full.clips, full.studio!!.rows, listOf(
+        SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.SAVED, "content://x/2", "out \"1\".mp4", 12_345),
+        SavedSession.Stage(SavedSession.COMPRESS, SavedSession.State.FAILED, error = "line 1\nx265 [error]: \"no\"")))
+
+    @Test fun jobsComeBackAndSayHowTheyStand() {
+        val s = full.copy(jobs = listOf(job, SavedSession.Job("j2", 78, stages = listOf(SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.RUNNING)))))
+        assertEquals(s, SavedSession.decode(s.encode()))
+        assertEquals("the first stage that isn't saved", SavedSession.State.FAILED, s.jobs[0].state(null))
+        assertEquals("the app that ran it is gone", SavedSession.State.INTERRUPTED, s.jobs[1].state(null))
+        assertEquals(SavedSession.State.RUNNING, s.jobs[1].state("j2"))
+        assertTrue("0.15.0 opens it too: it ignores what it doesn't know", JSONObject(s.encode()).getInt("crops_session") == 1)
+    }
+
+    /** testdata/session-0.15.0.json was written by that version: three clips, a timeline with one clip's sound trimmed apart, a pending IN. */
+    @Test fun anEditSavedBy0_15_0OpensUnchanged() {
+        val s = SavedSession.decode(old.readText())!!
+        val f = JSONObject(old.readText())
+        assertEquals(listOf(30..59, 90..119, 5..9), s.clips.map { it.frames }); assertEquals(f.getInt("pendingIn"), s.pendingIn)
+        val b = s.studio!!.rows.first { it.id == 1 }
+        assertEquals(1_100_000L to 2_400_000L, b.audioFrom to b.audioTo); assertEquals(30..59, b.video)
+        assertTrue(s.jobs.isEmpty())
+        assertEquals("written again, it says the same", f.toString(), JSONObject(s.encode()).toString())
+    }
+    private val old get() = File("../testdata/session-0.15.0.json")
+
+    @Test fun theSameUpgradeInTheApp() {
+        start()
+        val dir = File(context.filesDir, "sessions").apply { mkdirs() }
+        val o = JSONObject(old.readText()); o.getJSONObject("video").put("uri", Uri.fromFile(File(DesktopEngine.video)).toString())
+        val s = SavedSession.decode(o.toString())!!
+        File(dir, "${s.id}.json").writeText(o.toString())
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a ->
+            a.findViewById<View>(R.id.tab_sessions).performClick(); waitUntil { a.rows.rows.isNotEmpty() }
+            a.rows.rows.single().onClick!!(); waitUntil { a.studio != null && a.mixed }
+            assertEquals(s.studio!!.rows, a.studio!!.blocks); assertEquals(s.clips, a.session.clips); assertEquals(s.pendingIn, a.session.pendingIn)
+            flush(); assertEquals(s.studio!!.rows, a.sessions.load(s.id)!!.studio!!.rows)
+        } }
+    }
+
+    @Test fun accessIsGivenUpForTheVideoNotUsedTheLongest() {
+        val held = (1..5).map { "v$it" to it.toLong() }
+        assertTrue(Access.surplus(held, emptyMap(), "v5", 5).isEmpty())
+        assertEquals("no project first, then the oldest use; never the new one", listOf("v3", "v4"), Access.surplus(held, mapOf("v1" to 90, "v2" to 80, "v4" to 10), "v5", 3))
+        assertEquals(listOf("v1"), Access.surplus(held, emptyMap(), "v5", 4))
+    }
+
+    /** The list reads every file: 500 projects of a hard-worked size (20 clips, 20 rows, 4 jobs). */
+    @Test fun fiveHundredProjects() {
+        val dir = File(context.filesDir, "many"); val store = Sessions(dir)
+        val clips = (1..20).map { Session.Clip(it, it * 10, it * 10 + 9) }
+        val rows = clips.map { Studio.Block(it.id, it.frames, it.a * 33_333L, it.b * 33_333L, 1_000_000) }
+        val big = full.copy(frames = 1000, clips = clips, picks = emptyList(), studio = full.studio!!.copy(rows = rows), jobs = List(4) { job.copy(id = "$it", clips = emptyList(), rows = rows) })
+        for (i in 1..500) store.save(big.copy(id = "p$i", savedMs = i.toLong()))
+        val ms = (1..5).map { val t = System.nanoTime(); assertEquals(500, store.list().size); (System.nanoTime() - t) / 1e6 }
+        println("500 projects of ${File(dir, "p1.json").length()} bytes: ${ms.joinToString { "%.0f".format(it) }} ms")
+        assertTrue("$ms", ms.min() < 1500)
+    }
+
     @Test fun everyFieldComesBack() {
         assertEquals(full, SavedSession.decode(full.encode()))
         val least = full.copy(path = null, clips = emptyList(), picks = emptyList(), multi = false, studio = null)
@@ -57,7 +115,14 @@ class SessionsTest {
         store.save(full); store.save(full.copy(id = "b", savedMs = 9)); File(dir, "c.json").writeText("{oops")
         assertEquals(listOf("b", "a"), store.list().map { it.id })
         store.save(full.copy(savedMs = 10)); assertEquals(listOf("a", "b"), store.list().map { it.id })
-        store.delete("a"); assertEquals(listOf("b"), store.list().map { it.id }); assertNull(store.load("a"))
+        store.all().unreadable.single().let { assertEquals("c", it.id); assertTrue(it.why, it.why.isNotEmpty()) }
+        assertEquals("and it is left as it is", "{oops", File(dir, "c.json").readText())
+        store.remove("a"); assertEquals(listOf("b"), store.list().map { it.id }); assertNull(store.load("a"))
+        store.undo("a"); assertEquals(listOf("a", "b"), store.list().map { it.id })
+        // An edit saved while its job runs, and the job's end after it: neither loses the other.
+        store.record("a", job); store.save(full.copy(savedMs = 11, frame = 3)); assertEquals(listOf(job), store.load("a")!!.jobs)
+        store.record("a", job.copy(atMs = 78)); store.load("a")!!.let { assertEquals(3, it.frame); assertEquals(78L, it.jobs.single().atMs) }
+        store.remove("a"); assertTrue("its project is gone: nothing comes back", !store.record("a", job)); assertNull(store.load("a"))
     }
 
     // ---- on the real activity ----
@@ -113,15 +178,16 @@ class SessionsTest {
             app.moveToState(Lifecycle.State.CREATED) // minimized, then swiped away: nothing but the file is left
             assertTrue(Sessions(File(context.filesDir, "sessions")).list().single().studio!!.open)
         }
-        // Another day: another video is opened first, and gets a session of its own only once something is marked.
+        // Another day: another video is opened first, and is a project of its own at once.
         ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a ->
             waitUntil { a.probe != null }
-            assertNull(a.sessionId); assertEquals(1, a.sessions.list().size)
-            a.findViewById<View>(R.id.tab_sessions).performClick(); settle(); shot(a, "23_sessions")
-            val row = a.rows.rows.single()
+            flush(); assertEquals(listOf(a.sessionId, a.sessions.list().last().id), a.sessions.list().map { it.id })
+            projects(a); settle(); shot(a, "23_sessions")
+            assertEquals(2, a.rows.rows.size); assertTrue(a.rows.rows[0].details, a.rows.rows[0].details.startsWith("Nothing cut · "))
+            val row = a.rows.rows[1]
             assertEquals("holiday.mp4", row.title); assertTrue(row.details, row.details.startsWith("3 clips · Studio timeline · "))
             a.findViewById<View>(R.id.tab_crops).performClick(); mark(a, 40, 50)
-            a.findViewById<View>(R.id.tab_sessions).performClick(); idle()
+            projects(a)
             assertEquals("the last used first", listOf(File(DesktopEngine.video).name, "holiday.mp4"), a.rows.rows.map { it.title })
             a.rows.rows[1].onClick!!(); assertBack(a, rows)
             settle(); shot(a, "24_session_restored")
@@ -137,43 +203,105 @@ class SessionsTest {
             val other = File(File(DesktopEngine.video).parentFile, "20261221_102538.mp4")
             shadowOf(a).receiveResult(asked.intent, android.app.Activity.RESULT_OK, Intent().setData(Uri.fromFile(other)))
             waitUntil { a.probe != null }
-            assertTrue(a.session.clips.isEmpty()); assertNull(a.sessionId); assertEquals(rows, a.sessions.load(gone.id)!!.studio!!.rows)
+            assertTrue(a.session.clips.isEmpty()); flush(); assertTrue("a project of its own", a.sessionId != null && a.sessionId != gone.id)
+            assertEquals(rows, a.sessions.load(gone.id)!!.studio!!.rows)
             // The right one does, and the session remembers where it is now.
             a.restoreSession(gone); idle()
             shadowOf(a).receiveResult(shadowOf(a).nextStartedActivityForResult.intent, android.app.Activity.RESULT_OK, Intent().setData(Uri.fromFile(File(DesktopEngine.video))))
             assertBack(a, rows)
-            a.showSessions(); assertEquals(Uri.fromFile(File(DesktopEngine.video)).toString(), a.sessions.load(gone.id)!!.video)
+            flush(); assertEquals(Uri.fromFile(File(DesktopEngine.video)).toString(), a.sessions.load(gone.id)!!.video)
 
-            // Hold, Remove.
-            val n = a.rows.rows.size
-            a.findViewById<View>(R.id.tab_sessions).performClick(); idle()
-            a.rows.rows.first { it.title == File(DesktopEngine.video).name }.onHold!!(); idle()
-            (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); idle()
-            assertEquals(n - 1, a.rows.rows.size)
+            // Hold removes it, at once; Undo brings it back, still the open one.
+            projects(a)
+            val n = a.rows.rows.size; val id = a.sessionId
+            fun undo() = a.window.decorView.findViewById<View>(com.google.android.material.R.id.snackbar_action)!!.performClick()
+            a.rows.rows[0].onHold!!(); flush(); assertEquals(n - 1, a.rows.rows.size); assertNull(a.sessionId)
+            idle(); undo(); flush(); assertEquals(n, a.rows.rows.size); assertEquals(id, a.sessionId)
+            a.rows.rows[0].onHold!!(); flush()
             }
             app.moveToState(Lifecycle.State.CREATED); app.moveToState(Lifecycle.State.RESUMED)
             app.onActivity { a ->
-                assertTrue("removed stays removed", a.sessions.list().none { it.studio != null })
+                flush(); assertTrue("removed stays removed", a.sessions.list().none { it.studio != null })
                 a.studio!!.toggleAudio(1); a.studioTimeline.onEdited("#1 on")
-                a.showSessions(); assertTrue("until the edit goes on", a.sessions.list().any { it.studio != null })
+                flush(); assertTrue("until the edit goes on", a.sessions.list().any { it.studio != null })
             }
         }
     }
 
-    @Test fun nothingMarkedIsNothingSaved() {
+    @Test fun aVideoIsAProjectFromTheMomentItIsOpened() {
         start()
+        var id: String? = null
         ActivityScenario.launch<MainActivity>(video()).use { app ->
-            app.onActivity { a -> waitUntil { a.probe != null } }
-            app.moveToState(Lifecycle.State.CREATED); app.moveToState(Lifecycle.State.RESUMED)
+            app.onActivity { a -> waitUntil { a.probe != null }; flush(); id = a.sessions.list().single().id; assertEquals(id, a.sessionId)
+                a.player.seekTo(Export.ms(a.probe!!.pts, 77)); waitUntil { a.currentFrame() == 77 } }
+            app.recreate()
             app.onActivity { a ->
-                assertTrue(a.sessions.list().isEmpty())
-                a.mark(); a.showSessions(); assertEquals("an IN alone is already kept", a.currentFrame(), a.sessions.list().single().pendingIn)
-                a.mark(); a.session.remove(1); a.findViewById<View>(R.id.tab_studio).performClick(); a.showSessions()
-                assertTrue("its only clip removed", a.sessions.list().isEmpty())
+                waitUntil { a.sessionId != null && a.currentFrame() == 77 }; flush()
+                assertEquals("the same one, where it was left", id, a.sessions.list().single().id)
+                a.mark(); a.mark(); a.session.remove(1); a.findViewById<View>(R.id.tab_studio).performClick(); flush()
+                assertEquals("kept without its only clip", id, a.sessions.list().single().id)
             }
         }
     }
 
+    /** A project remembers what was made of it. What failed runs again as it was asked for then, though the edit has moved on. */
+    @Test fun failedAndCutShortWorkRunsAgain() {
+        start(); ExportTest.setUp()
+        val ff = DesktopEngine(DesktopEngine.ffDir); var broken = true
+        Engine.instance = object : Engine by ff {
+            override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit) = ff.ffmpegStats(if (broken) listOf("-no_such_option", "1") + args else args, onStats)
+            override fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit) = ffmpegStats(args) { onProgressMs(it.timeMs) }
+        }
+        var id = ""
+        fun made(a: MainActivity): SavedSession.Job { waitUntil { !a.exporting && a.compressing == null }; flush(); return a.sessions.load(id)!!.jobs.last() }
+        fun file(j: SavedSession.Job) = FakeMediaStore.files.getValue(Uri.parse(j.at.file))
+        ActivityScenario.launch<MainActivity>(video()).use { app -> app.onActivity { a ->
+            waitUntil { a.probe != null }; id = a.sessionId!!
+            mark(a, 10, 19); mark(a, 40, 44); a.session.longPress(2); a.session.tap(1)
+            a.export(); assertNotNull("known while it runs", Sessions.live)
+            val failed = made(a)
+            assertEquals(SavedSession.State.FAILED, failed.state(null)); assertTrue(failed.at.error, failed.at.error!!.contains("no_such_option"))
+            assertEquals("a copy of what was asked for", listOf(40..44, 10..19), failed.clips.map { it.frames })
+            a.session.remove(1); a.session.remove(2); mark(a, 100, 101) // the edit moves on
+            projects(a); settle(); shot(a, "25_try_again")
+            assertEquals("↻ Try again: export of 2 clips, joined", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details, a.rows.rows[1].details.startsWith("Failed · "))
+            broken = false
+            a.rows.rows[1].onClick!!(); val done = made(a)
+            assertEquals("the same job", failed.id, done.id); assertEquals(SavedSession.State.SAVED, done.state(null))
+            assertEquals((40..44).toList() + (10..19), ExportTest.identify(file(done).path).first)
+            assertEquals(file(done).length(), done.at.bytes); assertEquals(file(done).name, done.at.name)
+            projects(a); assertEquals(1, a.rows.rows.size); assertTrue(a.rows.rows[0].details, a.rows.rows[0].details.startsWith("1 clip · 1 saved · "))
+            a.compress(Compress.preset("h264q")); assertEquals(SavedSession.State.SAVED, made(a).state(null)); assertEquals("h264q", made(a).preset)
+            assertEquals(2, a.sessions.load(id)!!.jobs.size)
+        } }
+        // The app is killed in the middle of an export: all that is left is what was written when it began.
+        val store = Sessions(File(context.filesDir, "sessions"))
+        val cut = store.load(id)!!.jobs.first().let { it.copy(id = "cut", stages = listOf(SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.RUNNING))) }
+        Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a ->
+            waitUntil { a.tabs.getBadge(R.id.tab_sessions) != null }
+            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("cut short")); assertNull("told once", store.cutShort())
+            projects(a)
+            assertTrue(a.rows.rows[1].details, a.rows.rows[1].details.startsWith("Cut short · "))
+            a.rows.rows[1].onClick!!(); waitUntil { a.exporting } // opens the project first
+            made(a).let { assertEquals("cut", it.id); assertEquals(SavedSession.State.SAVED, it.state(null)); assertEquals(15, ExportTest.identify(file(it).path).first.size) }
+            assertEquals("the edit itself is as it was", listOf(100..101), a.session.clips.map { it.frames })
+        } }
+    }
+
+    @Test fun aProjectThatCantBeReadIsShownAndKept() {
+        start()
+        val f = File(context.filesDir, "sessions").apply { mkdirs() }.resolve("bad.json").apply { writeText("{\"crops_session\": 1, \"id\": \"bad\"") }
+        ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a ->
+            projects(a)
+            a.rows.rows.single().let { assertEquals(a.getString(R.string.project_unreadable), it.title); assertTrue(it.details, it.details.startsWith("bad.json")); assertNull(it.onClick) }
+            assertTrue(f.exists())
+        } }
+    }
+
+    /** Everything written so far is in its file, and what waited for it on the screen is done. */
+    private fun flush() { idle(); Sessions.io.submit {}.get(); idle() }
+    private fun projects(a: MainActivity) { a.findViewById<View>(R.id.tab_crops).performClick(); a.findViewById<View>(R.id.tab_sessions).performClick(); flush() }
     private fun mark(a: MainActivity, from: Int, to: Int) {
         for (f in listOf(from, to)) { a.player.seekTo(Export.ms(a.probe!!.pts, f)); waitUntil { a.currentFrame() == f }; a.mark() }
     }

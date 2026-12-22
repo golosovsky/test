@@ -27,6 +27,8 @@ interface Engine {
     fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit): Boolean = ffmpegStats(args) { onProgressMs(it.timeMs) }
     /** Like [ffmpeg], with every statistics line FFmpeg reports (frame, fps, time, size, bitrate, speed). */
     fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean
+    /** The last lines FFmpeg wrote when a run on this thread last failed. */
+    fun failure(): String? = failed.get()
     /** Stop every FFmpeg run in progress (it then returns false). */
     fun cancel() {}
     /** Run ffmpeg with its output ([Export.PIPE]) going to [read] through memory; [read] gets all of it. */
@@ -36,6 +38,10 @@ interface Engine {
     companion object {
         /** Swapped by tests before the activity starts. */
         var instance: Engine = FFmpegKitEngine
+
+        private val failed = ThreadLocal<String?>()
+        /** Remember why a run failed: the end of its [log], without the progress lines. */
+        fun failed(log: String) = failed.set(log.lineSequence().filter { it.isNotBlank() && !it.startsWith("frame=") && !it.startsWith("bench:") }.toList().takeLast(8).joinToString("\n").takeLast(1000))
     }
 }
 
@@ -62,6 +68,7 @@ object FFmpegKitEngine : Engine {
         }, LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
         FFmpegKitConfig.ffmpegExecute(s)
         Log.i(TAG, "ffmpeg ${s.command}: rc=${s.returnCode} in ${s.duration} ms ${s.failStackTrace ?: ""}")
+        if (!ReturnCode.isSuccess(s.returnCode)) Engine.failed(s.allLogsAsString.orEmpty() + (s.failStackTrace ?: ""))
         return ReturnCode.isSuccess(s.returnCode)
     }
 

@@ -15,7 +15,7 @@
     <string name="position">f%1$d / %2$d · %3$s · 1 tile = %4$s</string>
     <string name="exporting">Exporting %1$s…</string>
     <string name="saved">Saved %1$s (%2$.1f s)</string>
-    <string name="failed">Export failed. Details in the Logs tab.</string>
+    <string name="failed">Export failed. Try again in Projects; details in Logs.</string>
     <string name="tab_crops">Crops</string>
     <string name="tab_studio">Studio</string>
     <string name="studio_select">1 · Select</string>
@@ -40,7 +40,7 @@
     <string name="compress_no_video">Open a video in Crops first.</string>
     <string name="compressing">%1$s: %2$s…</string>
     <string name="compressed">Saved %1$s: %2$s → %3$s (%4$d%%) in %5$s</string>
-    <string name="compress_failed">Compression failed. Details in the Logs tab.</string>
+    <string name="compress_failed">Compression failed. Try again in Projects; details in Logs.</string>
     <string name="compress_cancelled">Compression cancelled.</string>
     <string name="compressed_videos">Compressed videos · Download/crops/compressed</string>
     <string name="no_compressed">None yet</string>
@@ -69,16 +69,29 @@
     <string name="snapshot_failed">Snapshot failed. Details in the Logs tab.</string>
     <string name="context_none">No video open</string>
     <string name="context_label">Working on</string>
-    <string name="tab_sessions">Sessions</string>
-    <string name="sessions_hint">Edits save themselves. Tap to go on, hold to remove</string>
-    <string name="no_sessions">No sessions yet</string>
-    <string name="no_sessions_details">Set an IN in Crops or Studio and the edit is kept here by itself.</string>
+    <string name="tab_sessions">Projects</string>
+    <string name="sessions_hint">Every video you open is kept. Tap to go on, hold to remove</string>
+    <string name="no_sessions">No projects yet</string>
+    <string name="no_sessions_details">Open a video and it is kept here by itself, with everything you do to it.</string>
     <string name="session_timeline">Studio timeline</string>
     <string name="session_find_video">Crops can\'t open %1$s any more. Pick it to go on.</string>
-    <string name="session_other_video">This is not the same video as %1$s, so that edit was left as it is.</string>
-    <string name="session_remove">Remove the edit of %1$s?</string>
-    <string name="session_remove_details">Its clips and timeline are forgotten. The video and everything exported stay.</string>
-    <string name="remove">Remove</string>
+    <string name="session_other_video">This is not the same video as %1$s, so that project was left as it is.</string>
+    <string name="session_uncut">Nothing cut</string>
+    <string name="session_made">%1$d saved</string>
+    <string name="session_removed">%1$s removed. Its video and everything saved stay.</string>
+    <string name="undo">Undo</string>
+    <string name="project_unreadable">A project Crops can\'t read</string>
+    <string name="project_unreadable_details">%1$s · %2$s · kept as it is</string>
+    <string name="cut_short">Saving from %1$s was cut short. Try again in Projects.</string>
+    <string name="try_again">↻ Try again: %1$s</string>
+    <string name="job_failed">Failed</string>
+    <string name="job_interrupted">Cut short</string>
+    <string name="job_studio">Studio export</string>
+    <string name="job_compress">compress, %1$s</string>
+    <plurals name="job_export">
+        <item quantity="one">export of %d clip</item>
+        <item quantity="other">export of %d clips, joined</item>
+    </plurals>
     <plurals name="session_clips">
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>

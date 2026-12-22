@@ -22,7 +22,7 @@ class SettingsActivity : AppCompatActivity() {
 }
 
 /** The changelog, on GitHub (the app has no network permission of its own; the browser opens it). */
-const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/gifted-cerf-835qw4/crops/CHANGELOG.md"
+const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/jolly-tesla-w0ezei/crops/CHANGELOG.md"
 
 class StorageFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {

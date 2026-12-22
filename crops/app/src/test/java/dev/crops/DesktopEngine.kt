@@ -52,7 +52,7 @@ class DesktopEngine(private val ffDir: String) : Engine {
         }
         val ok = p.waitFor() == 0
         running -= p
-        if (!ok) System.err.println(err.takeLast(600))
+        if (!ok) { System.err.println(err.takeLast(600)); Engine.failed(err.toString()) }
         return ok
     }
 

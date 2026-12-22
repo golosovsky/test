@@ -4,6 +4,23 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.16.0] - 2026-12-22
+
+The first step of the second redesign: nothing you do is lost while the rest is rebuilt. Sessions saved by 0.15.0 open as they were.
+
+### Added
+- **Try again:** an export or compression that failed, or was cut short because the app was closed or the phone went off, is listed under its project in Projects. A tap runs it again as it was asked for then, even if the edit has moved on. Crops says at its next start when something was cut short.
+- A project remembers what was saved from it, and FFmpeg's error when something failed.
+- **Undo** after removing a project, instead of a question before it.
+
+### Changed
+- **Sessions are now Projects:** every video is kept from the moment it is opened, whether or not anything is cut. Removing the last clip no longer removes the project.
+- Opening the same video again starts a new project; the old one stays in the list.
+- Crops stays below Android's limit on videos an app may keep reading, by giving up the ones not used for longest. Their projects stay and ask for the video.
+
+### Fixed
+- A saved file that can't be read was left out of the list without a word. It is now shown, and kept as it is.
+
 ## [0.15.0] - 2026-12-22
 
 ### Added

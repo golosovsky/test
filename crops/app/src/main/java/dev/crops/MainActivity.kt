@@ -112,14 +112,29 @@ class MainActivity : AppCompatActivity() {
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u == null) { // nothing picked, and nothing open: maybe an earlier edit is what's wanted
-            relink = null
-            if (uri == null && sessions.list().isNotEmpty()) tabs.selectedItemId = R.id.tab_sessions
+            relink = null; again = null
+            if (uri == null && !sessions.isEmpty) tabs.selectedItemId = R.id.tab_sessions
             return@registerForActivityResult
         }
         // Keep read access across restarts, so snapshots of this video's artifacts can go back to it.
-        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+        keepAccess(u)
         val s = relink; relink = null
         open(u, s)
+    }
+
+    /** Ask Android to let Crops read [u] for good, and stay under the number of such permissions it allows. */
+    private fun keepAccess(u: Uri) {
+        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Log.w(TAG, "no lasting access to $u: $it") }
+        Sessions.io.execute {
+            val held = contentResolver.persistedUriPermissions
+            if (held.size <= Access.MOST) return@execute
+            val used = HashMap<String, Long>()
+            sessions.list().forEach { used.merge(it.video, it.savedMs, ::maxOf) }
+            Access.surplus(held.map { it.uri.toString() to it.persistedTime }, used, u.toString()).forEach {
+                Log.i(TAG, "access to $it given up: ${held.size} held, ${if (it in used) "its project wasn't used for longest" else "no project uses it"}")
+                runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            }
+        }
     }
 
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Log.i(TAG, "notifications ${if (it) "allowed" else "refused: exports still run, without their progress in the shade"}") }
@@ -225,8 +240,18 @@ class MainActivity : AppCompatActivity() {
         // Android ended the app in the background and the user came back to it: go on where they were.
         val left = savedInstanceState?.getString(SESSION)?.let(sessions::load)
         if (left != null) { Log.i(TAG, "session ${left.id}: Android had ended the app"); restoreSession(left) }
-        else if (incoming != null) open(incoming) else pick.launch(arrayOf("video/*"))
+        else if (incoming != null) {
+            if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) keepAccess(incoming)
+            open(incoming)
+        } else pick.launch(arrayOf("video/*"))
         refresh()
+        Sessions.io.execute { // did the app end in the middle of an export?
+            sessions.cutShort()?.let { s -> runOnUiThread {
+                Log.w(TAG, "project ${s.id}: work on ${s.name} was cut short")
+                if (tab != R.id.tab_sessions) tabs.getOrCreateBadge(R.id.tab_sessions)
+                Toast.makeText(this, getString(R.string.cut_short, s.name), Toast.LENGTH_LONG).show()
+            } }
+        }
     }
 
     override fun onResume() {
@@ -241,12 +266,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onSaveInstanceState(out: Bundle) {
         super.onSaveInstanceState(out)
-        sessionId?.let { out.putString(SESSION, it) }
+        (sessionId ?: coming?.id)?.let { out.putString(SESSION, it) }
     }
 
     override fun onDestroy() {
         frameLog.stop()
-        saver.shutdown()
         mixer.shutdown()
         mixRun++ // a mix still running throws its result away
         studioPlayer?.exo?.release()
@@ -259,6 +283,9 @@ class MainActivity : AppCompatActivity() {
     /** Open video [u], and once it is read put [saved]'s edit on it. */
     private fun open(u: Uri, saved: SavedSession? = null) {
         keepSession("another video opened")
+        val run = ++openRun
+        opening = true; coming = saved
+        if (again?.first != saved?.id) again = null
         sessionId = null; sessionText = null; restoring = null; removed = null
         uri = u; probe = null; session = Session()
         resetStudio()
@@ -288,7 +315,7 @@ class MainActivity : AppCompatActivity() {
             val path = fullPath(u)
             p?.let { probes[u.toString()] = it }
             runOnUiThread {
-                if (uri != u) return@runOnUiThread
+                if (run != openRun) return@runOnUiThread
                 contextPath.text = path ?: u.toString()
                 contextPath.visibility = View.VISIBLE
                 probe = p
@@ -303,6 +330,9 @@ class MainActivity : AppCompatActivity() {
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
                 applyLaneStyle()
                 if (p != null && saved != null) resumeSession(saved, p)
+                opening = false; coming = null
+                keepSession("opened")
+                again?.let { (id, job) -> again = null; if (id == sessionId) doJob(job) }
             }
         }
     }
@@ -680,25 +710,62 @@ class MainActivity : AppCompatActivity() {
 
     // ---- export ---------------------------------------------------------------------------------
 
+    /** Export: the picked clips, joined in pick order. */
     internal fun export() {
+        val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
+        doJob(newJob(SavedSession.EXPORT, clips = chosen))
+    }
+
+    /** A new piece of work, with a copy of what it is about. */
+    private fun newJob(what: String, preset: String? = null, clips: List<Session.Clip> = emptyList(), rows: List<Studio.Block> = emptyList()) =
+        SavedSession.Job(newId(), System.currentTimeMillis(), preset, clips, rows, listOf(SavedSession.Stage(what)))
+
+    /** Do [job] on the open video: a new one, or one of its project's that didn't end well. */
+    private fun doJob(job: SavedSession.Job) = when {
+        job.stages.first().what == SavedSession.COMPRESS -> compress(job)
+        job.rows.isNotEmpty() -> exportStudio(job)
+        else -> exportClips(job)
+    }
+
+    /** Write down in its project that [job] is under way. Returns the project: another one may be open by the time it ends. */
+    private fun jobBegan(job: SavedSession.Job): String? {
+        if (sessionId == null) { removed = null; keepSession("something is made of it") }
+        val id = sessionId ?: return null
+        Sessions.live = job.id
+        Sessions.io.execute { runCatching { sessions.began(id, job) }.onFailure { Log.e(TAG, "project $id: job not written down", it) } }
+        return id
+    }
+
+    private fun jobEnded(project: String?, job: SavedSession.Job, stage: SavedSession.Stage) {
+        Log.i(TAG, "project $project: ${stage.what} ${stage.state}${stage.file?.let { " $it" } ?: ""}")
+        if (project == null) { Sessions.live = null; return }
+        Sessions.io.execute { runCatching { sessions.ended(project, job.with(stage)) }.onFailure { Sessions.live = null; Log.e(TAG, "project $project: result not written down", it) } }
+    }
+
+    private fun exportClips(job: SavedSession.Job) {
         val src = uri ?: return
         val p = probe ?: return
-        val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
+        val chosen = job.clips
         val name = Export.fileName(baseName, stamp(), chosen.map { it.id })
         Log.i(TAG, "export ${chosen.joinToString { "#${it.id} f${it.a}..f${it.b}" }} as $name")
         val clips = chosen.map { it.frames }
         // When it was filmed (one clip: the original's time + where the clip starts) and what it was cut from.
         val taken = Taken.ofExport(p, clips)
-        runExport("crops", name, if (chosen.size > 1) "join ${chosen.size}" else "1 clip", clips.sumOf { Export.window(p.pts, it.first, it.last).second / 1000 }, taken) { hw, scratch ->
+        runExport(job, "crops", name, if (chosen.size > 1) "join ${chosen.size}" else "1 clip", clips.sumOf { Export.window(p.pts, it.first, it.last).second / 1000 }, taken) { hw, scratch ->
             Export.exportJob({ engine.input(this, src) }, p, clips, hw, scratch, Export.metadataArgs(taken, Origin.of(Origin.EXPORT, src.toString(), fullPath(src), p, clips)))
         }
     }
 
     /** Studio's timeline, as it is now, into one new video in Download/crops/studio. Editing can go on meanwhile. */
     internal fun exportStudio() {
+        val now = studio?.takeIf { it.blocks.isNotEmpty() && it.length > 0 } ?: return
+        doJob(newJob(SavedSession.EXPORT, rows = now.blocks))
+    }
+
+    private fun exportStudio(job: SavedSession.Job) {
         val src = uri ?: return
         val p = probe ?: return
-        val now = studio?.takeIf { it.blocks.isNotEmpty() && it.length > 0 }?.snapshot() ?: return
+        val now = Studio(p.pts, job.rows, true)
         studioPlayer?.exo?.pause() // the phone's decoders are for the export
         val name = Export.studioName(baseName, stamp())
         val shots = now.shots()
@@ -708,13 +775,15 @@ class MainActivity : AppCompatActivity() {
         val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
         val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
         val meta = Export.metadataArgs(taken, clips?.let { Origin.of(Origin.STUDIO, src.toString(), fullPath(src), p, it) })
-        runExport(STUDIO_FOLDER, name, "studio, ${shots.size} shots", now.length / 1000, taken) { hw, scratch -> now.exportJob({ engine.input(this, src) }, p, hw, scratch, meta) }
+        runExport(job, STUDIO_FOLDER, name, "studio, ${shots.size} shots", now.length / 1000, taken) { hw, scratch -> now.exportJob({ engine.input(this, src) }, p, hw, scratch, meta) }
     }
 
-    /** Run a [job] (for hardware or not, in a scratch folder) and save its result as [name] in Download/[folder]. */
-    private fun runExport(folder: String, name: String, what: String, ms: Long, taken: Long?, job: (Boolean, String) -> Export.Job) {
+    /** Run the [commands] of a [job] (for hardware or not, in a scratch folder) and save their result as [name] in Download/[folder]. */
+    private fun runExport(job: SavedSession.Job, folder: String, name: String, what: String, ms: Long, taken: Long?, commands: (Boolean, String) -> Export.Job) {
         if (exporting || compressing != null || !beginWork(getString(R.string.exporting, name))) return
         val totalMs = ms.coerceAtLeast(1)
+        val stage = SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.RUNNING)
+        val project = jobBegan(job.with(stage))
         problem = null
         exporting = true
         frameLog.set("export", what)
@@ -728,11 +797,12 @@ class MainActivity : AppCompatActivity() {
             // FFmpeg only writes into the app's private cache; the result is then saved as a new download.
             val scratch = File(cacheDir, "export").apply { deleteRecursively(); mkdirs() }
             Log.i(TAG, "export: creation time ${taken?.let(Taken::iso) ?: "unknown (the source has none)"}")
+            var bytes = 0L; var error: String? = null
             val saved = runCatching {
                 // MediaCodec hardware first; if the device refuses, the same job in software (libx264).
                 val result = listOf(true, false).firstNotNullOfOrNull { hw ->
                     Log.i(TAG, "export: trying ${if (hw) "MediaCodec hardware" else "libx264 software"}")
-                    val j = job(hw, scratch.path)
+                    val j = commands(hw, scratch.path)
                     j.texts.forEach { (path, text) -> File(path).writeText(text) }
                     File(j.result).takeIf {
                         j.commands.indices.all { i ->
@@ -742,9 +812,12 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
-                result?.let { r -> timed("export: copy ${r.length()} bytes to Download/$folder") { saveToDownloads(folder, name, "video/mp4", taken) { java.nio.file.Files.copy(r.toPath(), it) } } }
-            }.onFailure { Log.e(TAG, "export", it) }.getOrNull()
+                if (result == null) error = engine.failure()
+                result?.let { r -> bytes = r.length(); timed("export: copy ${r.length()} bytes to Download/$folder") { saveToDownloads(folder, name, "video/mp4", taken) { java.nio.file.Files.copy(r.toPath(), it) } } }
+            }.onFailure { Log.e(TAG, "export", it); error = "$it" }.getOrNull()
             scratch.deleteRecursively()
+            jobEnded(project, job, if (saved != null) stage.copy(state = SavedSession.State.SAVED, file = saved.toString(), name = displayName(saved) ?: name, bytes = bytes)
+                else stage.copy(state = SavedSession.State.FAILED, error = error))
             val secs = (System.currentTimeMillis() - started) / 1000.0
             Log.i(TAG, "export ${if (saved != null) "saved $saved" else "FAILED"} after $secs s, %.1fx real time".format(Locale.US, totalMs / 1000.0 / secs.coerceAtLeast(0.001)))
             runOnUiThread {
@@ -760,6 +833,7 @@ class MainActivity : AppCompatActivity() {
                 if (tab == R.id.tab_crops || tab == R.id.tab_studio) status.text = msg
                 endWork(msg)
                 if (saved != null) newArtifact()
+                if (tab == R.id.tab_sessions) showSessions()
             }
         }
     }
@@ -809,7 +883,7 @@ class MainActivity : AppCompatActivity() {
             R.id.tab_studio -> if (arranging) showStudioPosition() else refresh()
             R.id.tab_compress -> showCompress()
             R.id.tab_artifacts -> { tabs.removeBadge(R.id.tab_artifacts); showArtifacts() }
-            R.id.tab_sessions -> showSessions()
+            R.id.tab_sessions -> { tabs.removeBadge(R.id.tab_sessions); rows.rows = emptyList(); showSessions() }
             R.id.tab_logs -> showLogs()
         }
     }
@@ -895,8 +969,7 @@ class MainActivity : AppCompatActivity() {
     // ---- sessions ---------------------------------------------------------------------------------------
 
     internal val sessions by lazy { Sessions(File(filesDir, "sessions")) }
-    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "save-session") }
-    /** The open edit's session, from its first mark on; and its last saved text, so that nothing is written twice. */
+    /** The open project, from the moment its video is read; and its last saved text, so that nothing is written twice. */
     internal var sessionId: String? = null
         private set
     private var sessionText: String? = null
@@ -906,61 +979,106 @@ class MainActivity : AppCompatActivity() {
     /** The session waiting for its video to be picked again. */
     private var relink: SavedSession? = null
 
-    /** What was marked and arranged when the open edit's session was removed: only a change to it starts a new one. */
+    /** A video is being read, maybe for project [coming]: until that is done there is nothing to save. */
+    private var opening = false
+    private var openRun = 0
+    private var coming: SavedSession? = null
+    /** Work to try again once its project is open: the project's id and the job. */
+    private var again: Pair<String, SavedSession.Job>? = null
+
+    /** What was marked and arranged when the open project was removed: only a change to it starts a new one. */
     private var removed: Any? = null
     private fun work() = listOf(session.clips.toList(), session.pendingIn, studio?.blocks)
 
-    /** The edit as it is now, or null while there is nothing to keep. */
+    /** The project as it is now, or null while there is none. */
     private fun sessionNow(): SavedSession? {
         val u = uri ?: return null; val p = probe ?: return null
-        if (session.clips.isEmpty() && session.pendingIn == null) return null
-        if (sessionId == null && work() == removed) return null
-        val id = sessionId ?: (stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)).also { sessionId = it }
+        if (opening || (sessionId == null && work() == removed)) return null
+        val id = sessionId ?: newId().also { sessionId = it }
         return SavedSession(id, 0, u.toString(), videoName, contextPath.text.toString(), p.pts.size, p.pts.last(),
             session.clips.toList(), session.selection.toList(), session.multi, session.pendingIn, session.nextId,
             currentFrame(), timeline.zoom, tab == R.id.tab_studio,
             studio?.let { s -> restoring?.copy(rows = s.blocks) ?: SavedSession.Edit(s.blocks, s.edited, studioTimeline.position, studioZoom, arranging) })
     }
 
-    /** Write the open edit to its file if it changed: after every edit, and when the app leaves the screen ([wait]: before going on). */
+    private fun newId() = stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)
+
+    /** Write the open project to its file if it changed: after every edit, and when the app leaves the screen ([wait]: before going on). */
     private fun keepSession(why: String, wait: Boolean = false) {
-        val s = sessionNow()
-        if (s == null) { // its last clip was removed
-            if (probe != null) sessionId?.let { id -> sessionId = null; sessionText = null; saver.execute { sessions.delete(id) }; Log.i(TAG, "session $id: empty now, removed") }
-            return
-        }
+        val s = sessionNow() ?: return
         val text = s.encode()
         if (text != sessionText) {
             sessionText = text
-            saver.execute {
+            Sessions.io.execute {
                 runCatching { val t = now(); val n = sessions.save(s.copy(savedMs = System.currentTimeMillis())); Log.i(TAG, "session ${s.id} saved ($why): ${s.clips.size} clips, $n bytes in ${now() - t} ms") }
                     .onFailure { Log.e(TAG, "session ${s.id} not saved", it) }
             }
         }
-        if (wait) runCatching { saver.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+        if (wait) runCatching { Sessions.io.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
-    /** Sessions: every edit left behind, last used first. Tap goes on with it, hold removes it. */
+    /** Projects: every video opened, last used first. Tap goes on with it, hold removes it; under it, its last work if that didn't end well. */
     internal fun showSessions() {
-        val all = runCatching { saver.submit<List<SavedSession>> { sessions.list() }.get() }.onFailure { Log.e(TAG, "sessions", it) }.getOrDefault(emptyList())
-        fun key(id: String) = Uri.parse("session:$id")
-        rows.rows = all.map { s ->
-            val what = listOfNotNull(resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size), getString(R.string.session_timeline).takeIf { s.studio != null },
-                DateUtils.formatDateTime(this, s.savedMs, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)).joinToString(" · ")
-            Library.Row(s.name, what, video = Uri.parse(s.video), key = key(s.id), onHold = { removeSession(s) }) { restoreSession(s) }
-        }.ifEmpty { listOf(Library.Row(getString(R.string.no_sessions), getString(R.string.no_sessions_details))) }
-        rows.active = sessionId?.let(::key)
         status.text = getString(R.string.sessions_hint)
-        Log.i(TAG, "sessions: ${all.size}")
+        Sessions.io.execute { // after everything still being written
+            val t = now()
+            val all = runCatching { sessions.all() }.onFailure { Log.e(TAG, "projects", it) }.getOrNull() ?: return@execute
+            Log.i(TAG, "projects: ${all.sessions.size}, ${all.unreadable.size} unreadable, read in ${now() - t} ms")
+            all.unreadable.forEach { Log.w(TAG, "project ${it.id} can't be read: ${it.why}") }
+            runOnUiThread { if (tab == R.id.tab_sessions) listSessions(all) }
+        }
     }
 
-    private fun removeSession(s: SavedSession) {
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.session_remove, s.name)).setMessage(R.string.session_remove_details)
-            .setNegativeButton(R.string.cancel, null)
-            .setPositiveButton(R.string.remove) { _, _ ->
-                Log.i(TAG, "session ${s.id} removed")
-                saver.execute { sessions.delete(s.id) }
-                if (s.id == sessionId) { sessionId = null; sessionText = null; removed = work() } // the open edit goes on; its next change starts a new session
+    private fun listSessions(all: Sessions.All) {
+        fun key(id: String) = Uri.parse("session:$id")
+        rows.rows = all.unreadable.map { u ->
+            Library.Row(getString(R.string.project_unreadable), getString(R.string.project_unreadable_details, "${u.id}.json", date(u.savedMs)), key = key(u.id), onHold = { removeSession(u.id, u.id) })
+        } + all.sessions.flatMap { s ->
+            val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
+            val what = listOfNotNull(if (s.clips.isEmpty()) getString(R.string.session_uncut) else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size),
+                getString(R.string.session_timeline).takeIf { s.studio != null }, getString(R.string.session_made, made).takeIf { made > 0 }, date(s.savedMs)).joinToString(" · ")
+            listOfNotNull(Library.Row(s.name, what, video = Uri.parse(s.video), key = key(s.id), onHold = { removeSession(s.id, s.name) }) { restoreSession(s) }, retryRow(s))
+        }.ifEmpty { if (all.unreadable.isEmpty()) listOf(Library.Row(getString(R.string.no_sessions), getString(R.string.no_sessions_details))) else emptyList() }
+        rows.active = sessionId?.let(::key)
+    }
+
+    private fun date(ms: Long) = DateUtils.formatDateTime(this, ms, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
+
+    /** The last thing made of [s], if it failed or was cut short: tap to try it again, just as it was asked for then. */
+    private fun retryRow(s: SavedSession): Library.Row? {
+        val j = s.jobs.lastOrNull() ?: return null
+        val how = when (j.state(Sessions.live)) {
+            SavedSession.State.FAILED -> getString(R.string.job_failed); SavedSession.State.INTERRUPTED -> getString(R.string.job_interrupted); else -> return null
+        }
+        val what = when {
+            j.preset != null -> getString(R.string.job_compress, Compress.PRESETS.firstOrNull { it.id == j.preset }?.name ?: return null)
+            j.rows.isNotEmpty() -> getString(R.string.job_studio)
+            else -> resources.getQuantityString(R.plurals.job_export, j.clips.size, j.clips.size)
+        }
+        return Library.Row(getString(R.string.try_again, what), listOfNotNull(how, date(j.atMs), j.at.error?.trim()?.lines()?.last()).joinToString(" · ")) { retry(s, j) }
+    }
+
+    /** Run [j] again with its own copy of the clips, opening its project first if need be. */
+    private fun retry(s: SavedSession, j: SavedSession.Job) {
+        if (exporting || compressing != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        val fresh = j.copy(atMs = System.currentTimeMillis(), stages = j.stages.map { if (it.state == SavedSession.State.SAVED) it else SavedSession.Stage(it.what) })
+        Log.i(TAG, "project ${s.id}: trying again ${j.id}")
+        if (s.id == sessionId) doJob(fresh) else { again = s.id to fresh; restoreSession(s) }
+    }
+
+    /** Take a project off the list, at once: Undo brings it back. */
+    private fun removeSession(id: String, name: String) {
+        if (Sessions.live != null && id == sessionId) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        Log.i(TAG, "project $id removed")
+        Sessions.io.execute { sessions.remove(id) }
+        val open = id == sessionId
+        if (open) { sessionId = null; sessionText = null; removed = work() } // the open edit goes on; its next change starts a new project
+        showSessions()
+        com.google.android.material.snackbar.Snackbar.make(tabs, getString(R.string.session_removed, name), com.google.android.material.snackbar.Snackbar.LENGTH_LONG).setAnchorView(tabs)
+            .setAction(R.string.undo) {
+                Log.i(TAG, "project $id back")
+                Sessions.io.execute { sessions.undo(id) }
+                if (open && sessionId == null) { sessionId = id; removed = null }
                 if (tab == R.id.tab_sessions) showSessions()
             }.show()
     }
@@ -1356,7 +1474,10 @@ class MainActivity : AppCompatActivity() {
      * only ever read). FFmpeg writes into the app's cache first, as for exports. Progress is FFmpeg's own
      * statistics (frame, fps, time, size, bitrate, speed), passed through unchanged.
      */
-    internal fun compress(preset: Compress.Preset) {
+    internal fun compress(preset: Compress.Preset) = doJob(newJob(SavedSession.COMPRESS, preset.id))
+
+    private fun compress(job: SavedSession.Job) {
+        val preset = Compress.PRESETS.firstOrNull { it.id == job.preset } ?: return
         val src = uri ?: return
         val p = probe ?: return
         if (compressing != null || exporting || p.let(preset.unavailable) != null) return
@@ -1365,6 +1486,9 @@ class MainActivity : AppCompatActivity() {
         val srcBytes = sourceSize(src)
         val totalMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
         Log.i(TAG, "compress ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, ${srcBytes ?: "?"} bytes, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> $name".format(p.fps))
+        val stage = SavedSession.Stage(SavedSession.COMPRESS, SavedSession.State.RUNNING)
+        val project = jobBegan(job.with(stage))
+        tabs.selectedItemId = R.id.tab_compress // where Cancel is, also when tried again from Projects
         compressing = preset; compressCancelled = false
         presets.running = preset
         frameLog.set("compress", preset.id)
@@ -1378,6 +1502,7 @@ class MainActivity : AppCompatActivity() {
             val scratch = File(cacheDir, "compress").apply { deleteRecursively(); mkdirs() }
             var last: Stats? = null
             var hwDecode = false
+            var error: String? = null
             val saved = runCatching {
                 val encoded = File(scratch, "encoded.mp4")
                 // Same creation time as the original; the origin lets snapshots of it go back to the original.
@@ -1392,7 +1517,7 @@ class MainActivity : AppCompatActivity() {
                         runOnUiThread { if (compressing == preset) showCompressStats(s, totalMs, p.pts.size) }
                     }
                 }
-                if (!ok || compressCancelled) return@runCatching null
+                if (!ok || compressCancelled) { error = engine.failure(); return@runCatching null }
                 var result = encoded
                 if (p.rotation != 0) { // a single-input encode keeps the camera's rotation flag; check, and restore it if not
                     val kept = Compress.rotationOf(engine.ffprobe(Export.probeStreamsArgs(encoded.path)))
@@ -1406,8 +1531,13 @@ class MainActivity : AppCompatActivity() {
                 timed("compress: copy $bytes bytes to Download/${Compress.FOLDER}") {
                     saveToDownloads(Compress.FOLDER, name, "video/mp4", p.creationUs) { java.nio.file.Files.copy(result.toPath(), it) }
                 } to bytes
-            }.onFailure { Log.e(TAG, "compress", it) }.getOrNull()
+            }.onFailure { Log.e(TAG, "compress", it); error = "$it" }.getOrNull()
             scratch.deleteRecursively()
+            jobEnded(project, job, when {
+                saved != null -> stage.copy(state = SavedSession.State.SAVED, file = saved.first.toString(), name = displayName(saved.first) ?: name, bytes = saved.second)
+                compressCancelled -> stage.copy(state = SavedSession.State.CANCELLED)
+                else -> stage.copy(state = SavedSession.State.FAILED, error = error)
+            })
             val ms = now() - started
             val s = last
             Log.i(TAG, "compress ${preset.id} " + (saved?.let { (u, bytes) ->
