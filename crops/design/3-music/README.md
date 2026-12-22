@@ -27,8 +27,8 @@
 |---|---|
 | Pick a file | Android's own picker (`OpenDocument`, `audio/*`: MP3, M4A, WAV, FLAC …) |
 | Keep it | copied into the app's private `files/`, so a project never loses its song; removed when no project uses it |
-| YouTube | [youtubedl-android](https://github.com/yausername/youtubedl-android) 0.18.1 (`io.github.junkfood02.youtubedl-android:library`): yt-dlp with Python 3.12 and QuickJS. `bestaudio`, kept as it comes, no conversion; without its FFmpeg part, ours reads it |
-| yt-dlp getting old | YouTube changes and breaks it. The library can fetch a newer yt-dlp by itself: do so before the first try, and again after a failure |
+| YouTube | [youtubedl-android](https://github.com/yausername/youtubedl-android) 0.18.1 (`io.github.junkfood02.youtubedl-android:library`): yt-dlp with Python 3.12 and QuickJS. `bestaudio[audio_channels<=2]`, kept as it comes, no conversion; without its FFmpeg part, ours reads it |
+| yt-dlp getting old | YouTube changes and breaks it. The library can fetch a newer yt-dlp by itself: do so after a failure, then try again |
 | Curve | `Export.loudnessArgs`, as for the video |
 | Preview | one more input in `Studio.soundGraph`; `MixSound` changes the sound without reloading the picture |
 | Export | the same graph in the last run of `Studio.exportJob`; nothing cut: `-c:v copy` |
@@ -39,7 +39,11 @@ that whole clip saved with a song, picture copied, 0.14 s.
 
 **Price:** the app grows by about 20 MB (41 MB now; read from the library's arm64 files) and gets the internet permission, which it never had. It would be used only for YouTube.
 
-**Not tried:** a real download. YouTube can't be reached from where this was drawn, so whether yt-dlp works on the phone, and how fast, is the first thing to test there.
+**Tried on the desktop:** the yt-dlp inside that library (2025.11.12, run with Node) read a YouTube video and listed its sounds. Plain `bestaudio` picked a six-channel one; with
+`[audio_channels<=2]` it picks the stereo Opus at 129 kbit/s. yt-dlp 2026.12.12, once, was told "Sign in to confirm you're not a bot" (some of its requests were blocked by this network, so that
+proves little). The phone can meet the same refusal.
+
+**Not tried:** the download itself, whose servers (`*.googlevideo.com`) this network doesn't allow, and anything on the phone. Both are the first things to test there.
 
 ## Order of work
 
