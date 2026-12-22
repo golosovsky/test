@@ -22,7 +22,7 @@ android {
     signingConfigs {
         // The key every Crops APK so far was signed with, kept in the repo so any machine builds an APK that
         // installs over the one on the phone (a different key forces an uninstall). Android's standard debug key
-        // format and passwords; the certificate SHA-256 is in DEVICE.md.
+        // format and passwords; the certificate SHA-256 is in devices/galaxy-s25-fe/README.md.
         create("crops") {
             storeFile = rootProject.file("signing/crops-debug.keystore")
             storePassword = "android"

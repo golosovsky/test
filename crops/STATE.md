@@ -30,7 +30,7 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/youthful-hopper-5ntwfs
 
 ## Problems that came back, or could
 
-- **Frames are not evenly spaced.** Switching cameras holds one for a second. Three bugs came from assuming otherwise: [QUIRKS](devices/galaxy-s25-fe/QUIRKS.md).
+- **Frames are not evenly spaced.** Switching cameras holds one for a second. Two bugs came from assuming otherwise: [QUIRKS](devices/galaxy-s25-fe/QUIRKS.md).
 - **No test shows moving pictures.** Robolectric has no real decoder; freezes and flicker were only ever seen on the phone. Say so when reporting.
 - **FFmpeg's AAC encoder can hang** in its default mode. Don't remove `-aac_rc abr`.
 
