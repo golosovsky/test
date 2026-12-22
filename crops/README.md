@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.21.3. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.22.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -18,6 +18,8 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 | Cut two clips and save them joined | 3: hold, hold; Save |
 | Swap them first | 1 more: hold one in the result and drag it |
 | A smaller file as well | none more: slide further up to a preset |
+| Put a song under it | 3: the stack button, *Add Sound*, the file |
+| Turn a sound down | 1, with the layers open: hold its speaker and slide |
 
 1. **Open:** "Open with" or "Share" from Gallery or My Files, or tap the **file name**: it lists the projects, with *Open Video…* and *Settings* below. Hold the name for the video's full path and FFmpeg's details.
 2. **Scrub (like Samsung Gallery):** drag the strip under the fixed white line. The video follows frame by frame, using ExoPlayer's scrubbing mode. Tap the preview, or ▶, to play.
@@ -28,11 +30,12 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 7. **Clip, exact:** hold the shutter and slide up to the lock. The video stops and the finger can go. Scrub to the last frame and tap the shutter. Both ends are included; Back throws the clip away.
 8. **The result:** each clip joins it at the end, in its own colour, on the strip as well. Touch it to preview what will be saved: scrub it, play it; the strip above goes along and shows where in the video that is, with a jump at each cut. **Hold** a clip and drag it to change the order.
 9. **One clip:** tap it, on the strip or in the result. White grips on the strip trim it, the **bin** at the left removes it, and Save saves only that clip. Tap it again to let go.
-10. **Layers** (the stack button): a row for each clip. Hold a clip to move it along, or to another row; the highest row's picture is what you see, and all sound is mixed. The **eye** hides a clip's picture, the **speaker** mutes it. More in [STUDIO.md](STUDIO.md).
+10. **Layers** (the stack button): a row for each clip. Hold a clip to move it along, or to another row; the highest row's picture is what you see, and all sound is mixed. The **eye** hides a clip's picture, the **speaker** mutes it; hold the speaker and slide to set how loud it is. More in [STUDIO.md](STUDIO.md).
+    **Music:** the row below the clips takes a song. Tap *Add Sound* and pick a file. It is heard as long as there is picture; drag it left past the start to skip its intro, tap it for its grips and the bin. The whole video can have one too, with nothing cut.
 11. **Undo**, at the top right, takes back the last edit, one after another.
 12. **Save:** press it, slide up to a choice and let go; or tap it, then a choice. Nearest the thumb is the **original**; above it your presets, smaller and smaller, each with about how big the file gets. A preset saves the original first, then a smaller file made from it (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut the button is **Compress**: the presets alone, for the whole video.
     A card shows each file: next, how far in percent, saved with its size, or failed. Tap it away if it covers something: editing can go on. When all is saved it offers Share and goes by itself. If only the smaller file fails, it says so, and **Try Again** makes just that one. Tap Save while it works to cancel: what is saved stays.
-13. **Everything made** is behind the button at the left, which shows the latest: photos, exports and smaller files in one grid, newest first, each marked with its length and preset. Tap one to share it, or to open it in Crops and go on from there.
+13. **Everything made** is behind the button at the left, which shows the latest: photos, exports and smaller files in one grid, newest first, each marked with its length and preset. Tap one to share it, to open it in another app, or to open it in Crops and go on from there.
 14. **Projects** ([SESSIONS.md](SESSIONS.md)): every video you open is a project and saves itself from that moment. Tap one to go on with it, hold it to remove it (Undo brings it back). A project whose last work failed, or was cut short because the app was closed, says so and has a **Try Again** button, which runs it as it was asked for then.
 15. **Settings:** which presets Save offers (at most four), the audio lane, storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
 
@@ -59,7 +62,7 @@ The loudness meter is already on a decibel (log) scale, the scale Premiere Pro's
 
 ## Compress: shrink a video without a visible loss
 
-One FFmpeg run per video, the whole file, with the phone's own decoder (MediaCodec) feeding the encoder so the CPU is left to x265/x264 (falls back to FFmpeg's decoder if the phone refuses). Every preset:
+One FFmpeg run per video, the whole file, with the phone's own decoder (MediaCodec) feeding the encoder so the CPU is left to x265/x264. FFmpeg's own decoder steps in if the phone refuses or loses a frame (the finished file's frames are counted), and always for H.264, where the phone lost some: about 6% more CPU time than x264 needs anyway (desktop, 1080p). Every preset:
 - keeps the frames as the camera coded them (`-noautorotate`, rotation stays a flag; the app checks it survived and restores it with a stream copy if not),
 - keeps the phone's own frame timing (`-fps_mode passthrough`), never upscales and fits 4K into 1080p,
 - **copies the AAC soundtrack untouched** (`-c:a copy`: no second generation of loss, no time; other audio becomes AAC 192k),
@@ -88,7 +91,7 @@ Presets, most useful first. Size is the share of the original's bytes; SSIM is l
 | Plays anywhere | 0.982–0.986 | 0.977–0.983 | 50–66% |
 | YouTube | 0.986–0.987 | 0.979–0.984 | 87–89% |
 
-So the second encode costs 0.001 to 0.007 and the files come out as small as from the camera's own: fine for what these presets are for. YouTube saves little on an export. Fast asks the phone's encoder for 7 Mbit/s where the export asked for 8, so it should save little too; only the phone can tell.
+So the second encode costs 0.001 to 0.007 and the files come out as small as from the camera's own: fine for what these presets are for. YouTube saves nothing on an export that is hard to encode: both stop at the same 8 Mbit/s, and on the phone it came out 3% bigger, so Save doesn't offer it there. Fast asks the phone's encoder for 7 Mbit/s where the export asked for 8, so it should save little too; only the phone can tell.
 
 How they were chosen (three S25 FE clips: night indoor portrait with motion, morning portrait, morning landscape; 1080p HEVC ~14 Mbit/s, 4–5 s): about 30 encoder settings measured for size, speed, SSIM and PSNR, then single frames compared side by side at 1:1 and 2× (flat wall for banding, roof grille for edges, bare trees for fine detail). x265 `medium` gave the same size as `fast` for more time; `veryfast` was up to 1.5× faster but 15–20% bigger; `ultrafast` and CRF 28 lost visible detail in foliage at 2×, so neither is offered. A 720p preset was left out (a visible loss on a 1080p phone screen). The phone's FFmpeg has libx264, libx265 and MediaCodec H.264/HEVC encoders, but no AV1 or Opus encoder, so those aren't options. GPU: FFmpeg on Android has no GPU filters or encoders; the phone's video encoder and decoder blocks (MediaCodec) are what the hardware preset and the decoding use, and x264/x265 run on every core. **The phone's x265 is built without its NEON (ARM SIMD) code and only for 10-bit** (its build string reads `noasm 10bit`): that's why all HEVC software presets are Main 10, and why they run about 4.4× slower than a normal x265 (measured on the desktop with `asm=0`: 13.1 → 3.0 fps). A long video takes many minutes, so the hardware preset comes first.
 

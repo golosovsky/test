@@ -140,6 +140,31 @@ class StudioTest {
         }
     }
 
+    @Test fun aSongFollowsTheResultAndNeverMakesItLonger() {
+        val s = studio(0..59, 100..129); val length = s.length; val near = 50_000L
+        s.addMusic("/song.mp3", "Song", 60_000_000)
+        assertEquals(length, s.length); assertTrue(!s.plain); assertEquals(0L to length, s.music!!.let { s.songFrom(it) to s.songTo(it) })
+        s.placeMusic(-5_000_000, 0, near); assertEquals(-5_000_000L, s.music!!.offset); assertEquals(0L, s.songFrom(s.music!!))
+        assertEquals("catches on the start", 0L, s.placeMusic(30_000, 700_000, near)); assertEquals(0L, s.music!!.offset)
+        s.placeMusic(-500_000_000, 0, near); assertTrue("some of it is always heard", s.songTo(s.music!!) - s.songFrom(s.music!!) >= 200_000)
+        s.placeMusic(-5_000_000, 0, near); s.trimMusic(true, 1_234_567, 0, near); assertEquals(1_234_567L, s.songFrom(s.music!!)); assertEquals(6_234_567L, s.music!!.from)
+        s.trimMusic(false, 2_345_678, 0, near); assertEquals(2_345_678L, s.songTo(s.music!!))
+        s.trimMusic(false, length + 9, 0, near); assertEquals(60_000_000L, s.music!!.to)
+        s.add(10, 30); assertEquals("more clips uncover more of it", s.length, s.songTo(s.music!!))
+        val was = s.music; s.setVolume(was!!.id, 500); assertEquals(Studio.LOUDEST, s.music!!.volume); s.removeMusic(); s.undo(); assertEquals(Studio.LOUDEST, s.music!!.volume)
+        // Muted or silent it is no input; the video without sound of its own still has the song.
+        assertEquals(4, s.soundCount(true)); assertEquals(1, s.soundCount(false)); s.setVolume(1, 0); assertEquals(3, s.soundCount(true)); s.toggleAudio(was.id); assertEquals(2, s.soundCount(true))
+    }
+
+    @Test fun aSongUnderNothingCut() {
+        val s = Studio(pts); assertTrue(s.rows.isEmpty()); assertEquals(0L, s.length)
+        s.addMusic("/song.mp3", "Song", 1_000_000); assertEquals(1, s.rows.size); assertEquals(0, s.frameAt(0)!!.first)
+        s.toggleAudio(Studio.WHOLE); assertEquals(1, s.soundCount(true))
+        val back = Studio(pts, s.rows, s.edited, emptyList(), s.nextId, s.music); assertEquals(s.rows, back.rows); assertEquals(s.length, back.length); assertTrue(back.blocks.isEmpty())
+        s.undo(); s.undo(); assertTrue(s.rows.isEmpty())
+        val id = s.apply { addMusic("/a", "a", 9) }.add(3, 9); assertEquals("clips take its place", listOf(id), s.rows.map { it.id }); assertTrue("numbers are never used twice", id != s.music!!.id)
+    }
+
     @Test fun coloursStartPurpleAndStayApart() {
         fun rgb(id: Int) = Studio.color(id).let { intArrayOf(it shr 16 and 255, it shr 8 and 255, it and 255) }
         rgb(1).let { (r, g, b) -> assertTrue("purple: $r $g $b", b > r && r > g) }

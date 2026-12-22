@@ -1425,7 +1425,7 @@ class MainActivity : AppCompatActivity() {
         val run = openRun; val started = now()
         result.adding = getString(R.string.adding_sound)
         thread(name = "song") {
-            var called = "sound"; var file: File? = null
+            var called = u.lastPathSegment?.substringAfterLast('/') ?: "sound"; var file: File? = null
             val song = runCatching {
                 contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0)?.let { n -> called = n } }
                 val f = File(songs, newId() + called.substringAfterLast('.', "").filter { it.isLetterOrDigit() }.take(5).let { if (it.isEmpty()) "" else ".$it" })

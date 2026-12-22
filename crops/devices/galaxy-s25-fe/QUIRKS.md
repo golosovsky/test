@@ -44,6 +44,12 @@ Long clips average 29.84 fps, not 30.
 
 ## FFmpeg in the APK
 
+### The phone's H.264 decoder loses frames through FFmpeg
+- **Seen:** a smaller file made from an export had 517 of its 521 frames (owner's log, 0.21.2: `h264_mediacodec`, c2.exynos.h264.decoder). x264 counted 517 as well, so they never reached it. FFmpeg said nothing. Which four is not known.
+- **Not seen with HEVC:** in the same log `hevc_mediacodec` gave all 521.
+- **Now:** H.264 is always decoded by FFmpeg itself (`Export.Probe.decoder`), and `Work.either` counts the finished file's frames, whichever decoder was used.
+- **Tests:** `WorkTest.framesLostInThePhonesDecoderAreNoticed`, with a pretend decoder that loses some.
+
 - libx265 encodes 10-bit only and has no assembly (slow): see [README.md](README.md#ffmpeg-inside-the-apk).
 - The AAC encoder's default mode can hang forever at 384 kbps (found on the desktop, same release): exports use `-aac_rc abr`.
 

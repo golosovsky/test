@@ -40,6 +40,10 @@ class WorkTest {
         val runs = java.util.concurrent.CopyOnWriteArrayList<String>()
         override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean {
             if (args.none { "/work/" in it }) return ff.ffmpegStats(args, onStats) // the strip's pictures, a mix
+            if (losing && "-ndk_codec" in args) { // a phone whose decoder swallows some frames and says nothing
+                val i = args.indexOf("-ndk_codec")
+                return ff.ffmpegStats(args.subList(0, i - 2) + args.subList(i + 2, args.size - 1) + listOf("-frames:v", "7", args.last()), onStats)
+            }
             val stage = if (args.any { it == "0:v:0" } && args.any { it == "0:a:0" }) COMPRESS else EXPORT
             runs += stage
             if (spoil == stage) how()
@@ -47,6 +51,7 @@ class WorkTest {
         }
         override fun ffmpeg(args: List<String>, onProgressMs: (Long) -> Unit) = ffmpegStats(args) { onProgressMs(it.timeMs) }
         var broken = false
+        var losing = false
         fun mend() { spoil = null; how = {}; broken = false; runs.clear() }
         fun stages() = runs.distinct()
     }
@@ -95,6 +100,17 @@ class WorkTest {
         assertEquals(source.uri.toString(), s.origin!!.source); assertEquals(b.origin, s.origin); assertEquals(b.creationUs, s.creationUs); assertEquals(-90, s.rotation)
         assertEquals("progress per stage, in order", listOf(EXPORT, COMPRESS), seen.map { it.first }.distinct())
         for (stage in listOf(EXPORT, COMPRESS)) seen.filter { it.first == stage }.map { it.second }.dropLast(1).let { assertEquals(it.sorted(), it) }
+    }
+
+    /** The phone lost 4 of 521 frames of an H.264 file in its own decoder: nothing with frames missing is saved. */
+    @Test fun framesLostInThePhonesDecoderAreNoticed() {
+        engine.losing = true
+        val j = run(SavedSession.Job("j", 1, "h264q", stages = listOf(SavedSession.Stage(COMPRESS))))
+        assertEquals(listOf(SavedSession.State.SAVED), states(j)); assertEquals(source.probe.pts.indices.toList(), ExportTest.identify(file(j.stages[0]).path).first)
+        assertTrue(ShadowLog.getLogsForTag(TAG).any { it.msg.contains("7 of ${source.probe.pts.size} frames came through MediaCodec") })
+        val export = probe(file(run(job()).stages[0]))
+        assertTrue("an export knows itself", export.export); assertTrue("its H.264 isn't given to that decoder", export.decoder.isEmpty())
+        assertEquals("This file is YouTube-ready", Compress.preset("yt1080").refused(export, false)); assertNull(Compress.preset("yt1080").refused(source.probe, false))
     }
 
     @Test fun compressFailsTheExportStaysAndOnlyCompressRunsAgain() {

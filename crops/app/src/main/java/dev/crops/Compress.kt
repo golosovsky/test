@@ -30,7 +30,7 @@ object Compress {
         private val likeExport: Boolean = false,
     ) {
         /** Why Save can't offer it now, or null. [export]: it would be made from an export. */
-        fun refused(p: Export.Probe, export: Boolean) = unavailable(p) ?: if (!likeExport) null else if (export) "Original is made for it" else if (p.export) "This file is made for it" else null
+        fun refused(p: Export.Probe, export: Boolean) = unavailable(p) ?: if (!likeExport) null else if (export) "Original is YouTube-ready" else if (p.export) "This file is YouTube-ready" else null
 
         /** Its size as a percentage of the camera's file, for Settings. */
         val percent get() = if (share > 0) Math.round(share * 100) else 50

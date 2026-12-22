@@ -1,6 +1,6 @@
 # Music track
 
-2026-12-22. A song under the clips. **Drawn, not built: waits for the owner's yes.** Clickable: [canvas](https://claude.ai/artifact/XqxpGB1okoQDTLetZPp2WT)
+2026-12-22. A song under the clips. **Built in 0.22.0 with files from the phone; YouTube waits in [todo](../../todo/youtube-import.md).** Clickable: [canvas](https://claude.ai/artifact/XqxpGB1okoQDTLetZPp2WT)
 (private to the owner). It is the second redesign's prototype with one row added; everything else is as approved. `node check.js` runs its logic.
 
 ## How it works
@@ -45,6 +45,11 @@ proves little). The phone can meet the same refusal.
 
 **Not tried:** the download itself, whose servers (`*.googlevideo.com`) this network doesn't allow, and anything on the phone. Both are the first things to test there.
 
+## Decided since
+
+- **How loud** (the owner: "foldable music control for tracks could be great"): hold a speaker and the row becomes its level, 0 to 200%; slide and it folds by itself. Every row has it, not only the song. As recorded catches.
+- **One source, no menu:** until YouTube is there, *Add Sound* opens Android's picker directly.
+
 ## Order of work
 
 1. The track, with files from the phone: a complete APK.
@@ -52,7 +57,6 @@ proves little). The phone can meet the same refusal.
 
 ## Left out, to decide
 
-- **Loudness.** A song at full level can drown speech; the only choice drawn is to mute one or the other.
 - A fade at the song's end; it now stops with the picture.
 - More than one song.
 - Sharing a video from the YouTube app straight to Crops, which would save the copying.

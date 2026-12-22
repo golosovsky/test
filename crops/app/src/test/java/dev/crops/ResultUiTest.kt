@@ -136,7 +136,7 @@ class ResultUiTest {
 
     @Test fun layersPlaceClipsAnywhere() = Phone.open {
         val s = twoClips(); val t = a.result; val preview = v<View>(R.id.player).height
-        tap(R.id.layers); drag(t, 5000f); settle(); assertTrue(t.layers && a.onResult); assertEquals(142 * d, t.height.toFloat(), 1f); assertTrue(v<View>(R.id.player).height < preview)
+        tap(R.id.layers); drag(t, 5000f); settle(); assertTrue(t.layers && a.onResult); assertEquals(188 * d, t.height.toFloat(), 1f); assertTrue(v<View>(R.id.player).height < preview)
         shot("14_layers")
         // 0.5 s later leaves black between the clips.
         val (x2, y2) = spot(2, 200_000); val from = s.start(s.block(2)); val dx = (0.5e6 * t.scale).toFloat()
@@ -170,8 +170,8 @@ class ResultUiTest {
         drag(t, 0f, -0.8f * t.height); assertTrue(t.rowScroll > t.rowHeight); assertEquals("scrolling rows doesn't scrub", at, t.position)
         repeat(14) { drag(t, 0f, -0.8f * t.height) }
         drag(t, -9000f); pass(400); t.drawToBitmap(); assertEquals("the last row", 20, t.drawn.last())
-        val b = t.drawToBitmap() // the white line runs over every row
-        for (y in 0 until b.height step 7) assertEquals("white at $y", 0xFFFFFFFF.toInt(), b.getPixel(b.width / 2, y))
+        val b = t.drawToBitmap() // the white line runs over every row, but not through the button for a song
+        for (y in 0 until t.laneOnScreen().first.toInt() step 7) assertEquals("white at $y", 0xFFFFFFFF.toInt(), b.getPixel(b.width / 2, y))
         drag(t, 9000f); drag(t, -(1_500_000 * t.scale).toFloat())
         pass(300); t.drawToBitmap()
         assertTrue("the rows follow the clip under the white line: ${t.drawn}", s.runs()[s.runIndexAt(t.position)].block!!.id in t.drawn)

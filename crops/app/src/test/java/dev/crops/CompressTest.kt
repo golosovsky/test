@@ -98,6 +98,13 @@ class CompressTest {
         }
     }
 
+    /** Fast has a fixed bit rate: more than the video itself has would only make the file bigger. */
+    @Test fun fastNeverAsksForMoreThanThereIs() {
+        val small = Export.Probe(probe.pts, 1080, "h264_mediacodec", true, 0, "aac", bitRate = 1_500_000)
+        assertTrue("1500000" in Compress.preset("hevchw").video(small)); assertTrue("7000000" in Compress.preset("hevchw").video(probe))
+        assertTrue("${probe.bitRate}", probe.bitRate!! > 10_000_000)
+    }
+
     @Test fun hdrKeepsTenBitAndSkipsEightBitPresets() {
         val hdr = Export.Probe(probe.pts, 1080, "hevc_mediacodec", true, -90, "aac", hdr = true)
         assertTrue(Compress.preset("hevc").video(hdr).containsAll(listOf("main10", "yuv420p10le")))

@@ -15,7 +15,8 @@ For any change to the interface. Only what the other files don't say: the concep
 5. **What you see is what you get.** Nothing but the owner's finger or playback moves the frame on screen, and both timelines show the same moment.
 6. **Nothing jumps:** space is kept for what comes and goes, the last picture stays until the next is there.
 7. **The more often it happens, the fainter it feels.** Rather no vibration than a buzz.
-8. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what was saved all the same.
+8. **How loud a row is folds away:** it lies behind its speaker (hold and slide), never as a control of its own.
+9. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what was saved all the same.
 
 ## Before handing over
 

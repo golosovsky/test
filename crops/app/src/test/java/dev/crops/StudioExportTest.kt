@@ -116,6 +116,19 @@ class StudioExportTest {
         }
     }
 
+    /** A song under two clips, one turned down: the file sounds like the preview's mix, and that is each sound times its volume. */
+    @Test fun aSongAndVolumesComeOutAsHeard() {
+        val s = studio(30..60, 90..130); s.addMusic(MusicUiTest.song.path, "Tide", 12_000_000); s.placeMusic(-1_500_000, 0, 0); s.setVolume(3, 40); s.setVolume(1, 50)
+        val file = export(s, "song"); check(s, file)
+        val mix = pcm(s.mixArgs { engine.once(DesktopEngine.video) }); val got = pcm(listOf("-v", "error", "-i", file.path, "-f", "s16le", "-ar", "48000", "-ac", "2", "-"))
+        fun off(a: ShortArray, b: ShortArray) = (4800 until minOf(a.size, b.size) - 4800).let { r -> r.sumOf { i -> (a[i] - b[i]).toDouble().let { it * it } } / r.sumOf { i -> b[i].toDouble().let { it * it } } }
+        assertTrue("file against preview ${off(got, mix)}", off(got, mix) < 0.05)
+        fun alone(what: Studio.() -> Unit) = pcm(Studio(pts, s.blocks, s.edited, emptyList(), s.nextId, s.music).apply(what).mixArgs { engine.once(DesktopEngine.video) })
+        val one = alone { setVolume(1, 100); toggleAudio(2); toggleAudio(3) }; val two = alone { toggleAudio(1); toggleAudio(3) }; val song = alone { toggleAudio(1); toggleAudio(2); setVolume(3, 100) }
+        val want = ShortArray(mix.size) { (one[it] * 0.5 + two[it] + song[it] * 0.4).toInt().coerceIn(-32768, 32767).toShort() }
+        println("song: mix against its parts %.6f".format(off(mix, want))); assertTrue("${off(mix, want)}", off(mix, want) < 0.001)
+    }
+
     @Test fun mutedEverywhereHasNoSoundTrack() {
         val s = studio(10..15).apply { toggleAudio(1) }
         assertEquals("", ExportTest.probe(export(s, "mute").path, "stream=codec_name", "a:0").trim())

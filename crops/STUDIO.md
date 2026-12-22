@@ -18,10 +18,18 @@ The look and the reasons are in [design/2-second-redesign](design/2-second-redes
 | Hold a clip and drag, one row | the others make room: reorder |
 | Hold a clip and drag, layers | move it along; up or down moves it to another row |
 | Tap a row's eye / speaker | hide its picture / mute its sound; nothing moves |
+| Hold a row's speaker and slide | how loud it is, 0 to 200%; let go without sliding and the bar stays open |
+| Tap the empty row, in layers | add a song |
+| Hold the song and drag | move it along, left past the start as well |
+| Tap the song | pick it: grips on itself trim it, the bin removes it |
 
 - Trimming shows the frame under the finger in the preview, moves by whole frames, and stops at the ends of the source video.
 - Moves catch on the other clips' edges and the white line, with a haptic tick. Without this, placing by finger would leave one-frame black slivers.
 - Moving stops when the clip's start reaches 0.
+
+- **The song** (`Studio.Music`) is sound only and never makes the result longer: it is heard while there is picture. The strip can't show it, so its grips are on itself.
+- **Nothing cut, but a song or another volume:** the whole video is then one block, number 0 (`Studio.base`), and saving copies the camera's picture (`-c:v copy`).
+- **Volume** is one FFmpeg `volume` filter per sound, left out at 100%. The limiter runs only when sounds overlap or one is turned up, so a clip by itself stays as recorded. Save on a picked clip leaves the song out.
 
 ## Model (`Studio.kt`, no Android)
 

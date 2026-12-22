@@ -4,6 +4,19 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.22.0] - 2026-12-22
+
+### Added
+- **Music under the clips.** The stack button now opens a row for a song as well: tap *Add Sound* and pick a file from the phone (MP3, M4A, WAV, FLAC and more). It has the same curve as every clip, plays as long as there is picture, and never makes the result longer. Hold and drag it, left past the start to skip its intro; tapped, it has grips on itself, and the bin removes it. Folded away, a thin line of it stays. Crops keeps its own copy, so a project never loses its song.
+- **Nothing has to be cut for that:** with a song under the whole video, Save keeps the camera's picture bit for bit and makes only the sound anew.
+- **How loud each row is:** hold a speaker and slide. Clips, the whole video and the song, from silent to twice as loud; the bar folds away by itself. A tap still mutes.
+- **Open**, beside Share in Made in Crops: look at a video or photo in another app, picked from Android's list.
+
+### Fixed
+- **A YouTube copy of an export came out bigger than the export** (18.8 MB from 18.2 MB on the phone) and a little worse: both have the same settings, YouTube's recommended ones. After a cut, Save now says that Original is YouTube-ready instead of offering it again.
+- **A smaller file made from an export could miss frames** (4 of 521 on the phone, lost in the phone's own H.264 decoder). FFmpeg decodes H.264 itself now, and Crops counts the frames of every file before saving it; if any are missing, it makes the file again without the phone's decoder.
+- Fast never asks for more bits than the video has, so a small video no longer grows.
+
 ## [0.21.3] - 2026-12-22
 
 ### Fixed

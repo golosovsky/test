@@ -267,7 +267,10 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             if (abs(x - levelX) < slop) return
             levelMoved = true; levelX = x; s.remember()
         }
-        setLevel(id, levelFrom + ((x - levelX) / (levelBar.second - levelBar.first) * Studio.LOUDEST).roundToInt())
+        // The speaker is near the side of the screen: from there, the short way left is all the way down.
+        val room = levelX - 8 * d
+        setLevel(id, if (!levelStays && x < levelX && room > 0) (levelFrom * (1 - (levelX - x) / room)).roundToInt()
+            else levelFrom + ((x - levelX) / (levelBar.second - levelBar.first) * Studio.LOUDEST).roundToInt())
     }
 
     /** As recorded is easy to find again: it catches. */

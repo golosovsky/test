@@ -83,7 +83,7 @@ class UiTest {
     /** Hold for a clip, slide to lock, the way back, trim, bin, undo: each with one finger. */
     @Test fun theShutterCutsAndGripsTrim() = Phone.open {
         val s = a.shutter
-        assertEquals("Tap for a photo · hold for a clip", text(R.id.hint)); assertTrue(!shown(R.id.undo) && !shown(R.id.layers) && !shown(R.id.bin))
+        assertEquals("Tap for a photo · hold for a clip", text(R.id.hint)); assertTrue(!shown(R.id.undo) && !shown(R.id.bin)); assertTrue("a song can go under the whole video", shown(R.id.layers))
         // Held: it begins at the frame that was there at the press, plays, and ends where it is let go.
         at(20)
         finger(s, 60f, 60f, hold = 300) {

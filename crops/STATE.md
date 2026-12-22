@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.21.3, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
+_Last updated: 2026-12-22, version 0.22.0, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
 
 ## In short
 
@@ -29,7 +29,12 @@ _Last updated: 2026-12-22, version 0.21.3, branch `claude/optimistic-darwin-6nk9
 | tested here, **not yet on the phone** | Saving the result, and saving while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
 | tested here, **not yet on the phone** | Save's menu in one touch, the card of the two stages, the preset list, the two sheets | `SaveMenu.kt`, `JobCard.kt`, `Lists.kt`, `WorkTest`, `SaveUiTest` |
 | tested here, **not yet on the phone** | Export, then compress: two files, each saved on its own, Try again does only the rest; Cancel is over at once | `Work.kt`, `WorkTest` |
-| **drawn, waits for the owner's yes** | A song under the clips, from the phone or YouTube. No app code yet | [design/3-music](design/3-music/README.md) |
+| tested here, **not yet on the phone** | Music: a song from the phone under the clips or the whole video (0.22.0) | [STUDIO.md](STUDIO.md), [design/3-music](design/3-music/README.md), `MusicUiTest` |
+| tested here, **not yet on the phone** | How loud each row is: hold its speaker (0.22.0) | `ResultView.unfold`, `MusicUiTest` |
+| from the owner's log; the fix is tested here with a pretend decoder, **not yet on the phone** | No YouTube copy of an export; no frames lost in a smaller file (0.22.0) | `Compress.kt`, `Work.either`, [QUIRKS](devices/galaxy-s25-fe/QUIRKS.md) |
+| tested here, **not yet on the phone** | Open, in Made in Crops: another app shows the file (0.22.0) | `MainActivity.openElsewhere` |
+| **bug, reported from the phone, not looked into yet** | The progress bar disappears on play while saving | [todo/progress-bar-gone-on-play.md](todo/progress-bar-gone-on-play.md) |
+| **put off by the owner** | A song from YouTube | [todo/youtube-import.md](todo/youtube-import.md) |
 | **built, steps 1 to 5 of 6** | The approved redesign. Left: the haptics, tuned with the owner on the phone | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
 
 ## Open questions, for a log from the phone
@@ -51,7 +56,7 @@ _Last updated: 2026-12-22, version 0.21.3, branch `claude/optimistic-darwin-6nk9
 
 ## Next move
 
-0.21.3 is published and waits for the owner's word: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
+0.22.0 is published and waits for the owner's word: adding a song, how its row and the volume slide feel, and a smaller file of an export (does the log still say `frames came through MediaCodec`?). Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
 
 Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 
@@ -59,6 +64,7 @@ Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: ho
 
 | To know | Read |
 |---|---|
+| What is put off, with all that is known about it | [todo/](todo/README.md) |
 | How to set up, build, test, and the owner's rules | [CLAUDE.md](CLAUDE.md) |
 | What each feature does, and what each test proves | [README.md](README.md) |
 | The result: model, choices, measurements, what was rejected and why | [STUDIO.md](STUDIO.md) |
