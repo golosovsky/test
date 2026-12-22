@@ -74,7 +74,7 @@ class CompressUiTest {
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.19.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
+            assertEquals("Crops 0.20.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
             // The log: on the clipboard, and as a file.
             pref("log_copy")!!.performClick(); waitUntil { summary("log_copy").startsWith("Copied") }
             assertTrue(s.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.contains("probe: 142 frames"))
@@ -84,5 +84,5 @@ class CompressUiTest {
     }
 
     /** Open what was made as [f]: the whole app works on it. */
-    private fun Phone.open(f: File) { tap(R.id.made); a.rows.rows.first { it.title == f.name }.onClick!!(); waitUntil { a.probe != null && a.sessionId != null }; assertEquals(f, FakeMediaStore.files.getValue(a.uri!!)) }
+    private fun Phone.open(f: File) { tap(R.id.made); a.tiles.pick(a.tiles.rows.first { it.file.name == f.name }.file.uri); a.sheet!!.findViewById<View>(R.id.sheet_quiet)!!.performClick(); waitUntil { a.probe != null && a.sessionId != null }; assertEquals(f, FakeMediaStore.files.getValue(a.uri!!)) }
 }

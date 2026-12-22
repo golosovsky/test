@@ -1,7 +1,6 @@
 package dev.crops
 
 import android.content.Intent
-import android.media.MediaCodecList
 import android.os.Build
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
@@ -180,7 +179,7 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        logDevice()
+        runCatching { Device.log(this, engine) }.onFailure { Log.e(TAG, "device", it) }
         setContentView(R.layout.activity_main)
         frameLog = FrameLog(this)
         frameLog.set("on", "strip")
@@ -1050,7 +1049,7 @@ class MainActivity : AppCompatActivity() {
         if (s.running) note.isVisible = false
         card.show(s)
         if (!s.running) {
-            if (stage.state == SavedSession.State.SAVED) haptics.play(Feel.SAVED) else if (stage.state == SavedSession.State.FAILED) haptics.play(Feel.STOP)
+            if (stage.state == SavedSession.State.SAVED) haptics.play(Feel.SAVED) else if (stage.state == SavedSession.State.FAILED) haptics.play(Feel.FAILED)
             if (stage.state == SavedSession.State.CANCELLED) say(getString(if (saved > 0) R.string.cancelled_export_kept else R.string.cancelled))
             if (sheetOf == R.string.tab_sessions) listProjects()
         }
@@ -1084,18 +1083,10 @@ class MainActivity : AppCompatActivity() {
 
     // ---- log ----------------------------------------------------------------------------------------
 
-    /** What a bug report needs: device, Android, FFmpeg build and the phone's H.264/HEVC codecs. */
-    private fun logDevice() = runCatching {
-        Log.i(TAG, "Crops ${packageManager.getPackageInfo(packageName, 0).versionName} on ${Build.MANUFACTURER} ${Build.MODEL} " +
-            "(${Build.DEVICE}, SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}), Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}, ${engine.version()}")
-        MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
-            .filter { c -> c.supportedTypes.any { it == "video/avc" || it == "video/hevc" } }
-            .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}, up to ${it.supportedTypes.maxOf { t -> it.getCapabilitiesForType(t).maxSupportedInstances }} at once") }
-    }.onFailure { Log.e(TAG, "device info", it) }
-
     // ---- sheets: what was made, the projects --------------------------------------------------------
 
-    internal val rows = Library.Adapter()
+    internal val rows = ProjectRows()
+    internal val tiles = MadeTiles(::showPicked)
     internal var sheet: BottomSheetDialog? = null
         private set
     /** The title of the sheet that is open, 0 for none. */
@@ -1105,28 +1096,34 @@ class MainActivity : AppCompatActivity() {
     private fun openSheet(title: Int) {
         closeSheet()
         pause()
-        rows.rows = emptyList(); rows.active = null
+        rows.rows = emptyList(); tiles.rows = emptyList(); tiles.pick(null)
         sheetOf = title
         sheet = BottomSheetDialog(this).apply {
             setContentView(R.layout.sheet)
             findViewById<TextView>(R.id.sheet_title)!!.setText(title)
-            findViewById<View>(R.id.sheet_buttons)!!.isVisible = title == R.string.tab_sessions
-            findViewById<View>(R.id.settings)!!.setOnClickListener { closeSheet(); openSettings() }
-            findViewById<View>(R.id.open)!!.setOnClickListener { closeSheet(); pick.launch(arrayOf("video/*")) }
-            // Two columns: photos are big thumbnails side by side; every other row spans both.
-            findViewById<RecyclerView>(R.id.list)!!.run {
-                layoutManager = androidx.recyclerview.widget.GridLayoutManager(context, 2).apply {
-                    spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
-                        override fun getSpanSize(position: Int) = if (rows.rows.getOrNull(position)?.image != null) 1 else 2
-                    }
-                }
-                adapter = rows
+            val list = findViewById<RecyclerView>(R.id.list)!!
+            if (title == R.string.made) {
+                list.layoutManager = androidx.recyclerview.widget.GridLayoutManager(context, 3)
+                val p = (13 * d).toInt(); list.setPadding(p, 0, p, p) // the tiles' own margins make it 16
+                list.adapter = tiles
+                buttons(false)
+            } else {
+                list.layoutManager = LinearLayoutManager(context)
+                list.addItemDecoration(com.google.android.material.divider.MaterialDividerItemDecoration(context, RecyclerView.VERTICAL).apply { dividerColor = getColor(R.color.raised); isLastItemDecorated = false })
+                list.adapter = rows
+                button(R.id.sheet_quiet, R.string.settings) { closeSheet(); openSettings() }
+                button(R.id.sheet_loud, R.string.open) { closeSheet(); pick.launch(arrayOf("video/*")) }
             }
             behavior.skipCollapsed = true; behavior.state = BottomSheetBehavior.STATE_EXPANDED
             setOnDismissListener { if (sheet === it) { sheet = null; sheetOf = 0 } }
             show()
         }
     }
+
+    private fun BottomSheetDialog.button(id: Int, text: Int, go: () -> Unit) = findViewById<TextView>(id)!!.run { setText(text); setOnClickListener { go() } }
+    private fun BottomSheetDialog.buttons(shown: Boolean) { findViewById<View>(R.id.sheet_buttons)!!.isVisible = shown; findViewById<View>(R.id.sheet_about)!!.isVisible = shown }
+    /** The list is there: if it is empty, say [why]. */
+    private fun listed(empty: Boolean, why: Int) = sheet?.findViewById<TextView>(R.id.sheet_empty)?.run { isVisible = empty; setText(why) }
 
     internal fun closeSheet() { val s = sheet; sheet = null; sheetOf = 0; s?.dismiss() }
 
@@ -1151,27 +1148,41 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /**
-     * Everything Crops made, newest first in sections: exports, results placed by hand, compressed videos and photos (big
-     * thumbnails). Tapping a video makes it THE video the app works on; photos are only shown.
-     */
+    /** Everything Crops made, newest first. A tap picks one, to work on it or to share it. */
     internal fun showMade() {
         openSheet(R.string.made)
         listMade()
     }
 
     private fun listMade() {
-        val (crops, studios, compressed, snapshots) = folders.map { folder -> runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList()) }
-        fun videos(title: Int, files: List<Library.Item>) = if (files.isEmpty()) emptyList() else
-            listOf(Library.Row(getString(title, files.size), "", header = true)) + files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
-        rows.rows = (videos(R.string.crops_section, crops) + videos(R.string.studio_section, studios) + videos(R.string.compressed_section, compressed) +
-            (if (snapshots.isEmpty()) emptyList() else listOf(Library.Row(getString(R.string.snapshots_section, snapshots.size), "", header = true))) +
-            snapshots.map { f -> Library.Row(f.name, Library.details(this, f), image = f.uri, key = f.uri) }).ifEmpty { listOf(Library.Row(getString(R.string.nothing_made), getString(R.string.nothing_made_details))) }
-        rows.active = uri // the video the app is working on stays highlighted
-        Log.i(TAG, "made: ${crops.size} exports, ${studios.size} placed by hand, ${compressed.size} compressed, ${snapshots.size} photos")
+        val all = folders.flatMap { folder ->
+            runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList()).map { f -> Made(f, tag(folder, f), folder == SNAPSHOTS) }
+        }.sortedWith(compareByDescending<Made> { it.file.addedMs }.thenByDescending { android.content.ContentUris.parseId(it.file.uri) })
+        tiles.rows = all
+        listed(all.isEmpty(), R.string.nothing_made)
+        Log.i(TAG, "made: ${all.size} files, ${all.count { it.photo }} photos")
     }
 
-    /** Work on something Crops made: the whole app switches to it, like opening any video. */
+    /** How long a video is, or its size until Android's scanner has read it; and the preset it was made with. */
+    private fun tag(folder: String, f: Library.Item): String {
+        if (folder == SNAPSHOTS) return getString(R.string.photo)
+        val length = when { f.durationMs <= 0 -> Formatter.formatShortFileSize(this, f.size); f.durationMs < 60_000 -> getString(R.string.seconds, f.durationMs / 1000f); else -> DateUtils.formatElapsedTime(f.durationMs / 1000) }
+        val preset = if (folder == Compress.FOLDER) Compress.PRESETS.firstOrNull { "_${it.id}" in f.name.substringAfterLast("_compressed_") }?.name else null
+        return listOfNotNull(length, preset).joinToString(" · ")
+    }
+
+    private fun showPicked(m: Made?) {
+        val s = sheet?.takeIf { sheetOf == R.string.made } ?: return
+        haptics.play(Feel.RIDGE)
+        s.buttons(m != null)
+        if (m == null) return
+        s.findViewById<TextView>(R.id.sheet_about)!!.text = "${m.file.name}\n${Library.details(this, m.file)}"
+        s.findViewById<View>(R.id.sheet_quiet)!!.isVisible = !m.photo
+        s.button(R.id.sheet_quiet, R.string.open_in_crops) { openArtifact(m.file) }
+        s.button(R.id.sheet_loud, R.string.share) { share(m.file.uri, if (m.photo) "image/png" else "video/mp4") }
+    }
+
+    /** Work on something Crops made, like opening any video. */
     internal fun openArtifact(f: Library.Item) {
         if (Work.running != null) { say(getString(R.string.busy)); return }
         Log.i(TAG, "made: open ${f.name}")
@@ -1367,7 +1378,7 @@ class MainActivity : AppCompatActivity() {
         if (wait) runCatching { Sessions.io.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
     }
 
-    /** Projects: every video opened, last used first. Tap goes on with it, hold removes it; under it, its last work if that didn't end well. */
+    /** Projects: every video opened, last used first. Tap goes on with it, hold removes it; Try Again if its last work didn't end well. */
     internal fun showProjects() {
         openSheet(R.string.tab_sessions)
         listProjects()
@@ -1384,32 +1395,31 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun listSessions(all: Sessions.All) {
-        fun key(id: String) = Uri.parse("session:$id")
         rows.rows = all.unreadable.map { u ->
-            Library.Row(getString(R.string.project_unreadable), getString(R.string.project_unreadable_details, "${u.id}.json", date(u.savedMs)), key = key(u.id), onHold = { removeSession(u.id, u.id) })
-        } + all.sessions.flatMap { s ->
-            val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
-            val what = listOfNotNull(if (s.clips.isEmpty()) getString(R.string.session_uncut) else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size),
-                getString(R.string.layers).takeIf { s.studio?.edited == true }, getString(R.string.session_made, made).takeIf { made > 0 }, date(s.savedMs)).joinToString(" · ")
-            listOfNotNull(Library.Row(s.name, what, video = Uri.parse(s.video), key = key(s.id), onHold = { removeSession(s.id, s.name) }) { restoreSession(s) }, retryRow(s))
-        }.ifEmpty { if (all.unreadable.isEmpty()) listOf(Library.Row(getString(R.string.no_sessions), getString(R.string.no_sessions_details))) else emptyList() }
-        rows.active = sessionId?.let(::key)
+            ProjectRow(getString(R.string.project_unreadable), getString(R.string.project_unreadable_details, "${u.id}.json", day(u.savedMs)), onHold = { removeSession(u.id, u.id) })
+        } + all.sessions.map { s ->
+            val last = s.jobs.lastOrNull(); val state = last?.state(Sessions.live)
+            val broken = state == SavedSession.State.FAILED || state == SavedSession.State.INTERRUPTED
+            ProjectRow(s.name, listOfNotNull(if (s.id == sessionId) getString(R.string.open_now) else day(s.savedMs), if (broken) howItEnded(last, state) else whatIsIn(s)).joinToString(" · "),
+                Uri.parse(s.video), s.id == sessionId, if (broken) {{ closeSheet(); tryAgain(s.id, last) }} else null, { removeSession(s.id, s.name) }) { restoreSession(s) }
+        }
+        listed(rows.rows.isEmpty(), R.string.no_sessions)
     }
 
-    private fun date(ms: Long) = DateUtils.formatDateTime(this, ms, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
+    /** "Today", "Yesterday", "3 days ago", "Dec 12". */
+    private fun day(ms: Long) = DateUtils.getRelativeTimeSpanString(ms, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_ABBREV_MONTH)
 
-    /** The last thing made of [s], if it failed or was cut short: tap to try it again, just as it was asked for then. */
-    private fun retryRow(s: SavedSession): Library.Row? {
-        val j = s.jobs.lastOrNull() ?: return null
-        val how = when (j.state(Sessions.live)) {
-            SavedSession.State.FAILED -> getString(R.string.job_failed); SavedSession.State.INTERRUPTED -> getString(R.string.job_interrupted); else -> return null
-        }
-        val what = when {
-            j.at.what == SavedSession.COMPRESS -> getString(R.string.job_compress, Compress.PRESETS.firstOrNull { it.id == j.preset }?.name ?: return null)
-            j.rows.isNotEmpty() -> getString(R.string.job_studio)
-            else -> resources.getQuantityString(R.plurals.job_export, j.clips.size, j.clips.size)
-        }
-        return Library.Row(getString(R.string.try_again, what), listOfNotNull(how, date(j.atMs), j.at.error?.trim()?.lines()?.last()).joinToString(" · ")) { tryAgain(s.id, j) }
+    private fun whatIsIn(s: SavedSession): String {
+        val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
+        val clips = if (s.clips.isEmpty()) null else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size) + if (s.studio?.edited == true) getString(R.string.with_layers) else ""
+        return listOfNotNull(clips, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
+    }
+
+    /** "Small failed, export saved". */
+    private fun howItEnded(j: SavedSession.Job, state: SavedSession.State): String {
+        val what = if (j.at.what == SavedSession.EXPORT) getString(R.string.export) else Compress.PRESETS.firstOrNull { it.id == j.preset }?.name ?: getString(R.string.compress)
+        val how = getString(if (state == SavedSession.State.FAILED) R.string.stage_failed else R.string.stage_cut_short, what)
+        return if (j.stages.any { it.state == SavedSession.State.SAVED }) getString(R.string.but_export_saved, how) else how
     }
 
     /** Run [j] of project [id] again with its own copy of the clips, opening the project first if need be. */

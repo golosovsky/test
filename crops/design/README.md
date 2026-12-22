@@ -1,11 +1,11 @@
 # Design concepts
 
-Concepts only: nothing here is in the app yet. Each folder keeps a whole concept, so none is lost when the next one is made.
+The app is the second one, as of 0.20.0. Each folder keeps a whole concept, so none is lost when the next one is made.
 
 | Folder | What | Live version |
 |---|---|---|
 | [1-first-redesign](1-first-redesign/) | One screen, Cut / Arrange switch, two katanas for In and Out, Export with Compress inside, Library | [canvas](https://claude.ai/artifact/5QEQmmjhWFRcCS9XZyUs83) (private to the owner) |
-| [2-second-redesign](2-second-redesign/) | From scratch, for the fewest taps: a shutter (tap for a photo, hold for a clip), the result under the strip, one Save. **The one being built: [handoff](2-second-redesign/HANDOFF.md)** | [canvas](https://claude.ai/artifact/YW8voUxTRoW5Kwp3oWv9y1) (private to the owner) |
+| [2-second-redesign](2-second-redesign/) | From scratch, for the fewest taps: a shutter (tap for a photo, hold for a clip), the result under the strip, one Save. **Built: [handoff](2-second-redesign/HANDOFF.md)** | [canvas](https://claude.ai/artifact/YW8voUxTRoW5Kwp3oWv9y1) (private to the owner) |
 
 In each folder: `pictures/` to look at, `project/` the source of the clickable canvas (one file per screen, `Main.dc.html` holds the
 logic), `assets/` (first concept only, both use it) the pictures it shows. The canvas loads those by upload address (`/_blob/…`: `frames.jpg` and `strip.jpg`

@@ -71,11 +71,16 @@ class SaveUiTest {
         assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), one.first)
 
         // Everything made waits behind the button at the left.
-        tap(R.id.made); settle(); shotSheet("08_made")
-        val titles = a.rows.rows.map { it.title }
-        assertEquals("newest first", listOf(a.getString(R.string.crops_section, 2), again.name, out.name, a.getString(R.string.snapshots_section, 2)), titles.take(4))
-        assertTrue("real sizes, not MediaStore's 0 before its scan", a.rows.rows[1].details.contains(android.text.format.Formatter.formatShortFileSize(a, again.length())))
-        assertEquals("the open video stays highlighted", Uri.fromFile(File(DesktopEngine.video)), a.rows.active)
+        tap(R.id.made); settle()
+        assertEquals("newest first", listOf("photo", "photo", again.name, out.name), a.tiles.rows.map { if (it.photo) "photo" else it.file.name })
+        fun size(f: File) = android.text.format.Formatter.formatShortFileSize(a, f.length())
+        assertEquals("real sizes, until Android knows how long they are", listOf("Photo", "Photo", size(again), size(out)), a.tiles.rows.map { it.tag })
+        val quiet = a.sheet!!.findViewById<View>(R.id.sheet_quiet)!!; val loud = a.sheet!!.findViewById<View>(R.id.sheet_loud)!!
+        assertTrue(!loud.isShown); a.tiles.pick(a.tiles.rows[2].file.uri); idle(); assertTrue(quiet.isShown && loud.isShown); shotSheet("08_made")
+        a.tiles.pick(a.tiles.rows[0].file.uri); idle(); assertTrue("a photo can only be shared", !quiet.isShown && loud.isShown)
+        loud.performClick(); org.robolectric.Shadows.shadowOf(a).nextStartedActivity.getParcelableExtra(android.content.Intent.EXTRA_INTENT, android.content.Intent::class.java)!!
+            .let { assertEquals("image/png", it.type); assertEquals(a.tiles.rows[0].file.uri, it.getParcelableExtra(android.content.Intent.EXTRA_STREAM, Uri::class.java)) }
+        a.tiles.pick(null); assertTrue(!loud.isShown)
         a.closeSheet()
 
         // Open the joined one: a photo there comes from the original, frame for frame.
@@ -84,10 +89,10 @@ class SaveUiTest {
         tap(a.shutter); waitUntil { !a.snapshotting }; assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), two.first)
         assertEquals("two joined: the original's date", ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[out])
         turnWheel(-2); turnWheel(+6); assertTrue(a.timeline.perFrame); settle(); assertAllTilesExact(); shot("08g_working_on_export")
-        projects(); a.sheet!!.findViewById<View>(R.id.settings)!!.performClick(); assertEquals(SettingsActivity::class.java.name, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.component!!.className)
+        projects(); a.sheet!!.findViewById<View>(R.id.sheet_quiet)!!.performClick(); assertEquals(SettingsActivity::class.java.name, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.component!!.className)
 
     }
 
     /** Open what was made as [f]: the whole app works on it. */
-    private fun Phone.open(f: File) { tap(R.id.made); a.rows.rows.first { it.title == f.name }.onClick!!(); waitUntil { a.probe != null && a.sessionId != null }; assertEquals(f, FakeMediaStore.files.getValue(a.uri!!)) }
+    private fun Phone.open(f: File) { tap(R.id.made); a.tiles.pick(a.tiles.rows.first { it.file.name == f.name }.file.uri); a.sheet!!.findViewById<View>(R.id.sheet_quiet)!!.performClick(); waitUntil { a.probe != null && a.sessionId != null }; assertEquals(f, FakeMediaStore.files.getValue(a.uri!!)) }
 }

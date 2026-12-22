@@ -11,9 +11,9 @@ import android.view.View
 
 /**
  * What a finger should feel: a ridge going by, a detent or an edge catching, the end of the road, something picked up; the
- * shutter pressed, a photo, a clip beginning, locked and cut; something thrown away, and a file saved.
+ * shutter pressed, a photo, a clip beginning, locked and cut; something thrown away; the next choice in a menu, a file saved, and one that failed.
  */
-enum class Feel { RIDGE, DETENT, STOP, GRAB, PRESS, PHOTO, BEGIN, LOCK, CUT, GONE, SAVED }
+enum class Feel { RIDGE, DETENT, STOP, GRAB, PRESS, PHOTO, BEGIN, LOCK, CUT, GONE, CHOICE, SAVED, FAILED }
 
 /**
  * Android's vibrator composition primitives where the phone has them (Galaxy phones do), else the system's haptic
@@ -43,7 +43,9 @@ class Haptics(private val view: View) {
                 Feel.LOCK to feel(Triple(tick, 0.7f, 0), Triple(click, 0.9f, 25)),
                 Feel.CUT to feel(Triple(click, 0.9f, 0), Triple(thud, 1f, 20)),
                 Feel.GONE to feel(Triple(thud, 0.8f, 0), Triple(tick, 0.6f, 30)),
+                Feel.CHOICE to feel(Triple(tick, 1f, 0)),
                 Feel.SAVED to feel(Triple(click, 0.9f, 0), Triple(click, 0.9f, 90)),
+                Feel.FAILED to feel(Triple(thud, 1f, 0), Triple(thud, 0.7f, 110)),
             )
         }
     }
@@ -60,13 +62,13 @@ class Haptics(private val view: View) {
         if (e != null && Build.VERSION.SDK_INT >= 33) { vibrator!!.vibrate(e, touch!!); return }
         val new = Build.VERSION.SDK_INT >= 34
         view.performHapticFeedback(when (f) {
-            Feel.RIDGE -> if (new) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
+            Feel.RIDGE, Feel.CHOICE -> if (new) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
             Feel.DETENT -> HapticFeedbackConstants.CONTEXT_CLICK
             Feel.STOP -> if (new) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.LONG_PRESS
             Feel.GRAB, Feel.BEGIN, Feel.LOCK -> HapticFeedbackConstants.LONG_PRESS
             Feel.PRESS -> HapticFeedbackConstants.VIRTUAL_KEY
             Feel.PHOTO, Feel.CUT, Feel.SAVED -> HapticFeedbackConstants.CONFIRM
-            Feel.GONE -> HapticFeedbackConstants.REJECT
+            Feel.GONE, Feel.FAILED -> HapticFeedbackConstants.REJECT
         })
     }
 }

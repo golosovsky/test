@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.19.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.20.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -32,8 +32,8 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 11. **Undo**, at the top right, takes back the last edit, one after another.
 12. **Save:** press it, slide up to a choice and let go; or tap it, then a choice. Nearest the thumb is the **original**; above it your presets, smaller and smaller, each with about how big the file gets. A preset saves the original first, then a smaller file made from it (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut the button is **Compress**: the presets alone, for the whole video.
     A card shows each file: next, how far in percent, saved with its size, or failed. Tap it away if it covers something: editing can go on. When all is saved it offers Share and goes by itself. If only the smaller file fails, it says so, and **Try Again** makes just that one. Tap Save while it works to cancel: what is saved stays.
-13. **Everything made** is behind the button at the left, which shows the latest: photos, and videos to open and cut or compress again.
-14. **Projects** ([SESSIONS.md](SESSIONS.md)): every video you open is a project and saves itself from that moment. Tap one to go on with it, hold it to remove it (Undo brings it back). Work that failed, or was cut short because the app was closed, has a **Try again** row that runs it as it was asked for then.
+13. **Everything made** is behind the button at the left, which shows the latest: photos, exports and smaller files in one grid, newest first, each marked with its length and preset. Tap one to share it, or to open it in Crops and go on from there.
+14. **Projects** ([SESSIONS.md](SESSIONS.md)): every video you open is a project and saves itself from that moment. Tap one to go on with it, hold it to remove it (Undo brings it back). A project whose last work failed, or was cut short because the app was closed, says so and has a **Try Again** button, which runs it as it was asked for then.
 15. **Settings:** which presets Save offers (at most four), the audio lane, storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
 
 Files are named `<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4` in `Download/crops`; a result with clips placed by hand goes to `Download/crops/studio`, compressed ones to `Download/crops/compressed`. Nothing is ever overwritten.
@@ -198,9 +198,7 @@ Decoding is the floor for thumbnails, so the one flag worth having was `-skip_lo
 
 ## Design
 
-Google's [Material 3 Expressive](https://m3.material.io/) through Material Components 1.14, which the app already shipped: `Theme.Material3Expressive.DynamicColors.Dark` (spring motion, shape-morphing buttons, colours from the wallpaper), always dark like an editing suite, the expressive bottom navigation bar and the wavy progress bar. From Vercel's [Web Interface Guidelines](https://vercel.com/design/guidelines), the parts that apply to an app: fixed-width digits for timecodes, a tap alternative for every gesture (wheel labels), no layout shift (the tabs share one area at the editor's height), designed empty states, colour never the only cue (selected clips also have a check and a pick number), labelled icons, and locale-aware sizes and dates.
-
-The redesign doesn't touch FFmpeg: the 77 command lines the tests build are byte-identical before and after it. On the phone, the `frames [...]` log lines measure whether the UI keeps up.
+Black, white and grey, always dark: the only colours are the video's and the clips'. The typeface is Geist, bundled, because the app has no network permission. Underneath it is Google's [Material 3 Expressive](https://m3.material.io/) through Material Components, its roles mapped to the app's greys in `themes.xml`, so sheets, dialogs and lists follow. From Vercel's [Web Interface Guidelines](https://vercel.com/design/guidelines), the parts that apply to an app: fixed-width digits for timecodes, no layout shift, designed empty states, colour never the only cue (clips have numbers, choices a check), labelled icons, and locale-aware sizes and dates. The concept, its pictures and its reasons are in [design/2-second-redesign](design/2-second-redesign/README.md).
 
 ## Building blocks (no custom UI widgets)
 

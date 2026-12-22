@@ -90,7 +90,7 @@ class SaveMenu(context: Context, attrs: AttributeSet?) : FrameLayout(context, at
         val now = if (up < START_DP * d) -1 else ((up / d - START_DP) / STEP_DP).toInt().coerceAtMost(ways.lastIndex)
         if (now == hot) return
         hot = now
-        haptics?.play(if (now < 0) Feel.RIDGE else Feel.DETENT)
+        haptics?.play(if (now < 0) Feel.RIDGE else Feel.CHOICE)
         for (i in ways.indices) list.getChildAt(ways.lastIndex - i).isActivated = i == now
     }
 

@@ -4,6 +4,16 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.20.0] - 2026-12-22
+
+The fifth step of the redesign, and the last one in code: the two sheets. The sixth, tuning the vibrations, needs the phone.
+
+### Changed
+- **Made in Crops** is a grid, newest first: photos, exports and smaller files together, each marked with its length and preset. Tap one to **Share** it or to **Open in Crops**. Videos and photos can now be shared from there.
+- **Projects** has one row per video that says how it stands: *Today · 3 clips · 2 files saved*, *only looked at*, or *Small failed, export saved* with **Try Again** beside it.
+- The log says at its start what the phone is and can do: chip, cores, memory, screen, vibrator, and every video codec with its limits.
+- A choice going by in Save's menu and a failed file have a vibration of their own.
+
 ## [0.19.0] - 2026-12-22
 
 The fourth step of the redesign: saving in one touch.

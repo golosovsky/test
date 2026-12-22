@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.19.0, branch `claude/jolly-tesla-w0ezei`._
+_Last updated: 2026-12-22, version 0.20.0, branch `claude/jolly-tesla-w0ezei`._
 
 ## In short
 
@@ -21,10 +21,10 @@ _Last updated: 2026-12-22, version 0.19.0, branch `claude/jolly-tesla-w0ezei`._
 | tested here, **not yet on the phone** | Muting never touches the picture | `MixSound.kt`, `ResultUiTest` |
 | tested here, **not yet on the phone** | Projects: kept from the moment a video opens, failed or cut-short work tried again, a 0.15.0 file opens unchanged | [SESSIONS.md](SESSIONS.md), `SessionsTest` |
 | tested here, **not yet on the phone** | Saving the result, and saving while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
-| tested here, **not yet on the phone** | Save's menu in one touch, the card of the two stages, the preset list | `SaveMenu.kt`, `JobCard.kt`, `WorkTest` |
+| tested here, **not yet on the phone** | Save's menu in one touch, the card of the two stages, the preset list, the two sheets | `SaveMenu.kt`, `JobCard.kt`, `Lists.kt`, `WorkTest`, `SaveUiTest` |
 | tested here, **not yet on the phone** | The one screen: shutter with lock, trim grips on the strip, result row, undo | `Shutter.kt`, `ResultView.kt`, `UiTest`, `ResultUiTest` |
 | tested here, **not yet on the phone** | Export, then compress: two files, each saved on its own, Try again does only the rest; Cancel is over at once | `Work.kt`, `WorkTest` |
-| **being built**: steps 1 to 4 of 6 (project storage, two stages, the one screen, saving) done | The approved redesign. Left: the two sheets as drawn, haptics tuned with the owner | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
+| **built, steps 1 to 5 of 6** | The approved redesign. Left: the haptics, tuned with the owner on the phone | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
 
 ## Open questions, for a log from the phone
 
@@ -32,6 +32,7 @@ _Last updated: 2026-12-22, version 0.19.0, branch `claude/jolly-tesla-w0ezei`._
 - How long does the list take? Look for `projects: N, ... read in`.
 - Does saving use the hardware encoder with 4 clips per batch, and how fast is it? Look for `work: trying` and `x real time`.
 - Is Fast worth having after an export? It asks for 7 Mbit/s, the export for 8. Look for `work: compress SAVED` and its bytes.
+- What exactly is the phone? The first lines of any log from 0.20.0 on say it (`Device.kt`): chip, cores, codec limits, whether the encoder has a constant-quality mode (`modes [CQ`; Fast could then drop its fixed bit rate), and which vibrations the motor has. Put them into [devices/](devices/galaxy-s25-fe/README.md).
 - Are the sizes Save promises about right for Fast? The others are measured, Fast is 7 Mbit/s taken at its word.
 - How long after pressing the shutter does the video play? Look for `shutter: playing`. On a desktop 2 to 5 ms after the hold is recognised, but without a real decoder.
 - How long after tapping the speaker does the sound change? Expected about half a second: the mix, then the speaker's buffer.
@@ -44,7 +45,7 @@ _Last updated: 2026-12-22, version 0.19.0, branch `claude/jolly-tesla-w0ezei`._
 
 ## Next move
 
-Step 5 of the [HANDOFF](design/2-second-redesign/HANDOFF.md): the Projects and Made in Crops sheets. Also ask the owner for a log after a save, then settle the open questions above.
+Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 
 ## Map
 
@@ -58,4 +59,4 @@ Step 5 of the [HANDOFF](design/2-second-redesign/HANDOFF.md): the Projects and M
 | Interface concepts, kept whole | [design/](design/README.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 
-Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result). With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).
+Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result). With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `Lists` (the two sheets), `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).

@@ -2,7 +2,8 @@
 
 Crops is built for one phone. Everything here comes from its own files and logs (logcat the owner shared,
 the camera clips, the APK's FFmpeg), not from spec sheets. Check end-to-end tests, presets and timings against it.
-Anything marked **unknown** is logged by the app at start-up (`Crops … on …` and `codec …` lines in the Logs tab):
+Anything marked **unknown** is logged by the app at start-up (`Device.kt`: chip, cores, memory, screen, vibrator, every H.264/HEVC codec and its
+limits; the log is in Settings):
 fill it in from the next shared log.
 
 ## Phone

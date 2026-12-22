@@ -160,20 +160,20 @@ class WorkTest {
             waitUntil { WorkService.title == null }
             assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", text(R.id.save_title)); assertTrue(shown(R.id.job_share))
             a.save(Compress.preset("h264q")); waitUntil { WorkService.title == null }
-            a.showMade(); assertEquals("both files are there", 3, a.rows.rows.count { it.video != null }); a.closeSheet()
+            a.showMade(); assertEquals("both files are there", 3, a.tiles.rows.count { !it.photo }); a.closeSheet()
 
             // Killed while compressing.
             val done = store.load(id)!!.jobs.last()
             val cut = done.with(SavedSession.Stage(COMPRESS, SavedSession.State.RUNNING))
             Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
             projects(); engine.runs.clear()
-            assertEquals("↻ Try again: compress, Plays anywhere", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details.startsWith("Cut short"))
-            a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }
+            assertEquals("Open now · Plays anywhere was cut short, export saved", a.rows.rows[0].details); settle(); shotSheet("25b_projects_try_again")
+            a.rows.rows[0].retry!!(); waitUntil { WorkService.title == null }
             assertEquals(listOf(COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
 
             // The same, but the export was deleted since: both again.
             Sessions.io.submit { store.record(id, cut) }.get(); file(cut.stages[0]).delete()
-            projects(); engine.runs.clear(); a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }
+            projects(); engine.runs.clear(); a.rows.rows[0].retry!!(); waitUntil { WorkService.title == null }
             assertEquals(listOf(EXPORT, COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
         } } }
     }
@@ -190,8 +190,8 @@ class WorkTest {
             tap(b); a.onBackPressedDispatcher.onBackPressed(); assertFalse("so does Back", a.ways.isShown)
 
             // Up and back down again: nothing chosen, still open to tap in.
-            cut(10, 19); val ticks = a.haptics.felt["DETENT"] ?: 0
-            finger(b, x, y, x, y - 100 * d, up = false); assertEquals(1, a.ways.hot); assertEquals("two choices felt", ticks + 2, a.haptics.felt["DETENT"]); shot("20_save_menu")
+            cut(10, 19); val ticks = a.haptics.felt["CHOICE"] ?: 0
+            finger(b, x, y, x, y - 100 * d, up = false); assertEquals(1, a.ways.hot); assertEquals("two choices felt", ticks + 2, a.haptics.felt["CHOICE"]); shot("20_save_menu")
             finger(b, x, y, x, y - 1); assertTrue(a.ways.isShown); assertEquals(-1, a.ways.hot); assertNull(Work.running)
             tap(b); a.ways.close()
 
@@ -203,7 +203,7 @@ class WorkTest {
             val size = android.text.format.Formatter.formatShortFileSize(a, export.bytes!!)
             assertEquals("1  Export: Saved · $size; 2  Plays anywhere: Failed; ${a.getString(R.string.compress_failed_export_saved)}", a.card.said().substringBefore("; Close")); shot("23_failed")
             pass(JobCard.GONE_MS * 2); assertTrue("a failure stays until it is read", a.card.isShown)
-            engine.mend(); tap(R.id.job_retry); waitUntil { WorkService.title == null }; idle()
+            assertEquals("FAILED", a.haptics.last); engine.mend(); tap(R.id.job_retry); waitUntil { WorkService.title == null }; idle()
             assertEquals(listOf(COMPRESS), engine.stages()); assertTrue(a.card.said(), a.card.said().contains("2  Plays anywhere: Saved · ")); assertTrue(shown(R.id.job_share)); shot("24_both_saved")
             assertEquals(export, store.load(a.sessionId!!)!!.jobs.last().stages[0])
             tap(R.id.job_close); assertFalse(a.card.isShown)

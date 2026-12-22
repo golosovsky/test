@@ -185,9 +185,9 @@ class SessionsTest {
             waitUntil { a.probe != null }
             flush(); assertEquals(listOf(a.sessionId, a.sessions.list().last().id), a.sessions.list().map { it.id })
             projects(); settle(); shotSheet("23_projects")
-            assertEquals(2, a.rows.rows.size); assertTrue(a.rows.rows[0].details, a.rows.rows[0].details.startsWith("Nothing cut · "))
+            assertEquals(2, a.rows.rows.size); assertEquals("Open now · only looked at", a.rows.rows[0].details)
             val row = a.rows.rows[1]
-            assertEquals("holiday.mp4", row.title); assertTrue(row.details, row.details.startsWith("3 clips · Layers · "))
+            assertEquals("holiday.mp4", row.title); assertEquals("Today · 3 clips, layers", row.details); assertNull(row.retry)
             a.closeSheet(); cut(40, 50)
             projects()
             assertEquals("the last used first", listOf(File(DesktopEngine.video).name, "holiday.mp4"), a.rows.rows.map { it.title })
@@ -265,13 +265,13 @@ class SessionsTest {
             assertEquals("a copy of what was asked for", listOf(40..44, 10..19), failed.clips.map { it.frames })
             for (c in 1..2) { tapClip(c); tap(R.id.bin) }; cut(100, 101) // the edit moves on
             projects(); settle(); shotSheet("25_try_again")
-            assertEquals("↻ Try again: export of 2 clips, joined", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details, a.rows.rows[1].details.startsWith("Failed · "))
+            assertEquals("Open now · Export failed", a.rows.rows.single().details)
             broken = false
-            a.rows.rows[1].onClick!!(); val done = made()
+            a.rows.rows[0].retry!!(); val done = made()
             assertEquals("the same job", failed.id, done.id); assertEquals(SavedSession.State.SAVED, done.state(null))
             assertEquals((40..44).toList() + (10..19), ExportTest.identify(file(done).path).first)
             assertEquals(file(done).length(), done.at.bytes); assertEquals(file(done).name, done.at.name)
-            projects(); assertEquals(1, a.rows.rows.size); assertTrue(a.rows.rows[0].details, a.rows.rows[0].details.startsWith("1 clip · 1 saved · ")); a.closeSheet()
+            projects(); assertEquals(1, a.rows.rows.size); assertEquals("Open now · 1 clip · 1 file saved", a.rows.rows[0].details); a.closeSheet()
             a.save(Compress.preset("h264q")); assertEquals(SavedSession.State.SAVED, made().state(null)); assertEquals("h264q", made().preset)
             assertEquals(2, a.sessions.load(id)!!.jobs.size)
         } } }
@@ -282,8 +282,8 @@ class SessionsTest {
             waitUntil { shown(R.id.note) }
             assertTrue(text(R.id.note_text).contains("cut short")); assertNull("told once", store().cutShort())
             projects()
-            assertTrue(a.rows.rows[1].details, a.rows.rows[1].details.startsWith("Cut short · "))
-            a.rows.rows[1].onClick!!(); waitUntil { a.exporting } // opens the project first
+            assertEquals("Today · Export was cut short", a.rows.rows.single().details)
+            a.rows.rows[0].retry!!(); waitUntil { a.exporting } // opens the project first
             made().let { assertEquals("cut", it.id); assertEquals(SavedSession.State.SAVED, it.state(null)); assertEquals(15, ExportTest.identify(file(it).path).first.size) }
             assertEquals("the edit itself is as it was", listOf(100..101), a.studio.clips.map { it.frames })
         } } }
