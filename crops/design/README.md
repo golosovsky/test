@@ -5,7 +5,8 @@ Concepts only: nothing here is in the app yet. Each folder keeps a whole concept
 | Folder | What | Live version |
 |---|---|---|
 | [1-first-redesign](1-first-redesign/) | One screen, Cut / Arrange switch, two katanas for In and Out, Export with Compress inside, Library | [canvas](https://claude.ai/artifact/5QEQmmjhWFRcCS9XZyUs83) (private to the owner) |
+| [2-second-redesign](2-second-redesign/) | From scratch, for the fewest taps: a shutter (tap for a photo, hold for a clip), the result under the strip, one Save | [canvas](https://claude.ai/artifact/YW8voUxTRoW5Kwp3oWv9y1) (private to the owner) |
 
 In each folder: `pictures/` to look at, `project/` the source of the clickable canvas (one file per screen, `Main.dc.html` holds the
-logic), `assets/` the pictures it shows. The canvas loads those by upload address (`/_blob/72051e…` is `frames.jpg`, `/_blob/36cd9f…`
-is `strip.jpg`, both made from `testdata/20261220_210543.mp4`), so the source needs the canvas, or new uploads, to run.
+logic), `assets/` (first concept only, both use it) the pictures it shows. The canvas loads those by upload address (`/_blob/…`: `frames.jpg` and `strip.jpg`
+in the first concept's `assets/`, both made from `testdata/20261220_210543.mp4`), so the source needs the canvas, or new uploads, to run.

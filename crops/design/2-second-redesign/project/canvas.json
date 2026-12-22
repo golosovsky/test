@@ -1,0 +1,81 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T09:20:00Z"
+ },
+ "title": "Crops second redesign",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Try it: start here",
+   "is_interactive": true
+  },
+  "Hold.dc.html": {
+   "x": 492,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Cutting: locked, scrub to the end",
+   "is_interactive": true
+  },
+  "Reel.dc.html": {
+   "x": 984,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Strip above, result below",
+   "is_interactive": true
+  },
+  "One.dc.html": {
+   "x": 1476,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "One clip picked: trim, remove, save",
+   "is_interactive": true
+  },
+  "Layers.dc.html": {
+   "x": 1968,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Layers: overlay, hide, mute",
+   "is_interactive": true
+  },
+  "Save.dc.html": {
+   "x": 2460,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Save: press, slide, release",
+   "is_interactive": true
+  },
+  "Shelf.dc.html": {
+   "x": 2952,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Made in Crops",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Hold.dc.html",
+  "Reel.dc.html",
+  "One.dc.html",
+  "Layers.dc.html",
+  "Save.dc.html",
+  "Shelf.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}
