@@ -9,8 +9,11 @@ import android.os.VibratorManager
 import android.view.HapticFeedbackConstants
 import android.view.View
 
-/** What a finger should feel: a ridge going by, a detent or an edge catching, the end of the road, something picked up. */
-enum class Feel { RIDGE, DETENT, STOP, GRAB }
+/**
+ * What a finger should feel: a ridge going by, a detent or an edge catching, the end of the road, something picked up; the
+ * shutter pressed, a photo, a clip beginning, locked and cut; something thrown away, and a file saved.
+ */
+enum class Feel { RIDGE, DETENT, STOP, GRAB, PRESS, PHOTO, BEGIN, LOCK, CUT, GONE, SAVED }
 
 /**
  * Android's vibrator composition primitives where the phone has them (Galaxy phones do), else the system's haptic
@@ -25,12 +28,24 @@ class Haptics(private val view: View) {
         val v = vibrator
         if (Build.VERSION.SDK_INT < 33 || v == null || !v.hasVibrator() || !v.areAllPrimitivesSupported(Composition.PRIMITIVE_TICK,
                 Composition.PRIMITIVE_CLICK, Composition.PRIMITIVE_THUD)) null
-        else mapOf(
-            Feel.RIDGE to VibrationEffect.startComposition().addPrimitive(Composition.PRIMITIVE_TICK, 0.7f).compose(),
-            Feel.DETENT to VibrationEffect.startComposition().addPrimitive(Composition.PRIMITIVE_CLICK, 1f).compose(),
-            Feel.STOP to VibrationEffect.startComposition().addPrimitive(Composition.PRIMITIVE_THUD, 1f).compose(),
-            Feel.GRAB to VibrationEffect.startComposition().addPrimitive(Composition.PRIMITIVE_TICK, 0.8f).addPrimitive(Composition.PRIMITIVE_CLICK, 1f, 30).compose(),
-        )
+        else {
+            // Primitive, strength, ms after the one before.
+            fun feel(vararg p: Triple<Int, Float, Int>) = VibrationEffect.startComposition().apply { p.forEach { (what, scale, delay) -> addPrimitive(what, scale, delay) } }.compose()
+            val tick = Composition.PRIMITIVE_TICK; val click = Composition.PRIMITIVE_CLICK; val thud = Composition.PRIMITIVE_THUD
+            mapOf(
+                Feel.RIDGE to feel(Triple(tick, 0.7f, 0)),
+                Feel.DETENT to feel(Triple(click, 1f, 0)),
+                Feel.STOP to feel(Triple(thud, 1f, 0)),
+                Feel.GRAB to feel(Triple(tick, 0.8f, 0), Triple(click, 1f, 30)),
+                Feel.PRESS to feel(Triple(tick, 1f, 0)),
+                Feel.PHOTO to feel(Triple(click, 0.8f, 0), Triple(tick, 1f, 40)),
+                Feel.BEGIN to feel(Triple(click, 1f, 0)),
+                Feel.LOCK to feel(Triple(tick, 0.7f, 0), Triple(click, 0.9f, 25)),
+                Feel.CUT to feel(Triple(click, 0.9f, 0), Triple(thud, 1f, 20)),
+                Feel.GONE to feel(Triple(thud, 0.8f, 0), Triple(tick, 0.6f, 30)),
+                Feel.SAVED to feel(Triple(click, 0.9f, 0), Triple(click, 0.9f, 90)),
+            )
+        }
     }
     private val touch by lazy { if (Build.VERSION.SDK_INT >= 33) VibrationAttributes.createForUsage(VibrationAttributes.USAGE_TOUCH) else null }
 
@@ -48,7 +63,10 @@ class Haptics(private val view: View) {
             Feel.RIDGE -> if (new) HapticFeedbackConstants.SEGMENT_TICK else HapticFeedbackConstants.CLOCK_TICK
             Feel.DETENT -> HapticFeedbackConstants.CONTEXT_CLICK
             Feel.STOP -> if (new) HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE else HapticFeedbackConstants.LONG_PRESS
-            Feel.GRAB -> HapticFeedbackConstants.LONG_PRESS
+            Feel.GRAB, Feel.BEGIN, Feel.LOCK -> HapticFeedbackConstants.LONG_PRESS
+            Feel.PRESS -> HapticFeedbackConstants.VIRTUAL_KEY
+            Feel.PHOTO, Feel.CUT, Feel.SAVED -> HapticFeedbackConstants.CONFIRM
+            Feel.GONE -> HapticFeedbackConstants.REJECT
         })
     }
 }

@@ -83,6 +83,9 @@ object Library {
         DateUtils.formatDateTime(context, f.addedMs, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH),
     ).joinToString(" · ")
 
+    /** This run's log (Logcat lets an app read its own lines). Tests swap in Robolectric's log. */
+    var liveLog: () -> String = { Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.bufferedReader().readText() }
+
     /** Android's clipboard travels over Binder (~1 MB); keep the newest part of a longer log. */
     const val CLIP_MAX = 400_000
 
@@ -130,10 +133,9 @@ object Library {
             }
             h.title.text = row.title
             h.details.text = row.details
-            // A section title: smaller, in the accent colour, no details line; rows are recycled, so set both ways.
-            h.title.setTextAppearance(com.google.android.material.R.style.TextAppearance_Material3_TitleSmall.takeIf { row.header }
-                ?: com.google.android.material.R.style.TextAppearance_Material3_BodyLarge)
-            if (row.header) h.title.setTextColor(com.google.android.material.color.MaterialColors.getColor(h.title, androidx.appcompat.R.attr.colorPrimary))
+            // A section title: smaller, muted, no details line; rows are recycled, so set both ways.
+            h.title.textSize = if (row.header) 12f else 15f
+            h.title.setTextColor(h.title.context.getColor(if (row.header) R.color.ink_muted else R.color.ink))
             h.details.visibility = if (row.header || row.details.isEmpty()) View.GONE else View.VISIBLE
             h.itemView.minimumHeight = if (row.header) (40 * h.itemView.resources.displayMetrics.density).toInt() else (64 * h.itemView.resources.displayMetrics.density).toInt()
             h.thumb.visibility = if (row.video != null) View.VISIBLE else View.GONE

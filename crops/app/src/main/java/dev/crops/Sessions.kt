@@ -9,28 +9,36 @@ import java.util.concurrent.Executors
 import java.util.stream.Collectors
 
 /**
- * One project as it was left: which video, its marks and clips, Studio's timeline, where the white lines and zooms were, and
+ * One project as it was left: which video, its clips and how the result is laid out, where the white lines and the zoom were, and
  * what was made of it. The video itself is only referred to. Saved as JSON; the format is described in SESSIONS.md.
  */
 data class SavedSession(
     val id: String, val savedMs: Long,
     /** The video's URI, name and full path, and what tells it from any other: its number of frames and its last frame's time. */
     val video: String, val name: String, val path: String?, val frames: Int, val lastUs: Long,
-    val clips: List<Session.Clip>, val picks: List<Int> = emptyList(), val multi: Boolean = false, val pendingIn: Int? = null, val nextId: Int,
+    /** [picks] is the picked clip; before 0.18.0 any number of them, in the order they were to be joined. [pendingIn]: a clip was begun there. */
+    val clips: List<Clip>, val picks: List<Int> = emptyList(), val pendingIn: Int? = null, val nextId: Int,
     /** The frame under the strip's white line, and the strip's zoom. */
     val frame: Int = 0, val zoom: Float = Timeline.DEFAULT_LEVEL.toFloat(),
-    val studioTab: Boolean = false, val studio: Edit? = null,
+    /** The result was being looked at, not the strip. */
+    val onResult: Boolean = false, val studio: Edit? = null,
     /** What was saved or tried, oldest first. Only [Sessions.record] changes it: work can go on after another project was opened. */
     val jobs: List<Job> = emptyList(),
 ) {
-    /** Studio's timeline: rows from the top, whether they were edited by hand, the white line and zoom, and whether step 2 was showing. */
-    data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val zoom: Float, val open: Boolean)
+    /** The result: rows from the top, whether they were placed by hand, the white line, and whether every row was showing. */
+    data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val layers: Boolean = false)
+
+    /** The result this file describes, whichever version wrote it: before 0.18.0 clips could be picked for it, or have none yet. */
+    fun result(pts: LongArray): Studio {
+        val order = if (picks.size > 1) picks.mapNotNull { id -> clips.find { it.id == id } }.let { it + (clips - it.toSet()) } else clips
+        return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId)
+    }
 
     /**
      * One press of Export or Compress, with a copy of what it was asked for, so it can run again after the edit has moved on:
      * [rows] are Studio's timeline; else [clips] are joined in this order; with neither it is the whole video.
      */
-    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Session.Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>) {
+    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>) {
         /** How it stands: its first stage that isn't saved, else the last one. Running, but not in this app any more: cut short. */
         fun state(live: String?): State = (stages.firstOrNull { it.state != State.SAVED } ?: stages.last()).state
             .let { if (it == State.RUNNING && id != live) State.INTERRUPTED else it }
@@ -50,9 +58,9 @@ data class SavedSession(
     fun encode(): String = JSONObject().put("crops_session", VERSION).put("id", id).put("saved", savedMs)
         .put("video", JSONObject().put("uri", video).put("name", name).putOpt("path", path).put("frames", frames).put("lastUs", lastUs))
         .put("clips", clips(clips))
-        .put("picks", JSONArray(picks)).put("multi", multi).putOpt("pendingIn", pendingIn).put("nextId", nextId)
-        .put("frame", frame).put("zoom", zoom.toDouble()).put("tab", if (studioTab) "studio" else "crops")
-        .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("zoom", s.zoom.toDouble()).put("open", s.open).put("rows", rows(s.rows)) })
+        .put("picks", JSONArray(picks)).putOpt("pendingIn", pendingIn).put("nextId", nextId)
+        .put("frame", frame).put("zoom", zoom.toDouble()).put("tab", if (onResult) "studio" else "crops")
+        .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("layers", s.layers).put("rows", rows(s.rows)) })
         .putOpt("jobs", jobs.takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { j ->
             JSONObject().put("id", j.id).put("at", j.atMs).putOpt("preset", j.preset)
                 .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows))
@@ -68,7 +76,7 @@ data class SavedSession(
         const val COMPRESS = "compress"
 
         private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
-        private fun clips(l: List<Session.Clip>) = JSONArray(l.map { JSONObject().put("id", it.id).put("from", it.a).put("to", it.b) })
+        private fun clips(l: List<Clip>) = JSONArray(l.map { JSONObject().put("id", it.id).put("from", it.a).put("to", it.b) })
         private fun rows(l: List<Studio.Block>) = JSONArray(l.map { b -> JSONObject().put("id", b.id).put("from", b.video.first).put("to", b.video.last)
             .put("soundFrom", b.audioFrom).put("soundTo", b.audioTo).put("offset", b.offset).put("seen", b.seen).put("heard", b.heard) })
         private fun JSONObject.text(key: String) = optString(key).ifEmpty { null }
@@ -82,17 +90,17 @@ data class SavedSession(
             require(o.getInt("crops_session") <= VERSION) { "made by a newer Crops" }
             val v = o.getJSONObject("video"); val n = v.getInt("frames")
             fun frames(j: JSONObject) = (j.getInt("from")..j.getInt("to")).also { require(it.first in 0..it.last && it.last < n) { "frames $it of $n" } }
-            fun clips(a: JSONArray) = a.objects().map { j -> frames(j).let { Session.Clip(j.getInt("id"), it.first, it.last) } }
+            fun clips(a: JSONArray) = a.objects().map { j -> frames(j).let { Clip(j.getInt("id"), it.first, it.last) } }
             fun rows(a: JSONArray) = a.objects().map { j -> Studio.Block(j.getInt("id"), frames(j), j.getLong("soundFrom"), j.getLong("soundTo"), j.getLong("offset"), j.optBoolean("seen", true), j.optBoolean("heard", true)) }
             val clips = clips(o.getJSONArray("clips"))
             return SavedSession(o.getString("id"), o.getLong("saved"),
                 v.getString("uri"), v.getString("name"), v.text("path"), n, v.getLong("lastUs"), clips,
                 o.optJSONArray("picks")?.let { a -> (0 until a.length()).map(a::getInt) }.orEmpty().filter { id -> clips.any { it.id == id } },
-                o.optBoolean("multi"), if (o.has("pendingIn")) o.getInt("pendingIn").coerceIn(0, n - 1) else null,
+                if (o.has("pendingIn")) o.getInt("pendingIn").coerceIn(0, n - 1) else null,
                 o.optInt("nextId", 1).coerceAtLeast((clips.maxOfOrNull { it.id } ?: 0) + 1),
-                o.optInt("frame").coerceIn(0, n - 1), o.optDouble("zoom", Timeline.DEFAULT_LEVEL.toDouble()).toFloat(), o.optString("tab") == "studio",
+                o.optInt("frame").coerceIn(0, n - 1), o.optDouble("zoom", Timeline.DEFAULT_LEVEL.toDouble()).toFloat(), o.optString("tab") == "studio" && o.optJSONObject("studio")?.optBoolean("open", true) == true,
                 o.optJSONObject("studio")?.let { s ->
-                    Edit(rows(s.getJSONArray("rows")), s.optBoolean("edited"), s.optLong("at"), s.optDouble("zoom", Timeline.DEFAULT_LEVEL.toDouble()).toFloat(), s.optBoolean("open"))
+                    Edit(rows(s.getJSONArray("rows")), s.optBoolean("edited"), s.optLong("at"), s.optBoolean("layers", s.optBoolean("edited")))
                 },
                 o.optJSONArray("jobs")?.objects().orEmpty().map { j ->
                     Job(j.getString("id"), j.getLong("at"), j.text("preset"), j.optJSONArray("clips")?.let(::clips).orEmpty(), j.optJSONArray("rows")?.let(::rows).orEmpty(),

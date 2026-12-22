@@ -6,11 +6,12 @@ import android.os.Build
 import android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC
 import android.net.Uri
 import android.os.Bundle
-import android.os.Environment
 import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.text.format.DateUtils
+import android.text.format.Formatter
 import android.util.Log
+import android.view.GestureDetector
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
@@ -19,11 +20,17 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.ImageView
 import android.widget.TextView
-import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.IntentCompat
-import androidx.core.content.contentValuesOf
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.core.view.updateLayoutParams
+import androidx.core.view.updatePadding
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -35,56 +42,58 @@ import coil3.dispose
 import coil3.load
 import coil3.video.videoFrameMicros
 import coil3.video.videoFrameOption
-import com.google.android.material.bottomnavigation.BottomNavigationView
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.chip.Chip
-import com.google.android.material.chip.ChipGroup
-import com.google.android.material.progressindicator.LinearProgressIndicator
+import coil3.video.videoFramePercent
+import com.google.android.material.bottomsheet.BottomSheetBehavior
+import com.google.android.material.bottomsheet.BottomSheetDialog
+import com.google.android.material.imageview.ShapeableImageView
+import com.google.android.material.snackbar.Snackbar
 import java.io.File
-import java.io.OutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Glue only. Logic lives in Android-free classes (Export, Timeline, Session); FFmpeg is behind Engine.
- * Preview: Media3 ExoPlayer (scrubbing mode). Thumbnails: Coil video frames. Widgets: Material 3.
+ * The one screen, and glue only: the preview, the strip (what was filmed), the result (what will be saved), the shutter and
+ * Save. Logic lives in Android-free classes (Export, Timeline, Studio); FFmpeg is behind Engine; files are made by [Work].
+ * The preview shows one of two players: the strip's ([player]) or, once the result is touched, the result's ([resultPlayer]).
  */
 class MainActivity : AppCompatActivity() {
 
     internal lateinit var player: ExoPlayer
     internal lateinit var strip: RecyclerView
     internal lateinit var wheel: ZoomWheel
-    private lateinit var contextName: TextView
-    private lateinit var contextPath: TextView
-    private lateinit var clipsGroup: ChipGroup
-    private lateinit var markButton: MaterialButton
-    private lateinit var exportButton: MaterialButton
-    private lateinit var status: TextView
-    private lateinit var progress: LinearProgressIndicator
-    internal lateinit var tabs: BottomNavigationView
-    private lateinit var editor: View
-    internal lateinit var library: RecyclerView
-    internal val rows = Library.Adapter()
-    internal lateinit var compressList: RecyclerView
-    internal val presets = CompressList({ compress(it) }, { cancelCompress() })
+    internal lateinit var result: ResultView
+    internal lateinit var shutter: Shutter
+    private lateinit var playerView: PlayerView
     private lateinit var frameLog: FrameLog
-
-    /** Current tab. Every tab works on the same one video ([uri]): the player always shows it. */
-    internal var tab = R.id.tab_crops
-    /** The strip with its marks is on screen: the Crops tab, and Studio's first step. */
-    private val editing get() = tab == R.id.tab_crops || (tab == R.id.tab_studio && !arranging)
-
-    companion object {
-        /** This run's log (Logcat lets an app read its own lines). Tests swap in Robolectric's log. */
-        var liveLog: () -> String = { Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.bufferedReader().readText() }
-    }
+    private val stripLane by lazy { findViewById<View>(R.id.strip_lane) }
+    private val projectName by lazy { findViewById<TextView>(R.id.project_name) }
+    private val playButton by lazy { findViewById<View>(R.id.play) }
+    private val playIcon by lazy { findViewById<ImageView>(R.id.play_icon) }
+    private val time by lazy { findViewById<TextView>(R.id.time) }
+    private val timeSub by lazy { findViewById<TextView>(R.id.time_sub) }
+    private val undoButton by lazy { findViewById<View>(R.id.undo) }
+    private val binButton by lazy { findViewById<View>(R.id.bin) }
+    private val layersButton by lazy { findViewById<View>(R.id.layers) }
+    private val madeButton by lazy { findViewById<View>(R.id.made) }
+    private val madeThumb by lazy { findViewById<ShapeableImageView>(R.id.made_thumb) }
+    private val lock by lazy { findViewById<View>(R.id.lock) }
+    private val hint by lazy { findViewById<TextView>(R.id.hint) }
+    private val saveButton by lazy { findViewById<View>(R.id.save) }
+    private val saveTitle by lazy { findViewById<TextView>(R.id.save_title) }
+    private val saveSub by lazy { findViewById<TextView>(R.id.save_sub) }
+    private val note by lazy { findViewById<View>(R.id.note) }
+    private val progress = Ring()
+    internal val haptics by lazy { Haptics(strip) }
 
     private val engine get() = Engine.instance
     internal var uri: Uri? = null
     private var baseName = "video"
+    /** The open file's size, for the Compress button. */
+    private var videoBytes = 0L
     internal var probe: Export.Probe? = null
     internal var timeline = Timeline(LongArray(0))
     internal var thumbs: Thumbs? = null
@@ -92,32 +101,45 @@ class MainActivity : AppCompatActivity() {
     internal var loudness: Loudness? = null
     internal val lane by lazy { AudioLane() } // needs resources, so not before onCreate
     internal var lastInfo: String? = null
-    internal var session = Session()
+    private val pts get() = probe?.pts ?: LongArray(0)
+
+    /** What will be saved: the clips cut so far. With none, it is the whole video. */
+    internal var studio = Studio(LongArray(0))
+        private set
+    /** The picked clip: grips on the strip trim it, the bin removes it, Save saves it alone. */
+    internal var picked: Int? = null
+        private set
+    /** The frame a clip was begun at, while it is being made. */
+    internal var began: Int? = null
+        private set
+    /** The preview shows the result rather than the strip. */
+    internal var onResult = false
+        private set
+
     /** What [Work] is doing, whichever window began it. */
     internal val exporting get() = Work.running?.stage?.what == SavedSession.EXPORT
     internal val compressing get() = Work.running?.takeIf { it.stage.what == SavedSession.COMPRESS }?.let { Compress.preset(it.job.preset!!) }
-    /** Last thing that went wrong; stays on the status line until the next success. */
-    internal var problem: String? = null
     private var thumbErrors = 0
     internal val lastExport get() = lastMade(SavedSession.EXPORT)
     internal val lastCompressed get() = lastMade(SavedSession.COMPRESS)
     private fun lastMade(what: String) = Work.state?.job?.stages?.firstOrNull { it.what == what && it.state == SavedSession.State.SAVED }?.file?.let(Uri::parse)
-    private val pts get() = probe?.pts ?: LongArray(0)
 
     private var userScrubbing = false
+    /** A grip is being dragged: the preview shows the frame at it, the strip stays. */
+    private var trimming = false
     private var openedAt = 0L
     private var scrubFrom = 0; private var scrubAt = 0L; private var scrubSeeks = 0
     private fun now() = System.nanoTime() / 1_000_000
     private fun sinceOpen() = "+${now() - openedAt} ms since open"
     /** Media3's own detailed player log (seeks, decoders, video size, dropped frames), tag "EventLogger". */
     private val playerLog = androidx.media3.exoplayer.util.EventLogger()
-    private lateinit var playerView: PlayerView
     private val tileWidth by lazy { resources.getDimensionPixelSize(R.dimen.tile_width) }
+    private val d by lazy { resources.displayMetrics.density }
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
         if (u == null) { // nothing picked, and nothing open: maybe an earlier edit is what's wanted
             relink = null; again = null
-            if (uri == null && !sessions.isEmpty) tabs.selectedItemId = R.id.tab_sessions
+            if (uri == null && !sessions.isEmpty) showProjects()
             return@registerForActivityResult
         }
         // Keep read access across restarts, so snapshots of this video's artifacts can go back to it.
@@ -154,11 +176,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
         logDevice()
         setContentView(R.layout.activity_main)
         frameLog = FrameLog(this)
-        frameLog.set("tab", "crops")
+        frameLog.set("on", "strip")
+        // The picture goes up to the very top; what can be touched stays clear of the status and navigation bars.
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { v, all ->
+            val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
+            v.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
+            for (id in intArrayOf(R.id.project, R.id.undo)) findViewById<View>(id).updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = bars.top + (4 * d).toInt() }
+            WindowInsetsCompat.CONSUMED
+        }
         player = ExoPlayer.Builder(this).build()
         player.addAnalyticsListener(playerLog)
         playerView = findViewById(R.id.player)
@@ -166,65 +196,55 @@ class MainActivity : AppCompatActivity() {
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) frameLog.set("playback", "video") else { frameLog.clear("playback"); frameLog.flush() }
-                if (!editing) return
-                if (isPlaying) strip.postOnAnimation(followPlayback) else snapToFrame()
+                if (isPlaying && heldAt > 0) { Log.i(TAG, "shutter: playing ${now() - heldAt} ms after the clip began, ${now() - pressedAt} ms after the press"); heldAt = 0 }
+                if (onResult) return
+                showPlaying(isPlaying)
+                if (isPlaying) strip.postOnAnimation(followPlayback) else if (!trimming) snapToFrame()
             }
+            override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED && began != null && !onResult) endClip() }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
-                if (!editing) return
+                if (onResult || trimming) return
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && !userScrubbing && !player.isPlaying) {
                     snapToFrame(); centerOn(currentFrame())
                 }
                 showPosition()
             }
             override fun onPlayerError(error: PlaybackException) = Log.e(TAG, "player: ${error.errorCodeName}", error).let {}
-            override fun onRenderedFirstFrame() = Log.i(TAG, "player: first frame on screen, ${sinceOpen()}").let {}
+            override fun onRenderedFirstFrame() {
+                Log.i(TAG, "player: first frame on screen, ${sinceOpen()}")
+                playerView.setKeepContentOnPlayerReset(true) // from here on, going between the strip and the result never shows black
+            }
         })
         strip = findViewById(R.id.timeline)
-        clipsGroup = findViewById(R.id.clips)
-        markButton = findViewById(R.id.mark)
-        exportButton = findViewById(R.id.export)
-        status = findViewById(R.id.status)
-        progress = findViewById(R.id.progress)
-        editor = findViewById(R.id.editor)
-        library = findViewById(R.id.library)
-        // Two columns: snapshots are big thumbnails side by side; every other row spans both.
-        library.layoutManager = androidx.recyclerview.widget.GridLayoutManager(this, 2).apply {
-            spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
-                override fun getSpanSize(position: Int) = if (rows.rows.getOrNull(position)?.image != null) 1 else 2
-            }
-        }
-        library.adapter = rows
-        contextName = findViewById(R.id.context_name)
-        contextPath = findViewById(R.id.context_path)
-        compressList = findViewById(R.id.compress_list)
-        compressList.layoutManager = LinearLayoutManager(this)
-        compressList.adapter = presets
-        compressList.itemAnimator = null // FFmpeg's statistics line updates in place
-        tabs = findViewById(R.id.tabs)
-        tabs.itemIconTintList = null // the emoji keep their colours (the Expressive style re-applies a tint)
-        tabs.setOnItemSelectedListener { showTab(it.itemId); true }
+        result = findViewById(R.id.result)
+        shutter = findViewById(R.id.shutter)
 
         setUpStrip()
         wheel = ZoomWheel(findViewById(R.id.zoom_wheel), Timeline.LEVELS.size) { zoomTo(it) }
         wheel.show(timeline.zoom)
-        for (id in intArrayOf(R.id.zoom_wheel, R.id.studio_zoom)) findViewById<RecyclerView>(id).addOnScrollListener(object : RecyclerView.OnScrollListener() {
+        findViewById<RecyclerView>(R.id.zoom_wheel).addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING) frameLog.set("wheel", "turning")
                 else if (state == RecyclerView.SCROLL_STATE_IDLE) {
-                    val w = if (rv.id == R.id.zoom_wheel) wheel else studioWheel
-                    Log.i(TAG, "zoom at %.2f, haptics so far %s".format(Locale.US, w.zoom, w.felt))
+                    Log.i(TAG, "zoom at %.2f, haptics so far %s".format(Locale.US, wheel.zoom, wheel.felt))
                     frameLog.clear("wheel"); frameLog.flush()
                 }
             }
         })
-        setUpStudio()
-        findViewById<MaterialButton>(R.id.snapshot).apply { iconTint = null; setOnClickListener { snapshot() } }
-        findViewById<View>(R.id.open).setOnClickListener { pick.launch(arrayOf("video/*")) }
-        findViewById<View>(R.id.info).setOnClickListener { showInfo() }
-        findViewById<View>(R.id.settings).setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
-        markButton.setOnClickListener { mark() }
-        exportButton.setOnClickListener { if (tab == R.id.tab_studio) arrange() else if (!stopWork()) export() }
-        exportButton.setOnLongClickListener { tab != R.id.tab_studio && chooseAndSave(it, ::export) }
+        setUpResult()
+        setUpShutter()
+        madeButton.foreground = progress
+        for (v in listOf<View>(playerView, playButton)) v.setOnClickListener { play() }
+        findViewById<View>(R.id.project).run {
+            setOnClickListener { showProjects() }
+            setOnLongClickListener { showInfo(); true }
+        }
+        madeButton.setOnClickListener { showMade() }
+        undoButton.setOnClickListener { undo() }
+        binButton.setOnClickListener { removeClip() }
+        layersButton.setOnClickListener { haptics.play(Feel.DETENT); result.layers = !result.layers; focus(true); refresh() }
+        saveButton.setOnClickListener { if (!stopWork()) chooseAndSave() }
+        onBackPressedDispatcher.addCallback(this, back)
         Work.listener = showWork
         Work.running?.let(showWork)
 
@@ -238,12 +258,12 @@ class MainActivity : AppCompatActivity() {
             open(incoming)
         } else pick.launch(arrayOf("video/*"))
         refresh()
+        showNewest()
         Sessions.io.execute { // did the app end in the middle of an export?
             if (Work.running == null) Work.clean(this)
             sessions.cutShort()?.let { s -> runOnUiThread {
                 Log.w(TAG, "project ${s.id}: work on ${s.name} was cut short")
-                if (tab != R.id.tab_sessions) tabs.getOrCreateBadge(R.id.tab_sessions)
-                Toast.makeText(this, getString(R.string.cut_short, s.name), Toast.LENGTH_LONG).show()
+                say(getString(R.string.cut_short, s.name))
             } }
         }
     }
@@ -268,7 +288,7 @@ class MainActivity : AppCompatActivity() {
         frameLog.stop()
         mixer.shutdown()
         mixRun++ // a mix still running throws its result away
-        studioPlayer?.exo?.release()
+        resultPlayer?.exo?.release()
         player.release()
         super.onDestroy()
     }
@@ -281,22 +301,25 @@ class MainActivity : AppCompatActivity() {
         val run = ++openRun
         opening = true; coming = saved
         if (again?.first != saved?.id) again = null
-        sessionId = null; sessionText = null; restoring = null; removed = null
-        uri = u; probe = null; session = Session()
-        resetStudio()
-        presets.probe = null; timeline = Timeline(LongArray(0)); problem = null; thumbs = null; wave = null; loudness = null
+        sessionId = null; sessionText = null; removed = null
+        uri = u; probe = null
+        timeline = Timeline(LongArray(0)); thumbs = null; wave = null; loudness = null
+        playerView.setKeepContentOnPlayerReset(false) // the last video's picture goes
+        result.whole = 0; result.loudness = null
+        show(Studio(LongArray(0)))
+        note.isVisible = false
         val fileName = runCatching { contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } }.getOrNull() ?: u.lastPathSegment ?: "video"
         videoName = fileName
         baseName = fileName.substringBeforeLast('.') // MediaStore makes the final name file-system safe
-        contextName.text = "🎬 $fileName"
-        contextPath.visibility = View.GONE
+        projectName.text = baseName
+        videoPath = null; videoBytes = 0
         openedAt = now()
         Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
         player.prepare()
-        status.text = getString(R.string.probing)
+        refresh()
         thread(name = "probe") {
             // A fresh input URL for each run: FFmpegKit's SAF ids are single-use.
             val p = runCatching {
@@ -307,20 +330,20 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) +
                 ", created ${creationUs?.let(Taken::iso) ?: "?"}${if (androidRecorder) " (camera stamp = stop; started ${Taken.start(this)?.let(Taken::iso)})" else ""} (UTC${utcOffsetMinutes?.let { "%+d min".format(it) } ?: " offset ?"})" +
                 (origin?.let { o -> ", artifact: ${o.kind} of ${o.path ?: o.source}, clips ${o.clips.joinToString { "f${it.first}..f${it.last}" }}" } ?: "") } ?: "probe FAILED") + ", ${sinceOpen()}")
-            val path = fullPath(u)
+            val path = fullPath(u); val bytes = Library.sizeOf(this, u, 0)
             p?.let { probes[u.toString()] = it }
             runOnUiThread {
                 if (run != openRun) return@runOnUiThread
-                contextPath.text = path ?: u.toString()
-                contextPath.visibility = View.VISIBLE
+                videoPath = path; videoBytes = bytes
                 probe = p
-                presets.probe = p
                 timeline = Timeline(p?.pts ?: LongArray(0))
                 // Tiny exact frames at half the tile's pixel size (even sizes for FFmpeg).
                 thumbs = p?.let { Thumbs(engine, { engine.input(this, u) }, it, tileWidth / 4 * 2, strip.height.coerceAtLeast(2) / 4 * 2) {
                     runOnUiThread { if (thumbs != null) showNewThumbs() } } }
-                if (p == null) problem = getString(R.string.failed_probe)
+                if (p == null) say(getString(R.string.failed_probe))
+                else { result.whole = p.pts.last() + Export.frameUs(p.pts); show(Studio(p.pts)) }
                 strip.adapter?.notifyDataSetChanged()
+                if (p != null) result.scale = pxPerUs(timeline.zoom)
                 refresh()
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
                 applyLaneStyle()
@@ -330,6 +353,17 @@ class MainActivity : AppCompatActivity() {
                 again?.let { (id, job) -> again = null; if (id == sessionId) doJob(job) }
             }
         }
+    }
+
+    private var videoPath: String? = null
+
+    /** Another result on screen: of a video just opened, or of a project taken up again. */
+    private fun show(s: Studio) {
+        studio = s; picked = null; began = null; shutter.state = Shutter.State.READY
+        mixRun++; mixed = false; mix = null
+        resultPlayer?.clear()
+        focus(false)
+        result.studio = s; result.picked = null; result.growing = null; result.layers = false; result.show(0)
     }
 
     // ---- scrub strip --------------------------------------------------------------------------
@@ -354,6 +388,7 @@ class MainActivity : AppCompatActivity() {
         strip.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING && !userScrubbing) {
+                    focus(false)
                     userScrubbing = true
                     frameLog.set("scrub", timeline.levelLabel())
                     scrubFrom = currentFrame(); scrubAt = now(); scrubSeeks = 0
@@ -377,11 +412,16 @@ class MainActivity : AppCompatActivity() {
         val pinch = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(d: ScaleGestureDetector): Boolean { pinchZoom(timeline.zoom, d.scaleFactor).let { zoomTo(it); wheel.follow(it) }; return true }
         })
+        val taps = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onSingleTapUp(e: MotionEvent) = tapStrip(e.x)
+        })
         strip.addOnItemTouchListener(object : RecyclerView.SimpleOnItemTouchListener() {
             override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
-                pinch.onTouchEvent(e); return e.pointerCount > 1
+                pinch.onTouchEvent(e)
+                if (e.actionMasked == MotionEvent.ACTION_DOWN && takeGrip(e.x)) return true
+                return taps.onTouchEvent(e) || e.pointerCount > 1
             }
-            override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) { pinch.onTouchEvent(e) }
+            override fun onTouchEvent(rv: RecyclerView, e: MotionEvent) { if (grip != null) dragGrip(e) else pinch.onTouchEvent(e) }
         })
     }
 
@@ -410,7 +450,7 @@ class MainActivity : AppCompatActivity() {
 
     private val followPlayback = object : Runnable {
         override fun run() {
-            if (!player.isPlaying || userScrubbing || !editing) return
+            if (!player.isPlaying || userScrubbing || onResult) return
             centerOn(currentFrame()); showPosition()
             strip.postOnAnimation(this)
         }
@@ -418,7 +458,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Park exactly on the frame on screen, so the frame you see is the frame you mark. */
     private fun snapToFrame() {
-        if (pts.isEmpty() || !editing) return
+        if (pts.isEmpty() || onResult) return
         val target = Export.ms(pts, currentFrame())
         if (target != player.currentPosition) player.seekTo(target)
     }
@@ -434,6 +474,9 @@ class MainActivity : AppCompatActivity() {
         return if (ref.width == 0 || timeline.tileCount == 0) null else ref.left - Math.round(tile * tilePx).toDouble()
     }
 
+    /** The result's scale: the same as the strip's, one ring turns both. */
+    private fun pxPerUs(z: Float) = tileWidth / Timeline.tileUs(z.coerceIn(0f, Timeline.LEVELS.lastIndex.toFloat()), Export.frameUs(pts))
+
     /** The zoom after pinching by [factor] from [z]. */
     private fun pinchZoom(z: Float, factor: Float) = Export.frameUs(pts).let { Timeline.zoomFor(Timeline.tileUs(z, it) / factor, it) }
 
@@ -442,11 +485,11 @@ class MainActivity : AppCompatActivity() {
         if (pts.isEmpty()) { timeline.zoomTo(z); return }
         val f = currentFrame()
         val from = timeline.level
+        result.scale = pxPerUs(z)
         if (timeline.zoomTo(z)) {
             Log.i(TAG, "zoom ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
             strip.adapter?.notifyDataSetChanged()
             strip.post { requestThumbs() }
-            showPosition()
         }
         centerOn(f)
     }
@@ -463,7 +506,7 @@ class MainActivity : AppCompatActivity() {
         val u = uri ?: return
         if (probe?.hasAudio != true) return
         strip.invalidate()
-        studioTimeline.plainLoudness = laneStyle() == LANE_AREA
+        result.plainLoudness = laneStyle() == LANE_AREA
         loadLane(u, if (laneStyle().let { it == LANE_AREA || it == LANE_EVENTS }) "loudness" else "peaks") // bars and line both draw the peaks
     }
 
@@ -484,7 +527,7 @@ class MainActivity : AppCompatActivity() {
                 val meter = now() - started
                 l?.events // the events lane's baseline and scaling, here rather than on the UI thread
                 Log.i(TAG, "lane loudness: ${l?.ms?.size ?: 0} points in $meter ms, events in ${now() - started - meter} ms" + if (!ok) " (FFmpeg failed)" else "")
-                runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate(); studioTimeline.loudness = l } }
+                runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate(); result.loudness = l } }
             }
         }
     }
@@ -601,7 +644,7 @@ class MainActivity : AppCompatActivity() {
 
     // ---- file info ------------------------------------------------------------------------------
 
-    /** (i): full path, size and everything ffprobe reports for the video on screen (source or export). */
+    /** Hold the file name: full path, size and everything ffprobe reports for the video on screen (source or export). */
     private fun showInfo() {
         val u = uri ?: return
         thread(name = "info") {
@@ -614,7 +657,7 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "info: ${rows.size} rows for $u")
             runOnUiThread {
                 lastInfo = text
-                val name = displayName(u) ?: u.lastPathSegment ?: ""
+                val name = Library.name(this, u) ?: u.lastPathSegment ?: ""
                 com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(name).setMessage(text)
                     .setPositiveButton(R.string.close, null)
                     .setNeutralButton(R.string.copy) { _, _ -> Library.copy(this, name, "$name\n\n$text") }
@@ -637,89 +680,305 @@ class MainActivity : AppCompatActivity() {
         }
     }.onFailure { Log.w(TAG, "path of $u: $it") }.getOrNull()
 
-    // ---- marks + clips ------------------------------------------------------------------------
+    // ---- the shutter, clips -------------------------------------------------------------------
 
-    internal fun mark() {
-        if (pts.isEmpty()) return
-        val f = currentFrame()
-        // A felt click: a light tick for IN, a firmer confirm when OUT closes a clip.
-        markButton.performHapticFeedback(if (session.pendingIn == null) android.view.HapticFeedbackConstants.CLOCK_TICK else android.view.HapticFeedbackConstants.CONFIRM)
-        Log.i(TAG, session.mark(f)?.let { "OUT f$f: clip #${it.id} f${it.a}..f${it.b} (${it.b - it.a + 1} frames)" } ?: "IN f$f")
-        val lasts = (if (f < pts.lastIndex) pts[f + 1] - pts[f] else 0) / 1000
-        if (lasts > 3 * Export.frameUs(pts) / 1000) Log.i(TAG, "f$f stands still for $lasts ms in the original (the camera paused there)")
+    /** The strip's frame and the frame on screen when the shutter was pressed: what you saw is what you get. */
+    private var pressed = 0
+    private var pressedSeen: Int? = 0
+    private var pressedAt = 0L
+    private var heldAt = 0L
+
+    private fun setUpShutter() {
+        shutter.onPress = {
+            haptics.play(Feel.PRESS)
+            strip.stopScroll() // a strip still gliding stops on the frame it shows
+            pressed = currentFrame(); pressedSeen = frameSeen(); pressedAt = now()
+        }
+        shutter.onPhoto = { photo() }
+        shutter.onBegin = { beginClip() }
+        shutter.onLock = { haptics.play(Feel.LOCK); player.pause(); Log.i(TAG, "shutter: locked"); refresh() }
+        shutter.onEnd = { endClip() }
+    }
+
+    /** The source's frame in the preview; null over black. */
+    private fun frameSeen(): Int? = if (onResult) studio.frameAt(result.position.coerceAtMost(studio.length - 1))?.first else currentFrame()
+
+    private fun photo() {
+        val f = pressedSeen ?: return
+        haptics.play(Feel.PHOTO)
+        findViewById<View>(R.id.flash).run { alpha = 0.9f; animate().alpha(0f).setDuration(180) }
+        snapshot(f)
+    }
+
+    /** The shutter is held: a clip begins at the frame that was there, and the video plays into it. */
+    private fun beginClip() {
+        haptics.play(Feel.BEGIN)
+        heldAt = now()
+        focus(false)
+        picked = null; result.picked = null
+        began = pressed
+        Log.i(TAG, "clip #${studio.nextId} begun at f$pressed")
+        if (!player.isPlaying) player.play() else heldAt = 0
         refresh()
     }
 
-    private fun refresh() {
-        markButton.text = session.pendingIn?.let { getString(R.string.set_out, it) } ?: getString(R.string.set_in)
-        markButton.isEnabled = pts.isNotEmpty()
-        clipsGroup.removeAllViews()
-        for (c in session.clips) clipsGroup.addView(Chip(this).apply {
-            val n = session.pickNumber(c.id)
-            text = getString(R.string.clip_chip, n?.let { "${badge(it)} " } ?: "", c.id,
-                fmt(Export.ms(pts, c.a)), fmt(Export.ms(pts, c.b)), c.b - c.a + 1)
-            chipIcon = android.graphics.drawable.GradientDrawable().apply { shape = android.graphics.drawable.GradientDrawable.OVAL; setColor(Studio.color(c.id)) }
-            chipIconSize = 14 * resources.displayMetrics.density
-            iconStartPadding = 6 * resources.displayMetrics.density
-            isCheckable = true
-            isChecked = c.id in session.selection
-            fontFeatureSettings = "tnum" // timecodes in fixed-width digits, so they don't jitter
-            setChipBackgroundColorResource(R.color.chip_background) // selected = green
-            setTextColor(getColorStateList(R.color.chip_text))
-            checkedIconTint = getColorStateList(R.color.chip_text)
-            closeIconTint = getColorStateList(R.color.chip_text)
-            isCloseIconVisible = true
-            setOnClickListener { session.tap(c.id)?.let { centerOnClip(it) }; logSelection("tap #${c.id}"); refresh() }
-            setOnLongClickListener { session.longPress(c.id); logSelection("long-press #${c.id}"); refresh(); true }
-            setOnCloseIconClickListener { session.remove(c.id); logSelection("remove #${c.id}"); refresh() }
-        })
-        val selected = session.selection.size
-        val busy = Work.running != null
-        exportButton.isEnabled = selected > 0 || busy
-        exportButton.text = if (busy) getString(R.string.cancel) else if (selected > 1) getString(R.string.export_n, selected) else getString(R.string.export)
-        studioExport.text = getString(if (busy) R.string.cancel else R.string.export)
-        if (tab == R.id.tab_studio) { // the same editor, but its clips go to the timeline instead of a file
-            exportButton.isEnabled = session.clips.isNotEmpty()
-            exportButton.text = if (session.clips.isEmpty()) getString(R.string.next) else getString(R.string.next_n, studioClips().size)
+    /** The clip ends at the frame on screen; that may as well lie before the one it began at. */
+    internal fun endClip() {
+        val from = began ?: return
+        val to = currentFrame()
+        began = null; result.growing = null; shutter.state = Shutter.State.READY
+        player.pause()
+        if (to == from) {
+            haptics.play(Feel.STOP); say(getString(R.string.too_short))
+            Log.i(TAG, "clip dropped: f$from only")
+            refresh()
+            return
         }
+        haptics.play(Feel.CUT)
+        player.seekTo(Export.ms(pts, to))
+        val id = studio.add(from, to)
+        result.show(studio.length)
+        edited("#$id cut, f${minOf(from, to)}..f${maxOf(from, to)} (${abs(to - from) + 1} frames)")
+    }
+
+    /** Pick clip [id], or with null let the picked one go. */
+    internal fun pick(id: Int?) {
+        if (id == picked || began != null) return
+        haptics.play(Feel.RIDGE)
+        picked = id; result.picked = id
+        Log.i(TAG, "picked ${id?.let { "#$it" } ?: "nothing"}")
+        refresh()
+    }
+
+    /** Its grips should be there to take: bring the strip to a clip of which neither end is in sight. */
+    private fun bringToStrip(id: Int) {
+        val v = studio.block(id).video; val x0 = stripOrigin(strip) ?: return
+        if (edgeX(x0, v.first) in 0f..strip.width.toFloat() || edgeX(x0, v.last + 1) in 0f..strip.width.toFloat()) return
+        player.seekTo(Export.ms(pts, v.first)); centerOn(v.first)
+    }
+
+    private fun removeClip() {
+        val id = picked ?: return
+        haptics.play(Feel.GONE)
+        studio.remove(id)
+        picked = null; result.picked = null; result.show(0)
+        edited("#$id removed")
+    }
+
+    private fun undo() {
+        if (!studio.undo()) return
+        haptics.play(Feel.GONE)
+        picked = null; result.picked = null; result.show(result.position)
+        edited("undone")
+    }
+
+    /** Back first lets go of what is held: a clip begun, or picked. */
+    private val back = object : OnBackPressedCallback(false) {
+        override fun handleOnBackPressed() {
+            if (began == null) { pick(null); return }
+            Log.i(TAG, "clip dropped: back")
+            began = null; result.growing = null; shutter.state = Shutter.State.READY; player.pause()
+            refresh()
+        }
+    }
+
+    // ---- trimming: the picked clip's grips on the strip --------------------------------------------
+
+    /** The grip under the finger: true for the clip's first frame, false for its last. */
+    internal var grip: Boolean? = null
+        private set
+    private var gripGrab = 0f; private var gripX = 0f; private var gripDown = 0f
+    private var gripHome = 0; private var gripRolled = false; private var gripMoved = false
+    private var gripFelt = 0L; private var gripCaught = false; private var gripBefore: Studio.Block? = null
+
+    /** Screen x of the strip's frame edge [f], where frame f begins and the one before it ends. */
+    private fun edgeX(x0: Double, f: Int) = timeline.edge(f).let { (x0 + (it.first + it.second.toDouble()) * tilePx).toFloat() }
+
+    private fun takeGrip(x: Float): Boolean {
+        val v = studio.blocks.firstOrNull { it.id == picked }?.video ?: return false
+        val x0 = stripOrigin(strip) ?: return false
+        val l = edgeX(x0, v.first); val r = edgeX(x0, v.last + 1)
+        val left = x < (l + r) / 2; val at = if (left) l else r
+        if (abs(x - at) > 22 * d) return false
+        grip = left; gripGrab = x - at; gripX = x; gripDown = x; gripMoved = false; gripRolled = false; gripCaught = false; gripBefore = studio.block(picked!!)
+        return true
+    }
+
+    private fun dragGrip(e: MotionEvent) {
+        when (e.actionMasked) {
+            MotionEvent.ACTION_MOVE -> {
+                gripX = e.x
+                if (!gripMoved) {
+                    if (abs(e.x - gripDown) < 4 * d) return
+                    gripMoved = true
+                    haptics.play(Feel.GRAB)
+                    focus(false); player.pause(); strip.stopScroll()
+                    gripHome = currentFrame(); trimming = true
+                    player.isScrubbingModeEnabled = true
+                    studio.remember()
+                    gripRoll.run()
+                }
+                trimHere()
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> letGripGo()
+        }
+    }
+
+    /** The picked clip's end follows the finger, frame by frame; it catches on the white line. */
+    private fun trimHere() {
+        val left = grip ?: return; val id = picked ?: return
+        val x0 = stripOrigin(strip) ?: return
+        val x = gripX - gripGrab; val white = strip.width / 2f
+        val caught = abs(x - white) < 7 * d
+        val under = frameUnderPlayhead()
+        val f = if (caught && under != null) under else {
+            val pos = ((x - x0) / tilePx).coerceIn(0.0, timeline.tileCount - 0.001)
+            val at = timeline.frameAt(pos.toInt(), (pos - pos.toInt()).toFloat())
+            val edge = if (abs(edgeX(x0, at + 1) - x) < abs(edgeX(x0, at) - x)) at + 1 else at // the frame edge nearest to the finger
+            if (left) edge.coerceAtMost(pts.lastIndex) else (edge - 1).coerceAtLeast(0)
+        }
+        val was = studio.block(id).video
+        studio.trim(id, left, f)
+        val now = studio.block(id).video; val end = if (left) now.first else now.last
+        if (now != was) {
+            val t = android.os.SystemClock.uptimeMillis()
+            if (caught && !gripCaught) haptics.play(Feel.DETENT) else if (t - gripFelt >= 12) { gripFelt = t; haptics.play(Feel.RIDGE) }
+            Export.ms(pts, end).let { if (it != player.currentPosition) player.seekTo(it) }
+            strip.invalidateItemDecorations(); result.invalidate()
+        }
+        gripCaught = caught
+        showTime(Export.ms(pts, end), "f$end")
+    }
+
+    /** A grip held near the side of the strip rolls it on, faster further out. */
+    private val gripRoll = object : Runnable {
+        var at = 0L
+        override fun run() {
+            if (!trimming) return
+            val t = android.os.SystemClock.uptimeMillis(); val dt = (t - at).coerceIn(0, 50); at = t
+            val zone = 44 * d; val w = strip.width
+            val push = if (gripX < zone) (gripX - zone) / zone else if (gripX > w - zone) (gripX - w + zone) / zone else 0f
+            val px = (push.coerceIn(-1f, 1f) * 900 * d * dt / 1000).toInt()
+            if (px != 0) { gripRolled = true; strip.scrollBy(px, 0); trimHere() }
+            strip.postOnAnimation(this)
+        }
+    }
+
+    private fun letGripGo() {
+        val left = grip
+        grip = null
+        if (!gripMoved) return
+        strip.removeCallbacks(gripRoll)
+        player.isScrubbingModeEnabled = false
+        val home = if (gripRolled) frameUnderPlayhead() ?: gripHome else gripHome
+        player.seekTo(Export.ms(pts, home)); centerOn(home)
+        trimming = false
+        studio.settle()
+        val now = studio.block(picked!!); val was = gripBefore!!
+        if (now.video == was.video) { studio.forget(); refresh(); return }
+        result.show(result.position)
+        edited("#${now.id} ${if (left == true) "start" else "end"} trimmed, f${was.video.first}..f${was.video.last} to f${now.video.first}..f${now.video.last}")
+    }
+
+    /** A tap on a clip's mark picks it; where marks lie over each other, the next one each time. Elsewhere the strip goes to the tile. */
+    private fun tapStrip(x: Float): Boolean {
+        if (began != null) return false
+        val x0 = stripOrigin(strip) ?: return false
+        val here = studio.blocks.filter { x >= edgeX(x0, it.video.first) && x <= edgeX(x0, it.video.last + 1) }.map { it.id }.reversed()
+        if (here.isEmpty()) { focus(false); return false }
+        pick(here.getOrNull(here.indexOf(picked) + 1))
+        return true
+    }
+
+    // ---- what the screen says --------------------------------------------------------------------
+
+    /** Everything around the preview, after any change. */
+    private fun refresh() {
+        val one = studio.blocks.firstOrNull { it.id == picked }; val n = studio.blocks.size; val busy = Work.running != null
+        undoButton.isVisible = studio.canUndo && began == null
+        binButton.isVisible = one != null; madeButton.isVisible = one == null
+        layersButton.isVisible = n > 0
+        shutter.isEnabled = pts.isNotEmpty(); shutter.colour = Studio.color(studio.nextId)
+        lock.isVisible = shutter.state == Shutter.State.HELD
+        hint.text = when {
+            pts.isEmpty() -> ""
+            shutter.state == Shutter.State.HELD -> getString(R.string.hint_held)
+            shutter.state == Shutter.State.LOCKED -> getString(R.string.hint_locked)
+            n == 0 -> getString(R.string.hint_start)
+            else -> ""
+        }
+        saveTitle.text = when { busy -> getString(R.string.saving); n == 0 -> getString(R.string.compress); one != null -> getString(R.string.save_one, one.id); else -> getString(R.string.save) }
+        fun seconds(us: Long) = getString(R.string.seconds, us / 1e6)
+        saveSub.text = when {
+            busy -> getString(R.string.tap_to_cancel)
+            n == 0 -> if (videoBytes > 0) Formatter.formatShortFileSize(this, videoBytes) else ""
+            one != null -> seconds(studio.end(one) - studio.start(one))
+            n == 1 -> seconds(studio.length)
+            else -> getString(R.string.clips_seconds, n, studio.length / 1e6)
+        }
+        saveButton.isEnabled = busy || (pts.isNotEmpty() && began == null)
+        saveButton.alpha = if (saveButton.isEnabled) 1f else 0.4f
+        back.isEnabled = picked != null || began != null
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
+        result.invalidate()
         showPosition()
         keepSession("edited")
     }
 
-    private fun logSelection(what: String) =
-        Log.i(TAG, "$what: selected ${session.selection.joinToString { "#$it" }}${if (session.multi) " (multi, in pick order)" else ""}")
-
-    private fun centerOnClip(c: Session.Clip) { player.seekTo(Export.ms(pts, c.a)) }
-
     private fun showPosition() {
-        if (exporting || !editing) return
-        status.text = when {
-            problem != null -> problem
-            uri == null -> getString(R.string.hint_open)
-            pts.isEmpty() -> getString(R.string.probing)
-            else -> currentFrame().let { f ->
-                getString(R.string.position, f, pts.lastIndex, fmt(Export.ms(pts, f)), timeline.levelLabel())
-            }
+        if (trimming) return
+        if (pts.isEmpty()) { showTime(0, ""); return }
+        if (onResult) { showTime(result.position / 1000, getString(R.string.of, fmt(studio.length / 1000))); return }
+        val f = currentFrame()
+        val from = began
+        if (from != null) result.growing = pts[maxOf(from, f)] - pts[minOf(from, f)]
+        else if (studio.blocks.isEmpty()) result.show(player.currentPosition * 1000)
+        showTime(Export.ms(pts, f), "f$f")
+    }
+
+    /** Digits all as wide as each other in fields of a fixed width: the text can change on every frame without a new layout. */
+    private fun showTime(ms: Long, sub: String) {
+        fun set(v: TextView, text: String) {
+            if (v.text.length != text.length || v.layoutParams.width < 0) v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(text)).toInt() }
+            if (!v.text.contentEquals(text)) v.text = text
         }
+        set(time, fmt(ms)); set(timeSub, sub)
     }
 
-    // ---- export ---------------------------------------------------------------------------------
+    private val quiet = Runnable { note.isVisible = false }
 
-    /** Export: the picked clips, joined in pick order. With [preset], then a smaller file made from that one. */
-    internal fun export(preset: Compress.Preset? = null) {
-        val chosen = session.selectedClips().takeIf { it.isNotEmpty() } ?: return
-        doJob(newJob(preset, clips = chosen))
+    /** Tell [text] over the preview for a while, with a way to share the file it is about. */
+    internal fun say(text: String, file: Uri? = null, type: String = "video/mp4") {
+        Log.i(TAG, "says: $text")
+        findViewById<TextView>(R.id.note_text).text = text
+        findViewById<View>(R.id.note_share).run { isVisible = file != null; setOnClickListener { share(file!!, type) } }
+        note.isVisible = true
+        note.removeCallbacks(quiet)
+        note.postDelayed(quiet, if (file != null || text.length > 40) 5000 else 2000)
     }
 
-    /** Studio's timeline, as it is now, into one new video in Download/crops/studio. Editing can go on meanwhile. */
-    internal fun exportStudio(preset: Compress.Preset? = null) {
-        val now = studio?.takeIf { it.blocks.isNotEmpty() && it.length > 0 } ?: return
-        doJob(newJob(preset, rows = now.blocks))
+    private fun share(file: Uri, type: String) = startActivity(Intent.createChooser(
+        Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
+
+    // ---- save ---------------------------------------------------------------------------------
+
+    /**
+     * Save the picked clip, else the whole result; with nothing cut, a smaller copy of the video. With [preset], an export is
+     * followed by a smaller file made from it. Editing can go on meanwhile.
+     */
+    internal fun save(preset: Compress.Preset? = null) {
+        val one = studio.blocks.firstOrNull { it.id == picked }
+        doJob(when {
+            one != null && studio.whole(one) && one.heard -> newJob(preset, clips = studio.clips.filter { it.id == one.id })
+            one != null -> newJob(preset, rows = listOf(one.copy(offset = one.offset - studio.start(one), seen = true)))
+            studio.blocks.isEmpty() -> newJob(preset ?: return)
+            studio.plain -> newJob(preset, clips = studio.clips)
+            else -> newJob(preset, rows = studio.blocks)
+        })
     }
 
     /** A new piece of work, with a copy of what it is about: an export of [clips] or [rows], then [preset]; with neither, the whole video with [preset]. */
-    private fun newJob(preset: Compress.Preset?, clips: List<Session.Clip> = emptyList(), rows: List<Studio.Block> = emptyList()) =
+    private fun newJob(preset: Compress.Preset?, clips: List<Clip> = emptyList(), rows: List<Studio.Block> = emptyList()) =
         SavedSession.Job(newId(), System.currentTimeMillis(), preset?.id, clips, rows,
             listOfNotNull(SavedSession.EXPORT.takeIf { clips.isNotEmpty() || rows.isNotEmpty() }, SavedSession.COMPRESS.takeIf { preset != null }).map { SavedSession.Stage(it) })
 
@@ -728,41 +987,44 @@ class MainActivity : AppCompatActivity() {
         val src = uri ?: return; val p = probe ?: return
         if (job.preset?.let { Compress.preset(it).unavailable(p) } != null) return
         if (sessionId == null) { removed = null; keepSession("something is made of it") }
-        startWork(sessionId, job, Work.Source(src, fullPath(src), baseName, p))
+        startWork(sessionId, job, Work.Source(src, videoPath, baseName, p))
     }
 
     private fun startWork(project: String?, job: SavedSession.Job, source: Work.Source?) {
-        studioPlayer?.exo?.pause() // the phone's decoders are for the work
-        problem = null
-        if (!Work.start(this, project, job, source)) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        pause() // the phone's decoders are for the work
+        if (!Work.start(this, project, job, source)) { say(getString(R.string.busy)); return }
         startedAt = now()
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
             askToNotify.launch(android.Manifest.permission.POST_NOTIFICATIONS)
     }
     private var startedAt = 0L
 
-    /** Export says Cancel while something is being made. False if nothing is; the second half of a double tap doesn't count. */
+    /** Save cancels while something is being made. False if nothing is; the second half of a double tap doesn't count. */
     private fun stopWork(): Boolean {
         if (Work.running == null) return false
-        if (now() - startedAt > 500) Work.cancel()
+        if (now() - startedAt > 500) { haptics.play(Feel.GONE); Work.cancel() }
         return true
     }
 
-    /** Hold Export: the original, or also one of the presets switched on in Settings. One that can't take this video says why. */
-    private fun chooseAndSave(button: View, make: (Compress.Preset?) -> Unit): Boolean {
-        val p = probe ?: return false
-        if (Work.running != null) return false
-        saveMenu = android.widget.PopupMenu(this, button).apply {
-            menu.add(R.string.original).setOnMenuItemClickListener { make(null); true }
-            for (x in Compress.on(this@MainActivity)) x.unavailable(p).let { why ->
-                menu.add(if (why == null) getString(R.string.original_then, x.name) else "${x.name}: $why").setEnabled(why == null).setOnMenuItemClickListener { make(x); true }
+    /** What Save offers: the original, alone or followed by one of the presets switched on in Settings. One that can't take this video says why. */
+    private fun chooseAndSave() {
+        val p = probe ?: return
+        haptics.play(Feel.PRESS)
+        val cut = studio.blocks.isNotEmpty(); val on = Compress.on(this)
+        saveMenu = android.widget.PopupMenu(this, saveButton).apply {
+            if (cut) menu.add(R.string.original).setOnMenuItemClickListener { save(); true }
+            for (x in on) x.unavailable(p).let { why ->
+                val name = if (cut) getString(R.string.original_then, x.name) else x.name
+                menu.add(if (why == null) name else "${x.name}: $why").setEnabled(why == null).setOnMenuItemClickListener { save(x); true }
             }
+            if (on.isEmpty()) menu.add(R.string.pick_presets).setOnMenuItemClickListener { openSettings(); true }
             show()
         }
-        return true
     }
     internal var saveMenu: android.widget.PopupMenu? = null
         private set
+
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 
     /** What is on screen of [Work]: which job and stage, how many of its files are saved. */
     private var shownWork: Any? = null
@@ -774,23 +1036,43 @@ class MainActivity : AppCompatActivity() {
             shownWork = listOf(s.job, s.running)
             if (s.running) { frameLog.set("work", stage.what); window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
             else { frameLog.clear("work"); frameLog.flush(); window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) }
-            progress.visibility = if (s.running) View.VISIBLE else View.GONE
-            presets.running = compressing
             refresh()
-            if (s.running) status.text = if (stage.what == SavedSession.EXPORT) getString(R.string.exporting, stage.name) else getString(R.string.compressing, Compress.preset(s.job.preset!!).name, stage.name)
         }
         // Every file is news as soon as it is saved, also with the next stage still running.
-        if (saved > (if (shownSaved.first == s.job.id) shownSaved.second else if (s.running) saved else 0)) { newArtifact(); if (tab == R.id.tab_compress) showCompress() }
+        if (saved > (if (shownSaved.first == s.job.id) shownSaved.second else if (s.running) saved else 0)) newFile()
         shownSaved = s.job.id to saved
-        progress.setProgressCompat(s.percent, s.percent > 0)
-        if (s.running) s.stats?.takeIf { stage.what == SavedSession.COMPRESS }?.let { showCompressStats(it, s.lengthMs, s.frames) }
-        else {
-            showStudioPosition()
-            problem = s.message.takeIf { stage.state == SavedSession.State.FAILED && stage.what == SavedSession.EXPORT }
-            if (tab == R.id.tab_compress) showCompress()
-            if (tab in listOf(R.id.tab_crops, R.id.tab_studio, R.id.tab_compress)) status.text = s.message
-            if (tab == R.id.tab_sessions) showSessions()
+        progress.percent = if (s.running) s.percent else null
+        if (!s.running) {
+            if (stage.state == SavedSession.State.SAVED) haptics.play(Feel.SAVED) else if (stage.state == SavedSession.State.FAILED) haptics.play(Feel.STOP)
+            say(s.message.orEmpty(), s.job.stages.lastOrNull { it.state == SavedSession.State.SAVED }?.file?.let(Uri::parse))
+            if (sheetOf == R.string.tab_sessions) listProjects()
         }
+    }
+
+    /** How far the work is, around the button with what was made: a white line that closes. */
+    private inner class Ring : android.graphics.drawable.Drawable() {
+        var percent: Int? = null
+            set(v) { if (field != v) { field = v; invalidateSelf() } }
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { style = android.graphics.Paint.Style.STROKE }
+        private val whole = android.graphics.Path(); private val part = android.graphics.Path()
+        private val measure = android.graphics.PathMeasure()
+        override fun onBoundsChange(b: android.graphics.Rect) {
+            val w = 3 * d; paint.strokeWidth = w
+            val l = b.left + w / 2; val t = b.top + w / 2; val r = b.right - w / 2; val e = b.bottom - w / 2; val c = 2 * 17 * d
+            whole.rewind() // clockwise from the middle of the top
+            whole.moveTo((l + r) / 2, t); whole.arcTo(r - c, t, r, t + c, -90f, 90f, false); whole.arcTo(r - c, e - c, r, e, 0f, 90f, false)
+            whole.arcTo(l, e - c, l + c, e, 90f, 90f, false); whole.arcTo(l, t, l + c, t + c, 180f, 90f, false); whole.close()
+            measure.setPath(whole, false)
+        }
+        override fun draw(c: android.graphics.Canvas) {
+            val p = percent ?: return
+            paint.color = getColor(R.color.line); c.drawPath(whole, paint)
+            part.rewind(); measure.getSegment(0f, measure.length * p / 100, part, true)
+            paint.color = getColor(R.color.ink); c.drawPath(part, paint)
+        }
+        override fun setAlpha(a: Int) {}
+        override fun setColorFilter(f: android.graphics.ColorFilter?) {}
+        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
     }
 
     // ---- log ----------------------------------------------------------------------------------------
@@ -804,105 +1086,231 @@ class MainActivity : AppCompatActivity() {
             .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}, up to ${it.supportedTypes.maxOf { t -> it.getCapabilitiesForType(t).maxSupportedInstances }} at once") }
     }.onFailure { Log.e(TAG, "device info", it) }
 
-    // ---- tabs: Crops / Studio / Compress / Artifacts / Sessions / Logs ------------------------------------------------------
+    // ---- sheets: what was made, the projects --------------------------------------------------------
 
-    internal fun showTab(id: Int) {
-        if (id == tab) return
-        Log.i(TAG, "tab ${tabName(tab)} -> ${tabName(id)}")
-        frameLog.flush(); frameLog.set("tab", tabName(id))
-        player.pause()
-        tab = id
-        showStudioStep() // the editor, or Studio's timeline in its place
-        library.visibility = if (id == R.id.tab_artifacts || id == R.id.tab_sessions || id == R.id.tab_logs) View.VISIBLE else View.GONE
-        compressList.visibility = if (id == R.id.tab_compress) View.VISIBLE else View.GONE
-        // The lists scroll inside the editor's space (it stays laid out, invisible), so the player keeps its size.
-        if (id != R.id.tab_crops && editor.height > 0) for (l in listOf(compressList, library, studioPanel)) l.layoutParams = l.layoutParams.apply { height = editor.height }
-        when (id) {
-            R.id.tab_crops -> refresh()
-            R.id.tab_studio -> if (arranging) showStudioPosition() else refresh()
-            R.id.tab_compress -> showCompress()
-            R.id.tab_artifacts -> { tabs.removeBadge(R.id.tab_artifacts); showArtifacts() }
-            R.id.tab_sessions -> { tabs.removeBadge(R.id.tab_sessions); rows.rows = emptyList(); showSessions() }
-            R.id.tab_logs -> showLogs()
+    internal val rows = Library.Adapter()
+    internal var sheet: BottomSheetDialog? = null
+        private set
+    /** The title of the sheet that is open, 0 for none. */
+    internal var sheetOf = 0
+        private set
+
+    private fun openSheet(title: Int) {
+        closeSheet()
+        pause()
+        rows.rows = emptyList(); rows.active = null
+        sheetOf = title
+        sheet = BottomSheetDialog(this).apply {
+            setContentView(R.layout.sheet)
+            findViewById<TextView>(R.id.sheet_title)!!.setText(title)
+            findViewById<View>(R.id.sheet_buttons)!!.isVisible = title == R.string.tab_sessions
+            findViewById<View>(R.id.settings)!!.setOnClickListener { closeSheet(); openSettings() }
+            findViewById<View>(R.id.open)!!.setOnClickListener { closeSheet(); pick.launch(arrayOf("video/*")) }
+            // Two columns: photos are big thumbnails side by side; every other row spans both.
+            findViewById<RecyclerView>(R.id.list)!!.run {
+                layoutManager = androidx.recyclerview.widget.GridLayoutManager(context, 2).apply {
+                    spanSizeLookup = object : androidx.recyclerview.widget.GridLayoutManager.SpanSizeLookup() {
+                        override fun getSpanSize(position: Int) = if (rows.rows.getOrNull(position)?.image != null) 1 else 2
+                    }
+                }
+                adapter = rows
+            }
+            behavior.skipCollapsed = true; behavior.state = BottomSheetBehavior.STATE_EXPANDED
+            setOnDismissListener { if (sheet === it) { sheet = null; sheetOf = 0 } }
+            show()
         }
     }
 
-    private fun tabName(id: Int) = when (id) { R.id.tab_studio -> "studio"; R.id.tab_compress -> "compress"; R.id.tab_artifacts -> "artifacts"; R.id.tab_sessions -> "sessions"; R.id.tab_logs -> "logs"; else -> "crops" }
+    internal fun closeSheet() { val s = sheet; sheet = null; sheetOf = 0; s?.dismiss() }
 
-    /** A new file in Artifacts: refresh it if it's on screen, else a badge on its tab. */
-    private fun newArtifact() {
-        if (tab == R.id.tab_artifacts) showArtifacts()
-        else tabs.getOrCreateBadge(R.id.tab_artifacts).let { it.number = it.number + 1 }
+    /** The folders Crops saves into, below Download. */
+    private val folders = listOf("crops", STUDIO_FOLDER, Compress.FOLDER, SNAPSHOTS)
+
+    /** There is a new file: on the button, and in the list if it is open. */
+    private fun newFile() {
+        showNewest()
+        if (sheetOf == R.string.made) listMade()
+    }
+
+    /** The button shows the last thing made. */
+    private fun showNewest() = thread(name = "newest") {
+        val all = folders.flatMap { f -> runCatching { Library.files(this, f) }.getOrDefault(emptyList()).take(1).map { f to it } }
+        val (folder, item) = all.maxByOrNull { it.second.addedMs } ?: (null to null)
+        runOnUiThread {
+            if (isDestroyed) return@runOnUiThread
+            if (item == null) { madeThumb.scaleType = ImageView.ScaleType.CENTER; madeThumb.setImageResource(R.drawable.ic_made); return@runOnUiThread }
+            madeThumb.scaleType = ImageView.ScaleType.CENTER_CROP
+            if (folder == SNAPSHOTS) madeThumb.load(item.uri) else madeThumb.load(item.uri) { videoFramePercent(0.5) }
+        }
     }
 
     /**
-     * Artifacts: everything Crops made, newest first in sections: crops (exports, Download/crops), Studio videos, compressed
-     * videos and snapshots (big thumbnails). Tapping a video makes it THE video the app works on; snapshots are images,
-     * so they are only shown.
+     * Everything Crops made, newest first in sections: exports, results placed by hand, compressed videos and photos (big
+     * thumbnails). Tapping a video makes it THE video the app works on; photos are only shown.
      */
-    internal fun showArtifacts() {
-        fun list(folder: String) = runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList())
-        val crops = list("crops")
-        val studios = list(STUDIO_FOLDER)
-        val compressed = list(Compress.FOLDER)
-        val snapshots = list(SNAPSHOTS)
-        fun videos(title: String, files: List<Library.Item>, empty: String, emptyDetails: String) =
-            listOf(Library.Row(title, "", header = true)) +
-                files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
-                    .ifEmpty { listOf(Library.Row(empty, emptyDetails)) }
-        rows.rows = videos(getString(R.string.crops_section, crops.size), crops, getString(R.string.no_exports), getString(R.string.no_exports_details)) +
-            (if (studios.isEmpty()) emptyList() else videos(getString(R.string.studio_section, studios.size), studios, "", "")) +
-            videos(getString(R.string.compressed_section, compressed.size), compressed, getString(R.string.no_compressed), getString(R.string.no_compressed_artifacts)) +
-            listOf(Library.Row(getString(R.string.snapshots_section, snapshots.size), "", header = true)) +
-            snapshots.map { f -> Library.Row(f.name, Library.details(this, f), image = f.uri, key = f.uri) }
-                .ifEmpty { listOf(Library.Row(getString(R.string.no_snapshots), getString(R.string.no_snapshots_details))) }
+    internal fun showMade() {
+        openSheet(R.string.made)
+        listMade()
+    }
+
+    private fun listMade() {
+        val (crops, studios, compressed, snapshots) = folders.map { folder -> runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList()) }
+        fun videos(title: Int, files: List<Library.Item>) = if (files.isEmpty()) emptyList() else
+            listOf(Library.Row(getString(title, files.size), "", header = true)) + files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
+        rows.rows = (videos(R.string.crops_section, crops) + videos(R.string.studio_section, studios) + videos(R.string.compressed_section, compressed) +
+            (if (snapshots.isEmpty()) emptyList() else listOf(Library.Row(getString(R.string.snapshots_section, snapshots.size), "", header = true))) +
+            snapshots.map { f -> Library.Row(f.name, Library.details(this, f), image = f.uri, key = f.uri) }).ifEmpty { listOf(Library.Row(getString(R.string.nothing_made), getString(R.string.nothing_made_details))) }
         rows.active = uri // the video the app is working on stays highlighted
-        status.text = getString(R.string.artifacts_hint)
-        Log.i(TAG, "artifacts: ${crops.size} crops, ${studios.size} from Studio, ${compressed.size} compressed, ${snapshots.size} snapshots")
+        Log.i(TAG, "made: ${crops.size} exports, ${studios.size} placed by hand, ${compressed.size} compressed, ${snapshots.size} photos")
     }
 
-    /** Work on an artifact: the whole app switches to it (Crops tab, new strip, its own marks), like opening it. */
+    /** Work on something Crops made: the whole app switches to it, like opening any video. */
     internal fun openArtifact(f: Library.Item) {
-        if (Work.running != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
-        Log.i(TAG, "artifacts: open ${f.name}")
-        tabs.selectedItemId = R.id.tab_crops
+        if (Work.running != null) { say(getString(R.string.busy)); return }
+        Log.i(TAG, "made: open ${f.name}")
+        closeSheet()
         open(f.uri)
-        Toast.makeText(this, getString(R.string.opened_artifact, f.name), Toast.LENGTH_SHORT).show()
     }
 
-    /** Logs: this run's live log, a button to save it as a file, and every saved log; tap copies. */
-    internal fun showLogs() {
-        val files = runCatching { Library.files(this, "crops/logs") }.onFailure { Log.e(TAG, "logs", it) }.getOrDefault(emptyList())
-        rows.active = null
-        rows.rows = listOf(
-            Library.Row(getString(R.string.live_log), getString(R.string.live_log_details)) { copyLog(getString(R.string.live_log)) { liveLog() } },
-            Library.Row(getString(R.string.save_log), getString(R.string.save_log_details)) { saveLog() },
-        ) + files.map { f -> Library.Row(f.name, Library.details(this, f)) { copyLog(f.name) { contentResolver.openInputStream(f.uri)!!.bufferedReader().use { it.readText() } } } }
-        status.text = getString(R.string.logs_hint)
-    }
+    // ---- the result ---------------------------------------------------------------------------------
 
-    /** Read off the main thread, then copy. Android 13+ confirms clipboard copies itself; the status line says what was copied. */
-    private fun copyLog(name: String, read: () -> String) = thread(name = "copy-log") {
-        val text = runCatching(read).onFailure { Log.e(TAG, "read log $name", it) }.getOrNull() ?: return@thread
-        runOnUiThread {
-            val cut = Library.copy(this, name, text)
-            Log.i(TAG, "logs: copied $name, ${text.length} characters" + if (cut > 0) ", $cut left out" else "")
-            status.text = getString(R.string.copied, name, android.text.format.Formatter.formatShortFileSize(this, text.length.toLong()))
+    /** Made when the result is first touched, so that cutting doesn't pay for a second player. */
+    internal var resultPlayer: StudioPlayer? = null
+        private set
+    private var resultScrubbing = false
+    /** Counts mixes: only the newest one's result is used. */
+    @Volatile private var mixRun = 0
+    /** The result's sound as FFmpeg mixed it; null is silence. [mixed]: it is the present result's. */
+    private var mix: java.nio.ByteBuffer? = null
+    internal var mixed = false
+        private set
+
+    private fun setUpResult() {
+        File(cacheDir, "studio").deleteRecursively() // sound left by an earlier run
+        result.onPinch = { factor -> pinchZoom(timeline.zoom, factor).let { zoomTo(it); wheel.follow(it) } }
+        result.onEdited = ::edited
+        result.onPick = { id -> pick(id); if (id != null) bringToStrip(id) }
+        result.onPickUp = { id -> pause(); picked = id; result.picked = id; refresh() }
+        result.onScrubStart = {
+            focus(true)
+            frameLog.set("result", "scrub, ${studio.blocks.size} clips")
+            if (onResult) { resultScrubbing = true; resultPlayer!!.exo.run { pause(); isScrubbingModeEnabled = true } }
+            else { userScrubbing = true; player.pause(); player.isScrubbingModeEnabled = true } // nothing cut: it is the strip that moves
+        }
+        result.onScrub = { us ->
+            if (onResult) { resultPlayer?.seekTo(us); showPosition() }
+            else if (began == null && pts.isNotEmpty()) Export.frameAt(pts, us / 1000).let { scrubTo(it); centerOn(it) }
+        }
+        result.onScrubEnd = {
+            if (onResult) { resultScrubbing = false; resultPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(result.position) } }
+            else { userScrubbing = false; player.isScrubbingModeEnabled = false; centerOn(currentFrame()) }
+            Log.i(TAG, "result scrub to ${result.position / 1000} ms")
+            frameLog.clear("result"); frameLog.flush()
         }
     }
 
-    /** This run's log as a new file in Download/crops/logs. */
-    private fun saveLog() = thread(name = "save-log") {
-        runCatching {
-            val text = liveLog()
-            val name = "crops_${stamp()}.log"
-            Library.save(this, "crops/logs", name, "text/plain") { it.write(text.toByteArray()) }
-            Log.i(TAG, "logs: saved $name, ${text.length} characters")
-            runOnUiThread { if (tab == R.id.tab_logs) { showLogs(); status.text = getString(R.string.log_saved, name) } }
-        }.onFailure { Log.e(TAG, "save log", it) }
+    /** Preview the result, or the strip. The one that is not looked at stands still, and the strip dims. */
+    internal fun focus(toResult: Boolean) {
+        if (toResult == onResult || (toResult && (studio.blocks.isEmpty() || began != null))) return
+        pause()
+        onResult = toResult
+        frameLog.set("on", if (toResult) "result" else "strip")
+        stripLane.alpha = if (toResult) 0.55f else 1f
+        if (toResult) {
+            val p = resultPlayer ?: StudioPlayer(this, ::onResultPlaying).also { resultPlayer = it }
+            loadResult()
+            playerView.player = p.exo
+        } else playerView.player = player
+        Log.i(TAG, "looking at the ${if (toResult) "result" else "strip"}")
+        showPosition()
     }
 
-    private fun displayName(item: Uri) = Library.name(this, item)
+    /** Give the player the result's cuts, and their sound if it is there. True if it had to load. */
+    private fun loadResult(): Boolean {
+        val p = resultPlayer ?: return false
+        val news = p.load(uri ?: return false, studio, result.position)
+        if (news && mixed) p.hear(mix)
+        return news
+    }
+
+    /** The result was changed: play the new cuts at once if they are being looked at, and their sound as soon as FFmpeg has mixed it. */
+    internal fun edited(what: String) {
+        Log.i(TAG, "result: $what; now ${studio.length / 1000} ms, ${studio.runs().joinToString { r -> (r.block?.let { "#${it.id}" } ?: "black") + " ${r.from / 1000}..${r.to / 1000}" }}")
+        if (studio.blocks.isEmpty()) { focus(false); result.layers = false }
+        val started = now()
+        if (onResult) Log.i(TAG, "result: ${if (loadResult()) "new cuts loaded in ${now() - started} ms" else "same picture, not touched"}")
+        mixResult()
+        refresh()
+    }
+
+    private fun pause() { player.pause(); resultPlayer?.exo?.pause() }
+
+    /** The preview was tapped: play what it shows, or pause; from the end, start over. */
+    internal fun play() {
+        if (pts.isEmpty()) return
+        haptics.play(Feel.RIDGE)
+        if (!onResult) {
+            if (player.isPlaying) { player.pause(); return }
+            if (began == null && currentFrame() == pts.lastIndex) player.seekTo(0)
+            player.play()
+            return
+        }
+        val p = resultPlayer ?: return
+        if (p.exo.isPlaying) { p.exo.pause(); return }
+        if (p.ended || result.position >= studio.length - Export.frameUs(pts)) { result.show(0); p.seekTo(0) }
+        p.exo.play()
+    }
+
+    private fun showPlaying(playing: Boolean) {
+        playIcon.setImageResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
+        playButton.contentDescription = getString(if (playing) R.string.pause else R.string.play)
+    }
+
+    private fun onResultPlaying(playing: Boolean) {
+        if (playing) frameLog.set("playback", "result, ${studio.blocks.size} clips") else { frameLog.clear("playback"); frameLog.flush() }
+        if (!onResult) return
+        showPlaying(playing)
+        if (playing) result.postOnAnimation(followResult)
+        else if (!resultScrubbing) { result.show(if (resultPlayer!!.ended) studio.length else resultPlayer!!.position); showPosition() }
+    }
+
+    private val followResult = object : Runnable {
+        override fun run() {
+            val p = resultPlayer ?: return
+            if (!p.exo.isPlaying || resultScrubbing || !onResult) return
+            result.show(p.position); showPosition()
+            result.postOnAnimation(this)
+        }
+    }
+
+    /** FFmpeg mixes every clip's sound through memory into one file; until then new cuts play silently, and a picture that didn't change plays on with its old sound. */
+    private val mixer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "studio-mix") }
+
+    private fun mixResult() {
+        val src = uri ?: return; val s = studio
+        val run = ++mixRun
+        fun done(sound: java.nio.ByteBuffer?) { mix = sound; mixed = true; resultPlayer?.hear(sound) }
+        mixed = false
+        if (probe?.hasAudio != true || s.blocks.none { it.heard }) { done(null); return }
+        val args = s.mixArgs { engine.input(this, src) } // of the result as it is now, before any further edit
+        val length = s.length; val count = s.blocks.count { it.heard }
+        mixer.execute {
+            if (run != mixRun) { Log.i(TAG, "studio mix $run skipped: edited again"); return@execute }
+            val started = now()
+            val file = File(cacheDir, "studio/$run.pcm").apply { parentFile!!.mkdirs() }
+            var pcm: java.nio.ByteBuffer? = null
+            val ok = runCatching { engine.stream(args) { pcm = Studio.saveMix(length, it, file) } }
+                .onFailure { Log.e(TAG, "studio mix", it) }.getOrDefault(false)
+            val sound = pcm.takeIf { ok }
+            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: $count sounds, ${length / 1000} ms in ${now() - started} ms")
+            runOnUiThread {
+                if (run != mixRun || isDestroyed) { file.delete(); return@runOnUiThread }
+                if (sound == null) say(getString(R.string.studio_no_sound))
+                done(sound)
+                file.parentFile!!.listFiles()?.filter { it != file }?.forEach { it.delete() } // earlier mixes
+            }
+        }
+    }
 
     // ---- sessions ---------------------------------------------------------------------------------------
 
@@ -912,8 +1320,6 @@ class MainActivity : AppCompatActivity() {
         private set
     private var sessionText: String? = null
     private var videoName = ""
-    /** A restored timeline's white line and zoom, until its first showing. */
-    private var restoring: SavedSession.Edit? = null
     /** The session waiting for its video to be picked again. */
     private var relink: SavedSession? = null
 
@@ -924,19 +1330,18 @@ class MainActivity : AppCompatActivity() {
     /** Work to try again once its project is open: the project's id and the job. */
     private var again: Pair<String, SavedSession.Job>? = null
 
-    /** What was marked and arranged when the open project was removed: only a change to it starts a new one. */
+    /** What was cut and arranged when the open project was removed: only a change to it starts a new one. */
     private var removed: Any? = null
-    private fun work() = listOf(session.clips.toList(), session.pendingIn, studio?.blocks)
+    private fun work() = listOf(studio.blocks, began)
 
     /** The project as it is now, or null while there is none. */
     private fun sessionNow(): SavedSession? {
         val u = uri ?: return null; val p = probe ?: return null
-        if (opening || (sessionId == null && work() == removed)) return null
+        if (opening || trimming || (sessionId == null && work() == removed)) return null
         val id = sessionId ?: newId().also { sessionId = it }
-        return SavedSession(id, 0, u.toString(), videoName, contextPath.text.toString(), p.pts.size, p.pts.last(),
-            session.clips.toList(), session.selection.toList(), session.multi, session.pendingIn, session.nextId,
-            currentFrame(), timeline.zoom, tab == R.id.tab_studio,
-            studio?.let { s -> restoring?.copy(rows = s.blocks) ?: SavedSession.Edit(s.blocks, s.edited, studioTimeline.position, studioZoom, arranging) })
+        return SavedSession(id, 0, u.toString(), videoName, videoPath, p.pts.size, p.pts.last(), studio.clips, listOfNotNull(picked), began, studio.nextId,
+            currentFrame(), timeline.zoom, onResult,
+            if (studio.blocks.isEmpty()) null else SavedSession.Edit(studio.blocks, studio.edited, result.position, result.layers))
     }
 
     private fun newId() = stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)
@@ -956,14 +1361,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Projects: every video opened, last used first. Tap goes on with it, hold removes it; under it, its last work if that didn't end well. */
-    internal fun showSessions() {
-        status.text = getString(R.string.sessions_hint)
+    internal fun showProjects() {
+        openSheet(R.string.tab_sessions)
+        listProjects()
+    }
+
+    private fun listProjects() {
         Sessions.io.execute { // after everything still being written
             val t = now()
             val all = runCatching { sessions.all() }.onFailure { Log.e(TAG, "projects", it) }.getOrNull() ?: return@execute
             Log.i(TAG, "projects: ${all.sessions.size}, ${all.unreadable.size} unreadable, read in ${now() - t} ms")
             all.unreadable.forEach { Log.w(TAG, "project ${it.id} can't be read: ${it.why}") }
-            runOnUiThread { if (tab == R.id.tab_sessions) listSessions(all) }
+            runOnUiThread { if (sheetOf == R.string.tab_sessions) listSessions(all) }
         }
     }
 
@@ -974,7 +1383,7 @@ class MainActivity : AppCompatActivity() {
         } + all.sessions.flatMap { s ->
             val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
             val what = listOfNotNull(if (s.clips.isEmpty()) getString(R.string.session_uncut) else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size),
-                getString(R.string.session_timeline).takeIf { s.studio != null }, getString(R.string.session_made, made).takeIf { made > 0 }, date(s.savedMs)).joinToString(" · ")
+                getString(R.string.layers).takeIf { s.studio?.edited == true }, getString(R.string.session_made, made).takeIf { made > 0 }, date(s.savedMs)).joinToString(" · ")
             listOfNotNull(Library.Row(s.name, what, video = Uri.parse(s.video), key = key(s.id), onHold = { removeSession(s.id, s.name) }) { restoreSession(s) }, retryRow(s))
         }.ifEmpty { if (all.unreadable.isEmpty()) listOf(Library.Row(getString(R.string.no_sessions), getString(R.string.no_sessions_details))) else emptyList() }
         rows.active = sessionId?.let(::key)
@@ -998,7 +1407,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Run [j] again with its own copy of the clips, opening its project first if need be. */
     private fun retry(s: SavedSession, j: SavedSession.Job) {
-        if (Work.running != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        if (Work.running != null) { say(getString(R.string.busy)); return }
         // A saved export isn't made twice, unless it was deleted since: the rest needs nothing else, not even the video.
         val export = j.stages.firstOrNull { it.what == SavedSession.EXPORT && it.state == SavedSession.State.SAVED }
             ?.takeIf { e -> runCatching { contentResolver.openFileDescriptor(Uri.parse(e.file), "r")!!.close() }.isSuccess }
@@ -1009,56 +1418,56 @@ class MainActivity : AppCompatActivity() {
 
     /** Take a project off the list, at once: Undo brings it back. */
     private fun removeSession(id: String, name: String) {
-        if (Sessions.live != null && id == sessionId) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        if (Sessions.live != null && id == sessionId) { say(getString(R.string.busy)); return }
         Log.i(TAG, "project $id removed")
         Sessions.io.execute { sessions.remove(id) }
         val open = id == sessionId
         if (open) { sessionId = null; sessionText = null; removed = work() } // the open edit goes on; its next change starts a new project
-        showSessions()
-        com.google.android.material.snackbar.Snackbar.make(tabs, getString(R.string.session_removed, name), com.google.android.material.snackbar.Snackbar.LENGTH_LONG).setAnchorView(tabs)
+        listProjects()
+        Snackbar.make(sheet?.findViewById(R.id.sheet) ?: strip, getString(R.string.session_removed, name), Snackbar.LENGTH_LONG)
             .setAction(R.string.undo) {
                 Log.i(TAG, "project $id back")
                 Sessions.io.execute { sessions.undo(id) }
                 if (open && sessionId == null) { sessionId = id; removed = null }
-                if (tab == R.id.tab_sessions) showSessions()
+                if (sheetOf == R.string.tab_sessions) listProjects()
             }.show()
     }
 
-    /** Go on with [s]: its video, clips and timeline, on the tab it was left on. */
+    /** Go on with [s], just as it was left. */
     internal fun restoreSession(s: SavedSession) {
-        if (Work.running != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
-        val there = if (s.studioTab) R.id.tab_studio else R.id.tab_crops
-        if (s.id == sessionId) { tabs.selectedItemId = there; return }
+        if (Work.running != null) { say(getString(R.string.busy)); return }
+        closeSheet()
+        if (s.id == sessionId) return
         val u = Uri.parse(s.video)
         val readable = runCatching { contentResolver.openFileDescriptor(u, "r")!!.close() }.onFailure { Log.w(TAG, "session ${s.id}: can't read $u: $it") }.isSuccess
         if (!readable) { // deleted, moved, or shared to Crops only for that one time: the user can point to it
-            Toast.makeText(this, getString(R.string.session_find_video, s.name), Toast.LENGTH_LONG).show()
+            say(getString(R.string.session_find_video, s.name))
             relink = s
             pick.launch(arrayOf("video/*"))
             return
         }
         Log.i(TAG, "session ${s.id}: restoring ${s.clips.size} clips of ${s.name}")
         open(u, s)
-        tabs.selectedItemId = there
     }
 
     /** The video is read: put the edit back, unless it is another video. */
     private fun resumeSession(s: SavedSession, p: Export.Probe) {
         if (!s.matches(p)) {
             Log.w(TAG, "session ${s.id}: another video: ${p.pts.size} frames to ${p.pts.last()} us, saved ${s.frames} to ${s.lastUs}")
-            Toast.makeText(this, getString(R.string.session_other_video, s.name), Toast.LENGTH_LONG).show()
+            say(getString(R.string.session_other_video, s.name))
             return
         }
         sessionId = s.id
-        session.restore(s)
+        show(s.result(p.pts))
         zoomTo(s.zoom); wheel.show(s.zoom)
         player.seekTo(Export.ms(pts, s.frame)); centerOn(s.frame)
-        s.studio?.let { e -> studio = Studio(p.pts, e.rows, e.edited); restoring = e }
-        tabs.selectedItemId = if (s.studioTab) R.id.tab_studio else R.id.tab_crops
-        val timelineToo = s.studioTab && s.studio?.open == true
-        if (timelineToo) arrange()
+        s.studio?.let { result.layers = it.layers; result.show(it.at) }
+        s.picks.singleOrNull()?.let { id -> if (studio.blocks.any { it.id == id }) { picked = id; result.picked = id } }
+        s.pendingIn?.let { began = it; shutter.colour = Studio.color(studio.nextId); shutter.state = Shutter.State.LOCKED }
+        mixResult()
+        if (s.onResult) focus(true)
         refresh()
-        Log.i(TAG, "session ${s.id}: restored ${s.clips.size} clips${if (s.pendingIn != null) " and an IN" else ""}, f${s.frame}${s.studio?.let { ", timeline of ${it.rows.size} rows" } ?: ""}, ${sinceOpen()}")
+        Log.i(TAG, "session ${s.id}: restored ${s.clips.size} clips${if (s.pendingIn != null) " and one begun" else ""}, f${s.frame}${if (studio.edited) ", placed by hand" else ""}, ${sinceOpen()}")
     }
 
     // ---- snapshot ---------------------------------------------------------------------------------------
@@ -1074,18 +1483,16 @@ class MainActivity : AppCompatActivity() {
     }.onFailure { Log.w(TAG, "snapshot: can't read $u: $it") }.getOrNull()?.also { probes[u.toString()] = it }
 
     /**
-     * 📷: the frame under the playhead, full size and upright, as a lossless PNG in Download/crops/snapshots.
+     * A photo: frame [f] of the open video, full size and upright, as a lossless PNG in Download/crops/snapshots.
      * For an artifact, the frame comes from its original when the origin recorded in the file still checks out
      * (best quality: no generation of compression in between); else from the artifact itself. Its EXIF date is when
      * that moment was filmed: the video's creation time + the frame's time ([Taken]).
      */
-    internal fun snapshot() {
+    internal fun snapshot(f: Int) {
         val u = uri ?: return
         val p = probe ?: return
         if (snapshotting) return
-        val f = currentFrame()
         snapshotting = true
-        findViewById<View>(R.id.snapshot).performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM) // a shutter click
         val name = "${baseName}_snapshot_${stamp()}_f$f.png"
         Log.i(TAG, "snapshot f$f (${fmt(Export.ms(pts, f))}) of $baseName as $name")
         thread(name = "snapshot") {
@@ -1115,11 +1522,10 @@ class MainActivity : AppCompatActivity() {
                 lastSnapshot = saved?.first
                 val msg = when {
                     saved == null -> getString(R.string.snapshot_failed)
-                    fromOriginal -> getString(R.string.snapshot_from_original, name)
-                    else -> getString(R.string.snapshot_saved, name)
+                    else -> getString(if (fromOriginal) R.string.snapshot_from_original else R.string.snapshot_saved)
                 }
-                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
-                if (saved != null) newArtifact()
+                say(msg, saved?.first, "image/png")
+                if (saved != null) newFile()
             }
         }
     }
@@ -1138,295 +1544,6 @@ class MainActivity : AppCompatActivity() {
             setAttribute(androidx.exifinterface.media.ExifInterface.TAG_SOFTWARE, "Crops")
             saveAttributes()
         }
-    }
-
-    // ---- studio -----------------------------------------------------------------------------------------
-
-    private lateinit var studioSteps: com.google.android.material.tabs.TabLayout
-    private lateinit var studioPanel: View
-    private lateinit var playButton: MaterialButton
-    internal lateinit var studioTimeline: StudioTimeline
-    internal lateinit var studioWheel: ZoomWheel
-    private val studioExport by lazy { findViewById<MaterialButton>(R.id.studio_export) }
-    /** Studio's second step (the timeline) rather than its first (picking clips). */
-    internal var arranging = false
-        private set
-    internal var studio: Studio? = null
-        private set
-    /** Made on the first visit, so the other tabs don't pay for a second player. */
-    internal var studioPlayer: StudioPlayer? = null
-        private set
-    private var studioScrubbing = false
-    private var studioSeeks = 0
-    /** Counts mixes: only the newest one's result is used. */
-    @Volatile private var mixRun = 0
-    internal var mixed = false
-        private set
-
-    private fun setUpStudio() {
-        File(cacheDir, "studio").deleteRecursively() // sound left by an earlier run
-        studioSteps = findViewById(R.id.studio_steps)
-        studioPanel = findViewById(R.id.studio_panel)
-        studioTimeline = findViewById(R.id.studio_timeline)
-        playButton = findViewById(R.id.studio_play)
-        studioSteps.addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(t: com.google.android.material.tabs.TabLayout.Tab) { if ((t.position == 1) != arranging) { if (t.position == 1) arrange() else pickClips() } }
-            override fun onTabUnselected(t: com.google.android.material.tabs.TabLayout.Tab) {}
-            override fun onTabReselected(t: com.google.android.material.tabs.TabLayout.Tab) {}
-        })
-        studioWheel = ZoomWheel(findViewById(R.id.studio_zoom), Timeline.LEVELS.size) { zoomStudio(it) }
-        playButton.setOnClickListener { playStudio() }
-        studioExport.setOnClickListener { if (!stopWork()) exportStudio() }
-        studioExport.setOnLongClickListener { chooseAndSave(it, ::exportStudio) }
-        studioTimeline.onPinch = { factor -> pinchZoom(studioZoom, factor).let { zoomStudio(it); studioWheel.follow(it) } }
-        studioTimeline.onEdited = ::studioEdited
-        studioTimeline.onHandle = ::showSource
-        studioTimeline.onPickUp = { studioPlayer?.exo?.pause() }
-        studioTimeline.onTrimming = { on ->
-            findViewById<View>(R.id.studio_trim).visibility = if (on) View.VISIBLE else View.GONE
-            studioExport.visibility = if (on) View.GONE else View.VISIBLE
-            backDiscards.isEnabled = on
-        }
-        findViewById<View>(R.id.studio_apply).setOnClickListener { studioTimeline.endTrim(true) }
-        findViewById<View>(R.id.studio_discard).setOnClickListener { studioTimeline.endTrim(false) }
-        onBackPressedDispatcher.addCallback(this, backDiscards)
-        studioTimeline.onScrubStart = {
-            studioScrubbing = true; studioSeeks = 0
-            frameLog.set("studio", "scrub, ${studio?.blocks?.size} clips")
-            studioPlayer?.exo?.run { pause(); isScrubbingModeEnabled = true }
-        }
-        studioTimeline.onScrub = { us -> if (studioPlayer?.seekTo(us) == true) studioSeeks++; showStudioPosition() }
-        studioTimeline.onScrubEnd = {
-            studioScrubbing = false
-            studioPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(studioTimeline.position) }
-            Log.i(TAG, "studio scrub to ${studioTimeline.position / 1000} ms, $studioSeeks seeks")
-            frameLog.clear("studio"); frameLog.flush()
-        }
-    }
-
-    /** Back leaves trimming before it leaves the app. */
-    private val backDiscards = object : androidx.activity.OnBackPressedCallback(false) {
-        override fun handleOnBackPressed() = studioTimeline.endTrim(false)
-    }
-
-    /** The timeline was changed: play the new cuts at once, and their sound as soon as FFmpeg has mixed it. */
-    private fun studioEdited(what: String) {
-        val s = studio ?: return; val src = uri ?: return
-        Log.i(TAG, "studio edit: $what; now ${s.length / 1000} ms, ${s.runs().size} runs: " +
-            s.runs().joinToString { r -> (r.block?.let { "#${it.id}" } ?: "black") + " ${r.from / 1000}..${r.to / 1000}" })
-        val started = now()
-        val cuts = studioPlayer!!.load(src, s, studioTimeline.position)
-        mixStudio(src, s, probe?.hasAudio == true)
-        showStudioPosition()
-        keepSession("timeline edited")
-        Log.i(TAG, "studio edit: ${if (cuts) "new cuts loaded in ${now() - started} ms" else "same picture, not touched; new sound to come"}")
-    }
-
-    /** While a handle is dragged the preview shows the source's own frame there, from the Crops player; then Studio's again. */
-    private var cropsAt = -1L
-    private fun showSource(us: Long?) {
-        if (us != null) {
-            if (cropsAt < 0) { cropsAt = player.currentPosition; studioPlayer?.exo?.pause(); player.isScrubbingModeEnabled = true; playerView.player = player }
-            val f = (Export.countBelow(pts, us + 1) - 1).coerceIn(0, pts.lastIndex)
-            Export.ms(pts, f).let { if (it != player.currentPosition) player.seekTo(it) }
-            status.text = getString(R.string.studio_source, f, fmt(us / 1000))
-        } else if (cropsAt >= 0) {
-            player.isScrubbingModeEnabled = false
-            player.seekTo(cropsAt); cropsAt = -1
-            if (arranging) playerView.player = studioPlayer?.exo
-            showStudioPosition()
-        }
-    }
-
-    /** The clips Next takes: the picked ones in pick order, else all of them in the order they were made. */
-    private fun studioClips() = session.selectedClips().ifEmpty { session.clips.toList() }
-
-    /** Next: the clips on their own timeline. An existing timeline is kept as long as the clips are the same. */
-    internal fun arrange() {
-        val src = uri ?: return
-        val p = probe
-        val clips = studioClips()
-        if (p == null || clips.isEmpty()) {
-            Toast.makeText(this, R.string.studio_empty, Toast.LENGTH_SHORT).show()
-            studioSteps.post { studioSteps.getTabAt(0)?.select() }
-            return
-        }
-        player.pause()
-        arranging = true
-        if (clips.map { it.id } != studioOrder) {
-            studioOrder = clips.map { it.id }
-            // Picks changed: a timeline already worked on keeps its edits, else it is laid out afresh.
-            studioTimeline.endTrim(true)
-            val kept = studio?.takeIf { it.edited }?.also { it.sync(clips) }
-            val s = kept ?: Studio(p.pts, clips)
-            studio = s
-            Log.i(TAG, "studio: ${clips.joinToString { "#${it.id} f${it.a}..f${it.b}" }}, ${s.length / 1000} ms, ${s.runs().size} runs")
-            if (studioPlayer == null) studioPlayer = StudioPlayer(this, ::onStudioPlaying)
-            if (kept != null) Log.i(TAG, "studio: edits kept, rows ${s.blocks.joinToString { "#${it.id}" }}")
-            val back = restoring; restoring = null
-            val at = back?.at?.coerceIn(0, s.length) ?: 0
-            studioTimeline.studio = s; studioTimeline.loudness = loudness; studioTimeline.show(at)
-            // The finest zoom that still shows the whole new video at once.
-            val span = (resources.displayMetrics.widthPixels / 2).toDouble()
-            zoomStudio(back?.zoom ?: Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
-            studioPlayer!!.load(src, s, at)
-            mixStudio(src, s, p.hasAudio)
-            if (p.hasAudio) loadLane(src, "loudness") // the rows' sound curves
-        }
-        studioSteps.getTabAt(1)?.select()
-        showStudioStep()
-        studioWheel.show(studioZoom)
-        showStudioPosition()
-        keepSession("on the timeline")
-    }
-
-    private var studioOrder = emptyList<Int>()
-
-    /** Back to picking clips. */
-    private fun pickClips() {
-        studioPlayer?.exo?.pause()
-        arranging = false
-        studioSteps.getTabAt(0)?.select()
-        showStudioStep()
-        refresh()
-    }
-
-    private fun resetStudio() {
-        studio = null; studioOrder = emptyList(); mixRun++; mixed = false
-        studioPlayer?.clear()
-        studioTimeline.studio = null; studioTimeline.loudness = null
-        if (arranging) pickClips()
-    }
-
-    /** What the current tab and step show: the strip editor or the timeline, and which player the picture comes from. */
-    private fun showStudioStep() {
-        val inStudio = tab == R.id.tab_studio
-        val timelineOn = inStudio && arranging
-        if (!timelineOn) studioPlayer?.exo?.pause()
-        studioSteps.visibility = if (inStudio) View.VISIBLE else View.GONE
-        if (timelineOn && editor.height > 0) studioPanel.layoutParams = studioPanel.layoutParams.apply { height = editor.height }
-        studioPanel.visibility = if (timelineOn) View.VISIBLE else View.GONE
-        editor.visibility = if (editing) View.VISIBLE else View.INVISIBLE // keeps its height: no jump
-        val wanted = if (timelineOn) studioPlayer!!.exo else player
-        playerView.setKeepContentOnPlayerReset(timelineOn) // an edit reloads the cuts: keep the last picture until the new one, not black
-        if (playerView.player !== wanted) { playerView.player = wanted; playerView.useController = !timelineOn }
-    }
-
-    /** FFmpeg mixes every clip's sound through memory into one file; until then new cuts play silently, and a picture that didn't change plays on with its old sound. */
-    private val mixer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "studio-mix") }
-
-    private fun mixStudio(src: Uri, s: Studio, hasAudio: Boolean) {
-        val run = ++mixRun
-        mixed = !hasAudio
-        if (!hasAudio) return
-        if (s.blocks.none { it.heard }) { mixed = true; studioPlayer!!.hear(null); Log.i(TAG, "studio mix: everything is muted"); return }
-        val args = s.mixArgs { engine.input(this, src) } // of the timeline as it is now, before any further edit
-        val length = s.length; val count = s.blocks.count { it.heard }
-        mixer.execute {
-            if (run != mixRun) { Log.i(TAG, "studio mix $run skipped: edited again"); return@execute }
-            val started = now()
-            val file = File(cacheDir, "studio/$run.pcm").apply { parentFile!!.mkdirs() }
-            var pcm: java.nio.ByteBuffer? = null
-            val ok = runCatching { engine.stream(args) { pcm = Studio.saveMix(length, it, file) } }
-                .onFailure { Log.e(TAG, "studio mix", it) }.getOrDefault(false)
-            val sound = pcm.takeIf { ok }
-            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: $count sounds, ${length / 1000} ms in ${now() - started} ms")
-            runOnUiThread {
-                if (run != mixRun || isDestroyed) { file.delete(); return@runOnUiThread }
-                mixed = true
-                if (sound == null) Toast.makeText(this, R.string.studio_no_sound, Toast.LENGTH_LONG).show()
-                studioPlayer!!.hear(sound)
-                file.parentFile!!.listFiles()?.filter { it != file }?.forEach { it.delete() } // earlier mixes
-                showStudioPosition()
-            }
-        }
-    }
-
-    internal var studioZoom = Timeline.DEFAULT_LEVEL.toFloat()
-        private set
-
-    /** The same ring as the strip's: how much video 56 dp cover. */
-    private fun pxPerUs(z: Float) = tileWidth / Timeline.tileUs(z, Export.frameUs(pts))
-
-    private fun zoomStudio(z: Float) {
-        studioZoom = z
-        studioTimeline.scale = pxPerUs(z)
-    }
-
-    private fun playStudio() {
-        val sp = studioPlayer ?: return
-        if (sp.exo.isPlaying) { sp.exo.pause(); return }
-        if (sp.ended || studioTimeline.position >= (studio?.length ?: 0) - Export.frameUs(pts)) { studioTimeline.show(0); sp.seekTo(0) }
-        sp.exo.play()
-    }
-
-    private fun onStudioPlaying(playing: Boolean) {
-        playButton.setIconResource(if (playing) R.drawable.ic_pause else R.drawable.ic_play)
-        playButton.contentDescription = getString(if (playing) R.string.pause else R.string.play)
-        if (playing) { frameLog.set("playback", "studio, ${studio?.blocks?.size} clips"); studioTimeline.postOnAnimation(followStudio) }
-        else {
-            frameLog.clear("playback"); frameLog.flush()
-            if (studio != null && !studioScrubbing) { studioTimeline.show(if (studioPlayer!!.ended) studio!!.length else studioPlayer!!.position); showStudioPosition() }
-        }
-    }
-
-    private val followStudio = object : Runnable {
-        override fun run() {
-            val sp = studioPlayer ?: return
-            if (!sp.exo.isPlaying || studioScrubbing) return
-            studioTimeline.show(sp.position); showStudioPosition()
-            studioTimeline.postOnAnimation(this)
-        }
-    }
-
-    private fun showStudioPosition() {
-        val s = studio ?: return
-        if (tab != R.id.tab_studio || !arranging || (exporting && !studioScrubbing && studioPlayer?.exo?.isPlaying != true)) return // an export's name stays until something moves
-        val at = studioTimeline.position
-        val b = s.runs().getOrNull(s.runIndexAt(at))?.block
-        status.text = getString(R.string.studio_position, fmt(at / 1000), fmt(s.length / 1000), b?.let { "#${it.id} f${s.frameAt(at)!!.first}" } ?: getString(R.string.studio_black)) +
-            if (mixed) "" else " · " + getString(R.string.studio_mixing)
-    }
-
-    // ---- compress ---------------------------------------------------------------------------------------
-
-    /** Compress tab: the presets for the open video, then every compressed video (newest first); tap plays. */
-    internal fun showCompress() {
-        val files = runCatching { Library.files(this, Compress.FOLDER) }.onFailure { Log.e(TAG, "compressed", it) }.getOrDefault(emptyList())
-        presets.rows = listOf(Library.Row(getString(R.string.compressed_videos), "")) +
-            files.map { f -> Library.Row(f.name, Library.details(this, f), video = f.uri, key = f.uri) { openArtifact(f) } }
-                .ifEmpty { listOf(Library.Row(getString(R.string.no_compressed), getString(R.string.no_compressed_details))) }
-        presets.active = uri
-        if (compressing == null) status.text = uri?.let { u ->
-            getString(R.string.compress_hint, baseName, sourceSize(u)?.let { android.text.format.Formatter.formatShortFileSize(this, it) } ?: "?")
-        } ?: getString(R.string.compress_no_video)
-        Log.i(TAG, "compress tab: ${files.size} compressed videos")
-    }
-
-    private fun sourceSize(u: Uri) = runCatching {
-        contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null }
-    }.getOrNull() ?: runCatching { contentResolver.openFileDescriptor(u, "r")?.use { it.statSize.takeIf { s -> s >= 0 } } }.getOrNull()
-
-    /** Re-encode the whole open video with [preset] into Download/crops/compressed: a new file, the original is only ever read. */
-    internal fun compress(preset: Compress.Preset) = doJob(newJob(preset))
-
-    internal fun cancelCompress() = Work.cancel()
-
-    /**
-     * FFmpeg's statistics line, as it reports it: frame, fps, position of total, size so far, bitrate, speed.
-     * Progress counts FFmpeg's video frames, not its output time: FFmpeg 9.1's time follows whichever stream muxed
-     * last, so with audio re-encoded it can run ahead and then step back (CompressTest caught 4.7 s → 2.6 s).
-     */
-    private fun showCompressStats(s: Stats, totalMs: Long, frames: Int) {
-        val done = s.frame.coerceIn(0, frames.toLong())
-        val atMs = done * totalMs / frames.coerceAtLeast(1)
-        val left = if (s.fps > 0) ((frames - done) / s.fps).toLong() else null
-        val line = "frame ${s.frame} · %.1f fps · %s / %s · %s · %.0f kbit/s · %.2f×".format(Locale.US, s.fps,
-            DateUtils.formatElapsedTime(atMs / 1000), DateUtils.formatElapsedTime(totalMs / 1000),
-            android.text.format.Formatter.formatShortFileSize(this, s.sizeBytes), s.kbps, s.speed) +
-            (left?.let { " · ~${DateUtils.formatElapsedTime(it)} left" } ?: "")
-        presets.live = line
-        if (tab == R.id.tab_compress) status.text = line
     }
 
     // ---- tiles ----------------------------------------------------------------------------------
@@ -1520,49 +1637,50 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Clips and the pending IN, drawn over the strip at their exact frames (RecyclerView's own overlay
-     * hook). All tiles are equally wide, so any visible tile gives the x of any strip position.
+     * The clips, drawn over the strip at their exact frames (RecyclerView's own overlay hook), the one being made too. All
+     * tiles are equally wide, so any visible tile gives the x of any strip position. The picked clip has a white frame and grips.
      */
-    internal var inDrawn: Pair<Float, Float>? = null // where the pending IN was last drawn, for tests
     private inner class Marks : RecyclerView.ItemDecoration() {
-        /** Each clip in its own colour; selected ones are stronger, with a white frame. */
-        private val clipFill = android.graphics.Paint()
+        private val fill = android.graphics.Paint()
         private val frame = android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 2 * resources.displayMetrics.density; color = android.graphics.Color.WHITE }
+        private val white = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply { color = android.graphics.Color.WHITE }
+        private val groove = android.graphics.Paint().apply { color = getColor(R.color.on_ink); strokeWidth = 1.5f * resources.displayMetrics.density }
         private val minWidth = 2 * resources.displayMetrics.density
         private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
             textSize = 11 * resources.displayMetrics.scaledDensity
+            typeface = resources.getFont(R.font.geist)
             setShadowLayer(3f, 0f, 0f, android.graphics.Color.BLACK)
         }
 
         override fun onDrawOver(c: android.graphics.Canvas, rv: RecyclerView, state: RecyclerView.State) {
             val x0 = stripOrigin(rv) ?: return
-            val tilePx = tilePx
-            fun x(p: Pair<Int, Float>) = (x0 + (p.first + p.second.toDouble()) * tilePx).toFloat()
-            fun draw(a: Int, b: Int, text: String, paint: (Float, Float) -> Unit) {
-                val l = x(timeline.edge(a)); val r = maxOf(x(timeline.edge(b + 1)), l + minWidth)
-                if (r < 0 || l > rv.width) return
-                paint(l, r)
-                c.drawText(text, maxOf(l, 0f) + minWidth, label.textSize + minWidth, label)
+            val h = rv.height.toFloat()
+            fun mark(a: Int, b: Int, id: Int, alpha: Int): Pair<Float, Float>? {
+                val l = edgeX(x0, a); val r = maxOf(edgeX(x0, b + 1), l + minWidth)
+                if (r < -minWidth * 12 || l > rv.width + minWidth * 12) return null
+                fill.color = (Studio.color(id) and 0xFFFFFF) or (alpha shl 24)
+                c.drawRect(l, 0f, r, h, fill)
+                return l to r
             }
-            for (clip in session.clips) {
-                val selected = clip.id in session.selection
-                draw(clip.a, clip.b, session.pickNumber(clip.id)?.let { "${badge(it)} #${clip.id}" } ?: "#${clip.id}") { l, r ->
-                    clipFill.color = (Studio.color(clip.id) and 0xFFFFFF) or (if (selected) 0xA6000000.toInt() else 0x73000000)
-                    c.drawRect(l, 0f, r, rv.height.toFloat(), clipFill)
-                    if (selected) { val e = frame.strokeWidth / 2; c.drawRect(l + e, e, maxOf(r - e, l + e), rv.height - e, frame) }
+            fun name(l: Float, id: Int) = c.drawText("#$id", maxOf(l, 0f) + 5 * d, label.textSize + minWidth, label)
+            for (b in studio.blocks.asReversed()) if (b.id != picked) mark(b.video.first, b.video.last, b.id, 0x73)?.let { name(it.first, b.id) }
+            studio.blocks.firstOrNull { it.id == picked }?.let { b ->
+                val (l, r) = mark(b.video.first, b.video.last, b.id, 0xA6) ?: return@let
+                name(l + 6 * d, b.id)
+                val e = frame.strokeWidth / 2; c.drawRect(l + e, e, maxOf(r - e, l + e), h - e, frame)
+                val mid = (h - 15 * d) / 2 // clear of the time ruler
+                for (x in floatArrayOf(l, r)) {
+                    c.drawRoundRect(x - 5 * d, mid - 22 * d, x + 5 * d, mid + 22 * d, 5 * d, 5 * d, white)
+                    c.drawLine(x, mid - 11 * d, x, mid + 11 * d, groove)
                 }
             }
-            // The IN is a moment, in the colour its clip will get. Never wider than a normal frame: where the camera paused,
-            // one frame can stay on screen for a second, and its whole span looked like a clip of its own.
-            session.pendingIn?.let { f ->
-                val usual = (if (timeline.perFrame) tilePx else Export.frameUs(pts) / 1000.0 / timeline.stepMs * tilePx).toFloat()
-                draw(f, f, "IN") { l, r ->
-                    clipFill.color = Studio.color(session.nextId)
-                    val to = l + maxOf(minOf(r - l, usual), 1.5f * minWidth)
-                    c.drawRect(l, 0f, to, rv.height.toFloat(), clipFill)
-                    inDrawn = l to to
-                }
+            // The clip being made, from where it began to the white line, whichever way that is.
+            began?.let { a ->
+                val now = currentFrame(); val id = studio.nextId
+                mark(minOf(a, now), maxOf(a, now) - 1, id, 0x8C)
+                val x = edgeX(x0, a)
+                fill.color = Studio.color(id); c.drawRect(x, 0f, x + 3 * d, h, fill)
             }
         }
     }
@@ -1593,14 +1711,10 @@ class MainActivity : AppCompatActivity() {
 
     // ---- formatting -----------------------------------------------------------------------------
 
-    /** Android's own "MM:SS" / "H:MM:SS", plus milliseconds when [withMs]. */
-    private fun fmt(ms: Long, withMs: Boolean = true) =
-        DateUtils.formatElapsedTime(ms / 1000) + if (withMs) ".%03d".format(ms % 1000) else ""
+    /** "0:01.200": to the millisecond, as the ruler writes it. */
+    private fun fmt(ms: Long) = Ruler.label(ms, 3)
 
     private fun stamp() = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())
-
-    /** ① ② ③ … ⑳, then (21) (22) … */
-    private fun badge(n: Int) = if (n in 1..20) (0x2460 + n - 1).toChar().toString() else "($n)"
 }
 
 /** Settings key and values for the audio lane's look. */

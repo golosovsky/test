@@ -7,7 +7,6 @@ import android.os.Looper
 import android.text.format.DateUtils
 import android.text.format.Formatter
 import android.util.Log
-import android.widget.Toast
 import java.io.File
 import java.util.Locale
 import kotlin.concurrent.thread
@@ -35,7 +34,7 @@ object Work {
 
     /** Told of every change, on the main thread: the window on screen. */
     var listener: ((State) -> Unit)? = null
-    /** Whether anyone is looking: the result is then a toast, else a notification. */
+    /** Whether anyone is looking: the window then tells how it ended, else a notification. */
     var watched = false
 
     private val main = Handler(Looper.getMainLooper())
@@ -145,7 +144,6 @@ object Work {
             state = s
             main.post {
                 WorkService.finish(c, message, !watched)
-                if (watched) Toast.makeText(c, message, Toast.LENGTH_LONG).show()
                 listener?.invoke(s)
             }
         }

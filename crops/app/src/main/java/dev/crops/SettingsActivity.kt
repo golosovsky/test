@@ -5,6 +5,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.format.Formatter
+import android.util.Log
 import androidx.appcompat.app.AppCompatActivity
 import androidx.preference.Preference
 import androidx.preference.PreferenceCategory
@@ -12,7 +13,7 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlin.concurrent.thread
 
-/** Settings: Timeline (the audio lane's look), Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
+/** Settings: Timeline (the audio lane's look), the log, Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -43,12 +44,35 @@ class StorageFragment : PreferenceFragmentCompat() {
             setOnPreferenceChangeListener { _, ids -> ((ids as Set<*>).size <= Compress.MOST).also { if (!it) android.widget.Toast.makeText(requireContext(), getString(R.string.presets_most, Compress.MOST), android.widget.Toast.LENGTH_LONG).show() } }
         })
         val context = requireContext().applicationContext
+        // What a bug report needs: this run's log, on the clipboard or as a file.
+        val log = PreferenceCategory(requireContext()).apply { key = "log"; setTitle(R.string.log); isIconSpaceReserved = false }
+        preferenceScreen.addPreference(log)
+        fun add(name: String, title: Int, details: Int, what: (String) -> String) = log.addPreference(Preference(requireContext()).apply {
+            key = name; setTitle(title); setSummary(details); isIconSpaceReserved = false
+            setOnPreferenceClickListener { p ->
+                thread(name = name) { // reading it takes a moment
+                    val told = runCatching { what(Library.liveLog()) }.getOrElse { Log.e(TAG, name, it); "$it" }
+                    activity?.runOnUiThread { p.summary = told }
+                }
+                true
+            }
+        })
+        add("log_copy", R.string.log_copy, R.string.log_copy_details) { text ->
+            val cut = Library.copy(context, context.getString(R.string.log), text)
+            Log.i(TAG, "log: copied, ${text.length} characters" + if (cut > 0) ", $cut left out" else "")
+            context.getString(R.string.copied, context.getString(R.string.log), Formatter.formatShortFileSize(context, text.length.toLong()))
+        }
+        add("log_save", R.string.log_save, R.string.log_save_details) { text ->
+            val name = "crops_${java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())}.log"
+            Library.save(context, "crops/logs", name, "text/plain") { it.write(text.toByteArray()) }
+            context.getString(R.string.log_saved, name)
+        }
         thread(name = "storage") { Storage.measure(context).let { r -> activity?.runOnUiThread { if (isAdded) show(r) } } }
     }
 
     private fun show(r: Storage.Report) {
         val screen = preferenceScreen
-        (screen.preferenceCount - 1 downTo 0).map(screen::getPreference).filter { it.key != "timeline" }.forEach { screen.removePreference(it) }
+        (screen.preferenceCount - 1 downTo 0).map(screen::getPreference).filter { it.key != "timeline" && it.key != "log" }.forEach { screen.removePreference(it) }
         fun size(b: Long) = Formatter.formatShortFileSize(requireContext(), b)
         fun category(key: String, title: Int, items: List<Storage.Item>) {
             if (items.isEmpty()) return

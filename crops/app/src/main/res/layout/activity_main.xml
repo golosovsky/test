@@ -1,68 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  The one screen: the preview, the strip (what was filmed), the zoom ring, the result (what will be saved), and three
+  controls: what was made, the shutter, Save. Nothing here is a mode; the rest lies in sheets over it.
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:fitsSystemWindows="true"
+    android:background="@android:color/black"
+    android:clipChildren="false"
     android:orientation="vertical">
 
-    <!-- The one video the whole app is working on, on every tab: its name and full path; settings, and another video. -->
-    <LinearLayout
-        android:id="@+id/context_bar"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="?attr/colorSurfaceContainer"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="12dp"
-        android:paddingEnd="4dp">
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:orientation="vertical">
-
-            <TextView
-                android:id="@+id/context_name"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="middle"
-                android:singleLine="true"
-                android:text="@string/context_none"
-                android:textAppearance="?attr/textAppearanceTitleSmall" />
-
-            <TextView
-                android:id="@+id/context_path"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:ellipsize="middle"
-                android:singleLine="true"
-                android:textAppearance="?attr/textAppearanceBodySmall"
-                android:textColor="?attr/colorOnSurfaceVariant"
-                android:visibility="gone" />
-        </LinearLayout>
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/settings"
-            style="?attr/materialIconButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/settings"
-            android:text="⚙&#xFE0E;"
-            android:textSize="20sp" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/open"
-            style="?attr/materialIconButtonStyle"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/open"
-            android:text="📂"
-            android:textSize="20sp" />
-    </LinearLayout>
-
     <FrameLayout
+        android:id="@+id/preview"
         android:layout_width="match_parent"
         android:layout_height="0dp"
         android:layout_weight="1">
@@ -73,261 +24,286 @@
             android:layout_height="match_parent"
             android:background="@android:color/black"
             app:show_buffering="when_playing"
-            app:show_next_button="false"
-            app:show_previous_button="false" />
+            app:use_controller="false" />
 
-        <!-- (i): full path and everything ffprobe knows about the video on screen. -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/info"
-            style="?attr/materialIconButtonFilledTonalStyle"
+        <View
+            android:id="@+id/flash"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:alpha="0"
+            android:background="@android:color/white" />
+
+        <LinearLayout
+            android:id="@+id/project"
             android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginEnd="68dp"
+            android:background="@drawable/pill_dark"
+            android:contentDescription="@string/tab_sessions"
+            android:gravity="center_vertical"
+            android:paddingStart="16dp"
+            android:paddingEnd="14dp">
+
+            <TextView
+                android:id="@+id/project_name"
+                style="@style/Crops.Title"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="middle"
+                android:singleLine="true"
+                android:text="@string/tab_sessions"
+                android:textFontWeight="500" />
+
+            <ImageView
+                android:layout_width="12dp"
+                android:layout_height="12dp"
+                android:layout_marginStart="8dp"
+                android:importantForAccessibility="no"
+                android:src="@drawable/ic_chevron" />
+        </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/undo"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:layout_gravity="end"
+            android:layout_marginEnd="12dp"
+            android:background="@drawable/pill_dark"
+            android:contentDescription="@string/undo"
+            android:src="@drawable/ic_undo"
+            android:stateListAnimator="@animator/press"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_gravity="top|end"
-            android:layout_margin="8dp"
-            android:contentDescription="@string/info"
-            android:fontFamily="serif"
-            android:text="i"
-            android:textSize="20sp"
-            android:textStyle="bold|italic" />
+            android:layout_gravity="bottom"
+            android:gravity="center_horizontal"
+            android:orientation="vertical"
+            android:paddingHorizontal="36dp"
+            android:paddingBottom="12dp">
+
+            <LinearLayout
+                android:id="@+id/note"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:accessibilityLiveRegion="polite"
+                android:background="@drawable/pill_light"
+                android:gravity="center_vertical"
+                android:minHeight="44dp"
+                android:paddingHorizontal="18dp"
+                android:visibility="gone">
+
+                <TextView
+                    android:id="@+id/note_text"
+                    style="@style/Crops.Title"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:lineSpacingExtra="2dp"
+                    android:paddingVertical="10dp"
+                    android:textColor="@color/on_ink"
+                    android:textFontWeight="500" />
+
+                <TextView
+                    android:id="@+id/note_share"
+                    style="@style/Crops.Title"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:layout_marginStart="14dp"
+                    android:gravity="center"
+                    android:text="@string/share"
+                    android:textColor="@color/on_ink" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/play"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:background="@drawable/pill_dark"
+                android:contentDescription="@string/play"
+                android:gravity="center_vertical"
+                android:paddingStart="12dp"
+                android:paddingEnd="18dp">
+
+                <ImageView
+                    android:id="@+id/play_icon"
+                    android:layout_width="20dp"
+                    android:layout_height="20dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_play" />
+
+                <TextView
+                    android:id="@+id/time"
+                    style="@style/Crops.Mono"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp" />
+
+                <TextView
+                    android:id="@+id/time_sub"
+                    style="@style/Crops.Mono"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="10dp"
+                    android:textColor="@color/ink_muted"
+                    android:textFontWeight="400"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
     </FrameLayout>
 
-    <com.google.android.material.progressindicator.LinearProgressIndicator
-        android:id="@+id/progress"
-        style="@style/Widget.Material3Expressive.LinearProgressIndicator.Wavy"
+    <FrameLayout
+        android:id="@+id/strip_lane"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:visibility="gone" />
+        android:layout_height="96dp">
 
-    <TextView
-        android:id="@+id/status"
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/timeline"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:clipToPadding="false"
+            android:overScrollMode="never" />
+
+        <View
+            android:layout_width="3dp"
+            android:layout_height="match_parent"
+            android:layout_gravity="center_horizontal"
+            android:background="@drawable/playhead" />
+    </FrameLayout>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/zoom_wheel"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="4dp"
-        android:fontFeatureSettings="tnum"
-        android:textAppearance="?attr/textAppearanceBodySmall" />
+        android:layout_height="36dp"
+        android:layout_marginHorizontal="12dp"
+        android:layout_marginVertical="4dp"
+        android:clipToPadding="false"
+        android:contentDescription="@string/zoom"
+        android:scrollbars="none" />
 
-    <!-- Studio's two steps, only in its tab: pick clips, then arrange them. -->
-    <com.google.android.material.tabs.TabLayout
-        android:id="@+id/studio_steps"
-        android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:background="@android:color/transparent"
-        android:visibility="gone"
-        app:tabGravity="fill"
-        app:tabMode="fixed">
-
-        <com.google.android.material.tabs.TabItem
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/studio_select" />
-
-        <com.google.android.material.tabs.TabItem
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="@string/studio_edit" />
-    </com.google.android.material.tabs.TabLayout>
-
-    <!-- Below the player: the editor, or the Viewing room / Logs list in the same space (same height, no jump). -->
     <FrameLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content">
 
-        <LinearLayout
-            android:id="@+id/editor"
+        <dev.crops.ResultView
+            android:id="@+id/result"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="vertical">
+            android:contentDescription="@string/result" />
 
-        <!-- Scrub strip: drag to scratch through the video under a fixed playhead, like Samsung Gallery. -->
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="96dp">
-
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/timeline"
-                android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:clipToPadding="false"
-                android:overScrollMode="never" />
-
-            <View
-                android:layout_width="3dp"
-                android:layout_height="match_parent"
-                android:layout_gravity="center_horizontal"
-                android:background="@drawable/playhead" />
-        </FrameLayout>
-
-        <!-- Zoom: a ring to turn, right under the strip; the strip's ruler shows the scale. -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/zoom_wheel"
-            android:layout_width="match_parent"
-            android:layout_height="36dp"
-            android:layout_marginHorizontal="8dp"
-            android:layout_marginTop="4dp"
-            android:clipToPadding="false"
-            android:contentDescription="@string/zoom"
-            android:scrollbars="none" />
-
-        <HorizontalScrollView
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:scrollbars="none">
-
-            <com.google.android.material.chip.ChipGroup
-                android:id="@+id/clips"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:paddingHorizontal="8dp"
-                app:singleLine="true" />
-        </HorizontalScrollView>
-
-        <!-- Every control on one line, so the picture gets the rest: snapshot, mark, export (or Next in Studio). -->
-        <LinearLayout
-            android:id="@+id/controls"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingHorizontal="8dp"
-            android:paddingBottom="4dp">
-
-            <!-- 📷: the frame under the playhead as a lossless PNG in Download/crops/snapshots. -->
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/snapshot"
-                style="?attr/materialIconButtonOutlinedStyle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:contentDescription="@string/snapshot"
-                app:icon="@drawable/ic_snapshot"
-                app:iconSize="26dp"
-                app:iconTint="@null" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/mark"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1.2"
-                android:maxLines="1"
-                android:paddingHorizontal="8dp"
-                android:text="@string/set_in" />
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/export"
-                style="?attr/materialButtonTonalStyle"
-                android:layout_width="0dp"
-                android:layout_height="56dp"
-                android:layout_weight="1"
-                android:enabled="false"
-                android:maxLines="1"
-                android:paddingHorizontal="8dp"
-                android:text="@string/export" />
-        </LinearLayout>
-        </LinearLayout>
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/library"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingVertical="4dp"
-            android:visibility="gone" />
-
-        <!-- Studio, step 2: the timeline of the new video (its rows scroll), the zoom ring and play. -->
-        <LinearLayout
-            android:id="@+id/studio_panel"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:orientation="vertical"
-            android:visibility="gone">
-
-            <dev.crops.StudioTimeline
-                android:id="@+id/studio_timeline"
-                android:layout_width="match_parent"
-                android:layout_height="0dp"
-                android:layout_weight="1"
-                android:contentDescription="@string/studio_timeline" />
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal"
-                android:paddingHorizontal="8dp">
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/studio_play"
-                    style="?attr/materialIconButtonFilledStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:contentDescription="@string/play"
-                    app:icon="@drawable/ic_play"
-                    app:iconSize="26dp" />
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/studio_zoom"
-                    android:layout_width="0dp"
-                    android:layout_height="36dp"
-                    android:layout_marginStart="8dp"
-                    android:layout_weight="1"
-                    android:clipToPadding="false"
-                    android:contentDescription="@string/zoom"
-                    android:scrollbars="none" />
-
-                <com.google.android.material.button.MaterialButton
-                    android:id="@+id/studio_export"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:paddingHorizontal="16dp"
-                    android:text="@string/export" />
-
-                <LinearLayout
-                    android:id="@+id/studio_trim"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
-                    android:orientation="horizontal"
-                    android:visibility="gone">
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/studio_discard"
-                        style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginEnd="4dp"
-                        android:paddingHorizontal="12dp"
-                        android:text="@string/discard" />
-
-                    <com.google.android.material.button.MaterialButton
-                        android:id="@+id/studio_apply"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:paddingHorizontal="16dp"
-                        android:text="@string/apply" />
-                </LinearLayout>
-            </LinearLayout>
-        </LinearLayout>
-
-        <!-- Compress tab: the presets, then the compressed videos. -->
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/compress_list"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:paddingVertical="4dp"
+        <ImageButton
+            android:id="@+id/layers"
+            android:layout_width="48dp"
+            android:layout_height="44dp"
+            android:layout_gravity="end"
+            android:background="@drawable/layers_fade"
+            android:contentDescription="@string/layers"
+            android:paddingStart="16dp"
+            android:paddingEnd="12dp"
+            android:src="@drawable/ic_layers"
             android:visibility="gone" />
     </FrameLayout>
 
-    <com.google.android.material.bottomnavigation.BottomNavigationView
-        android:id="@+id/tabs"
-        style="@style/Widget.Material3Expressive.BottomNavigationView"
+    <FrameLayout
+        android:id="@+id/controls"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        app:itemIconSize="28dp"
-        app:itemIconTint="@null"
-        app:labelVisibilityMode="labeled"
-        app:menu="@menu/tabs" />
+        android:layout_height="112dp"
+        android:clipChildren="false">
+
+        <FrameLayout
+            android:id="@+id/made"
+            android:layout_width="62dp"
+            android:layout_height="62dp"
+            android:layout_marginStart="25dp"
+            android:layout_marginTop="17dp"
+            android:contentDescription="@string/made"
+            android:stateListAnimator="@animator/press">
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/made_thumb"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_gravity="center"
+                android:background="@drawable/tile_line"
+                android:importantForAccessibility="no"
+                app:shapeAppearanceOverlay="@style/Crops.Tile" />
+        </FrameLayout>
+
+        <ImageButton
+            android:id="@+id/bin"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:layout_marginStart="28dp"
+            android:layout_marginTop="20dp"
+            android:background="@drawable/tile_dark"
+            android:contentDescription="@string/remove_clip"
+            android:src="@drawable/ic_bin"
+            android:stateListAnimator="@animator/press"
+            android:visibility="gone" />
+
+        <dev.crops.Shutter
+            android:id="@+id/shutter"
+            android:layout_width="80dp"
+            android:layout_height="80dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="8dp" />
+
+        <ImageView
+            android:id="@+id/lock"
+            android:layout_width="44dp"
+            android:layout_height="50dp"
+            android:layout_gravity="center_horizontal"
+            android:layout_marginTop="-46dp"
+            android:background="@drawable/pill_light"
+            android:importantForAccessibility="no"
+            android:scaleType="center"
+            android:src="@drawable/ic_lock"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/hint"
+            style="@style/Crops.Small"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="94dp"
+            android:accessibilityLiveRegion="polite"
+            android:gravity="center_horizontal" />
+
+        <LinearLayout
+            android:id="@+id/save"
+            android:layout_width="108dp"
+            android:layout_height="56dp"
+            android:layout_gravity="end"
+            android:layout_marginTop="20dp"
+            android:layout_marginEnd="16dp"
+            android:background="@drawable/pill_light"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:stateListAnimator="@animator/press">
+
+            <TextView
+                android:id="@+id/save_title"
+                style="@style/Crops.Title"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center_horizontal"
+                android:singleLine="true"
+                android:text="@string/save"
+                android:textColor="@color/on_ink" />
+
+            <TextView
+                android:id="@+id/save_sub"
+                style="@style/Crops.Small"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:gravity="center_horizontal"
+                android:singleLine="true"
+                android:textColor="@color/on_ink_muted" />
+        </LinearLayout>
+    </FrameLayout>
 </LinearLayout>

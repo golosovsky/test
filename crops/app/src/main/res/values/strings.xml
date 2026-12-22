@@ -1,18 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Crops</string>
-    <string name="open">Open</string>
-    <string name="zoom">Zoom wheel: turn for finer or coarser steps</string>
+    <string name="open">Open Video…</string>
+    <string name="zoom">Zoom ring: turn for finer or coarser steps</string>
     <string name="zoom_level">Zoom: 1 tile = %1$s</string>
-    <string name="set_in">Set IN</string>
-    <string name="set_out">Set OUT (IN f%1$d)</string>
-    <string name="clip_chip">%1$s#%2$d  %3$s – %4$s · %5$d f</string>
-    <string name="export">Export</string>
-    <string name="export_n">Export %1$d joined</string>
-    <string name="probing">Reading video…</string>
-    <string name="failed_probe">Could not read this video. Details in the Logs tab.</string>
-    <string name="hint_open">Open a video to start.</string>
-    <string name="position">f%1$d / %2$d · %3$s · 1 tile = %4$s</string>
+    <string name="failed_probe">Could not read this video. The log is in Settings.</string>
     <string name="exporting">Exporting %1$s…</string>
     <string name="saved">Saved %1$s (%2$s, %3$.1f s)</string>
     <string name="original">Original</string>
@@ -20,66 +12,28 @@
     <string name="presets">Presets when saving (at most 4)</string>
     <string name="presets_none">Only the original</string>
     <string name="presets_most">At most %1$d: switch one off first.</string>
-    <string name="failed">Export failed. Try again in Projects; details in Logs.</string>
-    <string name="tab_crops">Crops</string>
-    <string name="tab_studio">Studio</string>
-    <string name="studio_select">1 · Select</string>
-    <string name="studio_edit">2 · Edit</string>
-    <string name="next">Next</string>
-    <string name="next_n">Next: %1$d clips</string>
-    <string name="studio_empty">Mark at least one clip first: Set IN, then Set OUT.</string>
-    <string name="studio_position">%1$s / %2$s · %3$s</string>
-    <string name="studio_black">black</string>
-    <string name="studio_mixing">mixing sound…</string>
-    <string name="studio_no_sound">Sound mix failed: playing silently. Details in the Logs tab.</string>
-    <string name="studio_source">f%1$d of the original · %2$s</string>
-    <string name="discard">Discard</string>
-    <string name="apply">Apply</string>
-    <string name="studio_timeline">Studio timeline: drag sideways to scrub, up or down for more clips; long-press a clip to move it, double-tap to trim it</string>
+    <string name="failed">Export failed. Try again in Projects.</string>
+    <string name="studio_no_sound">The sound could not be mixed: playing silently.</string>
     <string name="play">Play</string>
     <string name="pause">Pause</string>
-    <string name="tab_compress">Compress</string>
     <string name="compress">Compress</string>
-    <string name="cancel">Cancel</string>
-    <string name="compress_hint">Pick a preset to shrink %1$s (%2$s). The original is never touched.</string>
-    <string name="compress_no_video">Open a video in Crops first.</string>
     <string name="compressing">%1$s: %2$s…</string>
     <string name="compressed">Saved %1$s: %2$s → %3$s (%4$d%%) in %5$s</string>
-    <string name="compress_failed">Compression failed. Try again in Projects; details in Logs.</string>
+    <string name="compress_failed">Compression failed. Try again in Projects.</string>
     <string name="cancelled">Cancelled.</string>
-    <string name="compress_failed_export_saved">Compression failed; the export is saved. Try again in Projects; details in Logs.</string>
-    <string name="compressed_videos">Compressed videos · Download/crops/compressed</string>
-    <string name="no_compressed">None yet</string>
-    <string name="no_compressed_details">Pick a preset above. Each result is a new file; tap one to work on it.</string>
-    <string name="recommended">recommended</string>
-    <string name="more">▸ %1$d pros, %2$d cons, FFmpeg flags</string>
-    <string name="less">▾ Pros, cons and FFmpeg flags</string>
-    <string name="tab_artifacts">Artifacts</string>
-    <string name="tab_logs">Logs</string>
-    <string name="crops_section">Crops (%d) · Download/crops</string>
-    <string name="studio_section">Studio (%d) · Download/crops/studio</string>
+    <string name="compress_failed_export_saved">Your export is saved. Only the smaller copy is missing: try again in Projects.</string>
+    <string name="crops_section">Exports (%d) · Download/crops</string>
+    <string name="studio_section">Placed by hand (%d) · Download/crops/studio</string>
     <string name="compressed_section">Compressed (%d) · Download/crops/compressed</string>
-    <string name="snapshots_section">Snapshots (%d) · Download/crops/snapshots</string>
-    <string name="no_exports">No crops yet</string>
-    <string name="no_exports_details">In Crops: mark IN and OUT, select clips, then Export.</string>
-    <string name="no_compressed_artifacts">In Compress: pick a preset. Each result is a new file.</string>
-    <string name="no_snapshots">No snapshots yet</string>
-    <string name="no_snapshots_details">In Crops: tap 📷 to save the frame under the playhead as a lossless PNG.</string>
-    <string name="artifacts_hint">Everything Crops made. Tap a video to work on it</string>
-    <string name="opened_artifact">Now working on %1$s</string>
+    <string name="snapshots_section">Photos (%d) · Download/crops/snapshots</string>
     <string name="work_channel">Exports and compression</string>
     <string name="busy">Wait for the current export or compression to finish</string>
-    <string name="snapshot">Snapshot: save this frame as a lossless PNG</string>
-    <string name="snapshot_saved">Snapshot saved: %1$s</string>
-    <string name="snapshot_from_original">Snapshot saved from the original: %1$s</string>
-    <string name="snapshot_failed">Snapshot failed. Details in the Logs tab.</string>
-    <string name="context_none">No video open</string>
-    <string name="context_label">Working on</string>
+    <string name="snapshot_saved">Photo saved</string>
+    <string name="snapshot_from_original">Photo saved from the original</string>
+    <string name="snapshot_failed">The photo could not be saved.</string>
     <string name="tab_sessions">Projects</string>
-    <string name="sessions_hint">Every video you open is kept. Tap to go on, hold to remove</string>
     <string name="no_sessions">No projects yet</string>
     <string name="no_sessions_details">Open a video and it is kept here by itself, with everything you do to it.</string>
-    <string name="session_timeline">Studio timeline</string>
     <string name="session_find_video">Crops can\'t open %1$s any more. Pick it to go on.</string>
     <string name="session_other_video">This is not the same video as %1$s, so that project was left as it is.</string>
     <string name="session_uncut">Nothing cut</string>
@@ -102,11 +56,6 @@
         <item quantity="one">%d clip</item>
         <item quantity="other">%d clips</item>
     </plurals>
-    <string name="live_log">This session (live)</string>
-    <string name="live_log_details">Everything Crops and FFmpeg logged since launch · tap to copy</string>
-    <string name="save_log">Save this session as a file</string>
-    <string name="save_log_details">New file in Download/crops/logs</string>
-    <string name="logs_hint">Tap a log to copy it, then paste it anywhere</string>
     <string name="copied">Copied %1$s (%2$s)</string>
     <string name="log_saved">Saved Download/crops/logs/%1$s</string>
     <string name="settings">Settings</string>
@@ -124,7 +73,6 @@
         <item>bars</item>
         <item>line</item>
     </string-array>
-    <string name="info">File info</string>
     <string name="path">Path</string>
     <string name="file_size">Size</string>
     <string name="copy">Copy</string>
@@ -133,7 +81,6 @@
     <string name="version">Crops %1$s</string>
     <string name="whats_new">What\'s new: the changelog</string>
     <string name="back">Back</string>
-    <string name="storage">Storage</string>
     <string name="storage_phone">Phone storage</string>
     <string name="storage_app">Crops (as in Android Settings › Apps)</string>
     <string name="storage_folders">Private folders</string>
@@ -144,4 +91,32 @@
         <item quantity="one">%d file</item>
         <item quantity="other">%d files</item>
     </plurals>
+    <!-- The one screen -->
+    <string name="save">Save</string>
+    <string name="save_one">Save #%1$d</string>
+    <string name="saving">Saving</string>
+    <string name="tap_to_cancel">Tap to cancel</string>
+    <string name="seconds">%1$.1f s</string>
+    <string name="clips_seconds">%1$d clips · %2$.1f s</string>
+    <string name="of">of %1$s</string>
+    <string name="shutter">Shutter: tap for a photo, hold for a clip</string>
+    <string name="shutter_end">End the clip here</string>
+    <string name="hint_start">Tap for a photo · hold for a clip</string>
+    <string name="hint_held">Release to cut</string>
+    <string name="hint_locked">Scrub to the end, then tap</string>
+    <string name="too_short">Too short for a clip</string>
+    <string name="whole_video">Whole video</string>
+    <string name="result">The result: drag to scrub, tap a clip to pick it, hold one to move it</string>
+    <string name="layers">Layers</string>
+    <string name="remove_clip">Remove this clip</string>
+    <string name="share">Share</string>
+    <string name="made">Made in Crops</string>
+    <string name="nothing_made">Nothing yet</string>
+    <string name="nothing_made_details">Tap the shutter for a photo, or hold it for a clip.</string>
+    <string name="pick_presets">Pick presets in Settings</string>
+    <string name="log">Log</string>
+    <string name="log_copy">Copy the log</string>
+    <string name="log_copy_details">Everything Crops and FFmpeg logged since launch</string>
+    <string name="log_save">Save the log as a file</string>
+    <string name="log_save_details">New file in Download/crops/logs</string>
 </resources>

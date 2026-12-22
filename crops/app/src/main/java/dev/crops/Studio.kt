@@ -5,12 +5,18 @@ import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** Frames [a]..[b] of the source, both included. [id] is its number and its colour. */
+data class Clip(val id: Int, val a: Int, val b: Int) {
+    val frames get() = a..b
+}
+
 /**
- * Android-free model of the Studio timeline: a new video made of crops of one source video. Each crop is a [Block], a
- * video bar and an audio bar in one row; [blocks] lists the rows, top first. Where videos overlap the top row is seen;
- * audio is always mixed. Times are µs. [pts] are the source's frame times ([Export.Probe.pts]).
+ * Android-free model of the result: a new video made of clips of one source video. Each clip is a [Block], picture and
+ * sound together; [blocks] lists the rows, top first. Clips stand back to back in that order until one is placed by hand
+ * ([edited]). Where pictures overlap the top row is seen; sound is always mixed. Every change can be undone. Times are µs.
+ * [pts] are the source's frame times ([Export.Probe.pts]).
  */
-class Studio(val pts: LongArray, clips: List<Session.Clip>) {
+class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
 
     /**
      * Source frames [video] and source audio [audioFrom]..<[audioTo], placed so that the source's time 0 falls on
@@ -27,14 +33,24 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         private set
     private var runCache: List<Run>? = null
 
-    /** Whether anything was moved, trimmed or switched since the clips were laid out. */
+    /** Whether a clip was placed by hand: then each keeps its place, else they follow each other without gaps. */
     var edited = false
+        private set
+    /** The next clip's number. */
+    var nextId = (clips.maxOfOrNull { it.id } ?: 0) + 1
         private set
 
     init { blocks = layOut(clips, 0) }
 
+    /** The result as it was saved. Clips the rows don't hold (0.17.0 let you pick) join at the end, so that none is lost. */
+    constructor(pts: LongArray, rows: List<Block>, edited: Boolean, clips: List<Clip> = emptyList(), nextId: Int = 1) : this(pts) {
+        blocks = rows; this.edited = edited; settle()
+        blocks = blocks + layOut(clips.filter { c -> rows.none { it.id == c.id } }, length)
+        this.nextId = maxOf(nextId, (blocks.maxOfOrNull { it.id } ?: 0) + 1)
+    }
+
     /** [clips] back to back from [at], in the order given. */
-    private fun layOut(clips: List<Session.Clip>, at: Long): List<Block> {
+    private fun layOut(clips: List<Clip>, at: Long): List<Block> {
         var t = at
         return clips.map { c ->
             val from = pts[c.a]; val to = endOf(c.b)
@@ -42,25 +58,39 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         }
     }
 
-    /** The picked clips changed: edited blocks stay as they are, dropped clips go, new ones join at the end. */
-    fun sync(clips: List<Session.Clip>) {
-        blocks = blocks.filter { b -> clips.any { it.id == b.id } }
-        blocks = blocks + layOut(clips.filter { c -> blocks.none { it.id == c.id } }, length)
+    /** Close the gaps, unless clips were placed by hand. */
+    private fun lay() {
         runCache = null
+        if (edited) return
+        var t = 0L
+        blocks = blocks.map { b -> b.copy(offset = b.offset + t - start(b)).also { t += end(b) - start(b) } }
     }
 
-    /** The timeline as it is now, untouched by later edits. */
-    fun snapshot() = Studio(pts, emptyList()).also { it.blocks = blocks }
+    val clips get() = blocks.map { Clip(it.id, it.video.first, it.video.last) }
+    /** Picture and sound start and end together, as every clip does since 0.18.0; older ones could be trimmed apart. */
+    fun whole(b: Block) = videoFrom(b) == audioFrom(b) && videoTo(b) == audioTo(b)
+    /** Nothing but clips joined in this order. */
+    val plain get() = !edited && blocks.all { it.seen && it.heard && whole(it) }
 
-    /** A timeline as it was saved: its rows, and whether they were edited by hand. */
-    constructor(pts: LongArray, rows: List<Block>, edited: Boolean) : this(pts, emptyList()) { blocks = rows; this.edited = edited; settle() }
+    // ---- undo ---------------------------------------------------------------------------------------
 
-    /** Go back to earlier [blocks] (Discard). */
-    fun restore(to: List<Block>) { blocks = to; runCache = null }
+    private data class Was(val blocks: List<Block>, val edited: Boolean, val nextId: Int)
+    private val past = ArrayDeque<Was>()
+    private fun now() = Was(blocks, edited, nextId)
+    val canUndo get() = past.isNotEmpty()
+
+    /** What comes next can be undone to here. A drag says so once, when it begins, and [forget]s it if nothing came of it. */
+    fun remember() { past.addLast(now()); if (past.size > UNDOS) past.removeFirst() }
+    fun forget() { if (past.lastOrNull() == now()) past.removeLast() }
+
+    fun undo(): Boolean {
+        val was = past.removeLastOrNull() ?: return false
+        blocks = was.blocks; edited = was.edited; nextId = was.nextId; runCache = null
+        return true
+    }
 
     /** When source frame [f] stops showing: at the next frame, or one frame time after the last. */
     private fun endOf(f: Int) = if (f + 1 < pts.size) pts[f + 1] else pts.last() + Export.frameUs(pts)
-    private val sourceEnd get() = endOf(pts.lastIndex)
 
     fun videoFrom(b: Block) = b.offset + pts[b.video.first]
     fun videoTo(b: Block) = b.offset + endOf(b.video.last)
@@ -73,12 +103,48 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
 
     fun block(id: Int) = blocks.first { it.id == id }
 
-    private fun replace(b: Block) { blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null; edited = true }
+    private fun replace(b: Block) { blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null }
 
     // ---- edits --------------------------------------------------------------------------------------
 
-    /** Move a block along the timeline by [by]; it stops when its first edge (picture or sound) reaches 0. */
-    fun move(id: Int, by: Long) { val b = block(id); replace(b.copy(offset = b.offset + maxOf(by, -start(b)))) }
+    /** A new clip of frames [a] and [b] and all between, at the end; on top, once clips were placed by hand. Returns its number. */
+    fun add(a: Int, b: Int): Int {
+        remember()
+        val id = nextId++
+        val new = layOut(listOf(Clip(id, minOf(a, b), maxOf(a, b))), length)
+        blocks = if (edited) new + blocks else blocks + new
+        runCache = null
+        return id
+    }
+
+    fun remove(id: Int) {
+        remember()
+        blocks = blocks - block(id)
+        if (blocks.size < 2) edited = false
+        lay()
+    }
+
+    /** Put a clip at place [to] among those following each other. */
+    fun reorder(id: Int, to: Int) {
+        val b = block(id)
+        blocks = (blocks - b).toMutableList().apply { add(to.coerceIn(0, size), b) }
+        lay()
+    }
+
+    /**
+     * Trim a clip, picture and sound as one: its first ([left]) or last frame becomes [to], stopping at its other end and the
+     * source's. What was placed by hand keeps its place; it may reach before 0 until [settle].
+     */
+    fun trim(id: Int, left: Boolean, to: Int) {
+        val b = block(id)
+        val video = if (left) to.coerceIn(0, b.video.last)..b.video.last else b.video.first..to.coerceIn(b.video.first, pts.lastIndex)
+        val from = if (left) pts[video.first] else b.audioFrom; val until = if (left) b.audioTo else endOf(video.last)
+        replace(if (from < until) b.copy(video = video, audioFrom = from, audioTo = until) else b.copy(video = video, audioFrom = pts[video.first], audioTo = endOf(video.last)))
+        lay()
+    }
+
+    /** Move a block along the timeline by [by]; it stops when its first edge reaches 0. */
+    fun move(id: Int, by: Long) { val b = block(id); replace(b.copy(offset = b.offset + maxOf(by, -start(b)))); edited = true }
 
     /**
      * Put a block at [offset], pulled to the nearest edge of another clip, the start, or [line] (the white line) if one of
@@ -98,64 +164,16 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     private fun targets(id: Int, line: Long) =
         listOf(0L, line) + blocks.filter { it.id != id }.flatMap { listOf(videoFrom(it), videoTo(it), audioFrom(it), audioTo(it)) }.distinct()
 
-    /** One end of a block's picture or sound, as trimming drags it. */
-    enum class Edge(val video: Boolean, val left: Boolean) { VIDEO_IN(true, true), VIDEO_OUT(true, false), AUDIO_IN(false, true), AUDIO_OUT(false, false) }
-
-    fun edge(b: Block, e: Edge) = when (e) { Edge.VIDEO_IN -> videoFrom(b); Edge.VIDEO_OUT -> videoTo(b); Edge.AUDIO_IN -> audioFrom(b); Edge.AUDIO_OUT -> audioTo(b) }
-
-    /** Trim: drag [e] to timeline time [to], catching like [place] and also on the block's other bar. A picture's edge lands on the nearest frame. */
-    fun trim(id: Int, e: Edge, to: Long, line: Long, within: Long): Long? {
-        val b = block(id)
-        val catch = (targets(id, line) + if (e.video) listOf(audioFrom(b), audioTo(b)) else listOf(videoFrom(b), videoTo(b))).minBy { Math.abs(it - to) }
-        val at = (if (Math.abs(catch - to) <= within) catch else to) - b.offset
-        when (e) {
-            Edge.VIDEO_IN -> trimVideo(id, nearest(at) { pts[it] }, b.video.last)
-            Edge.VIDEO_OUT -> trimVideo(id, b.video.first, nearest(at) { endOf(it) })
-            Edge.AUDIO_IN -> trimAudio(id, at, b.audioTo)
-            Edge.AUDIO_OUT -> trimAudio(id, b.audioFrom, at)
-        }
-        return catch.takeIf { Math.abs(edge(block(id), e) - it) <= Export.frameUs(pts) / 2 && Math.abs(catch - to) <= within }
-    }
-
-    /** The frame whose [time] is closest to source time [at]. */
-    private inline fun nearest(at: Long, time: (Int) -> Long): Int {
-        val f = (Export.countBelow(pts, at + 1) - 1).coerceIn(0, pts.lastIndex)
-        return (maxOf(0, f - 1)..minOf(pts.lastIndex, f + 1)).minBy { Math.abs(time(it) - at) }
-    }
-
-    /** Whether [e] is as far out as the source goes. */
-    fun atWall(b: Block, e: Edge) = when (e) {
-        Edge.VIDEO_IN -> b.video.first == 0; Edge.VIDEO_OUT -> b.video.last == pts.lastIndex
-        Edge.AUDIO_IN -> b.audioFrom == 0L; Edge.AUDIO_OUT -> b.audioTo == sourceEnd
-    }
-
     /** Show or hide a block's picture; what lies under it shows instead. */
-    fun toggleVideo(id: Int) = block(id).let { replace(it.copy(seen = !it.seen)) }
+    fun toggleVideo(id: Int) = block(id).let { remember(); replace(it.copy(seen = !it.seen)) }
     /** Mute or unmute a block's sound. */
-    fun toggleAudio(id: Int) = block(id).let { replace(it.copy(heard = !it.heard)) }
+    fun toggleAudio(id: Int) = block(id).let { remember(); replace(it.copy(heard = !it.heard)) }
 
     /** Drag a block up or down to [row]; higher rows cover lower ones. */
     fun toRow(id: Int, row: Int) {
         val b = block(id)
         blocks = (blocks - b).toMutableList().apply { add(row.coerceIn(0, size), b) }
         runCache = null; edited = true
-    }
-
-    /**
-     * Show source frames [first]..[last] instead: walls at the source's ends, always at least one frame. The picture may
-     * reach before time 0 until [settle].
-     */
-    fun trimVideo(id: Int, first: Int, last: Int) {
-        val b = block(id)
-        val f = first.coerceIn(0, pts.lastIndex); val l = last.coerceIn(0, pts.lastIndex)
-        replace(b.copy(video = if (f != b.video.first) minOf(f, l)..l else f..maxOf(f, l))) // the edge that moved stops at the other
-    }
-
-    /** Play source audio [from]..<[to] instead, with the same walls; never shorter than a frame. */
-    fun trimAudio(id: Int, from: Long, to: Long) {
-        val b = block(id); val least = Export.frameUs(pts)
-        val f = from.coerceIn(0, sourceEnd - least); val t = to.coerceIn(least, sourceEnd)
-        replace(if (f != b.audioFrom) b.copy(audioFrom = minOf(f, t - least), audioTo = t) else b.copy(audioTo = maxOf(t, f + least)))
     }
 
     /** After a trim: if anything now starts before 0, everything shifts right to make room. Returns by how much. */
@@ -284,6 +302,7 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         const val TICKS = 90_000 // the exported picture's clock, per second: the camera's own
         const val SLIVER_US = 1000L
         const val BATCH = 4
+        private const val UNDOS = 50
 
         private fun tick(us: Long) = Math.round(us * TICKS / 1e6)
 

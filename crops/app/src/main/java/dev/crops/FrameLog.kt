@@ -11,7 +11,7 @@ import androidx.metrics.performance.PerformanceMetricsState
 
 /**
  * Responsiveness on the phone, in the log: AndroidX JankStats (Android's FrameMetrics underneath) times
- * every frame and tags it with what was going on (tab, scrub, wheel, playback, export). [flush] writes
+ * every frame and tags it with what was going on (the strip or the result, scrub, wheel, playback, export). [flush] writes
  * one line per activity: frames, janky frames (JankStats' default: over 2x the refresh interval),
  * median, 95th percentile and worst UI-thread frame time. Plus process start to first frame drawn.
  */
@@ -32,8 +32,8 @@ class FrameLog(activity: Activity) {
     fun clear(key: String) = holder.state?.removeState(key)
 
     private fun add(f: FrameData) = synchronized(this) {
-        val k = f.states.filter { it.key != "tab" }.joinToString(" + ") { "${it.key}=${it.value}" }
-            .ifEmpty { f.states.firstOrNull { it.key == "tab" }?.let { "tab=${it.value}" } ?: "idle" }
+        val k = f.states.filter { it.key != "on" }.joinToString(" + ") { "${it.key}=${it.value}" }
+            .ifEmpty { f.states.firstOrNull { it.key == "on" }?.let { "on=${it.value}" } ?: "idle" }
         frames.getOrPut(k) { mutableListOf() } += f.frameDurationUiNanos
         if (f.isJank) janky[k] = (janky[k] ?: 0) + 1
     }
