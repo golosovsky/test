@@ -80,7 +80,8 @@ The last row is why the export runs in batches of 4 shots (0.55 GB), joined by s
 B-frames and a 90 kHz clock, and the join list gives each one's exact length, so they meet on the exact tick: in seven test edits (5 to 20 clips,
 overlaps, gaps, hidden clips, random edits) every frame was the right one, at most 5 µs from its place, and the sound was in sync with the preview's mix.
 
-Still open: the Crops tab's "Export N joined" opens one input per clip in a single run, so joining about 20 clips there takes 1.4 GB. It could use the batches too.
+Since 0.17.0 joining clips in the Crops tab goes through the same batches. Against its old single run (best of two, 4 cores): 1 clip 1.95 s instead of 2.14 s, 8 clips 13.1 s instead of 14.7 s, 20 clips 33.9 s instead of 34.5 s and 552 MB
+instead of 941 MB. Files are 15 to 20% bigger, because there are no B-frames; the phone's encoder made none before either. The limiter is only in the graph when sounds overlap.
 
 **AAC:** FFmpeg 9.1's encoder in its default `cbr` mode hangs on some sounds at 384 kbps, so exports ask for `abr` (`Export.AUDIO_ENCODER`).
 

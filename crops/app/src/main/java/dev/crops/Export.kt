@@ -117,15 +117,6 @@ object Export {
         return start to (endExclusive - pts[a])
     }
 
-    /**
-     * One FFmpeg run for any number of clips: each clip is its own trimmed input of the same file, the
-     * concat filter joins them in pick order, and a single encoder writes the result. A/V sync is exact
-     * at every join (no intermediate parts).
-     *
-     * YouTube recommended upload settings (SDR 1080p): H.264 High, AAC-LC 48 kHz stereo 384 kbps,
-     * moov atom first, 8 Mbps up to 30 fps / 12 Mbps above, never upscaled.
-     * hardware = MediaCodec decode + encode; otherwise software decode + libx264 (fallback).
-     */
     /** FFmpeg runs, in order, and the finished file they leave in the scratch folder. */
     class Job(val commands: List<List<String>>, val result: String,
               /** Progress already made (ms of finished video) when each command starts. */
@@ -133,58 +124,15 @@ object Export {
               /** Small text files the commands read, by path. */
               val texts: Map<String, String> = emptyMap())
 
-    /**
-     * The export as FFmpeg runs. Every output is inside [scratchDir] (the app's private cache): FFmpeg
-     * never writes to shared storage. The finished file is then copied out by [Publish] as a new file.
-     * Camera files carry a rotation flag (portrait = -90°) that the concat filter drops, so a rotated
-     * source is encoded and then stream-copied (no re-encode) with the flag restored by -display_rotation.
-     * [input] gives a fresh read-only URL of the source for each FFmpeg input (see Engine.input).
-     */
-    fun exportJob(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList()): Job {
-        val encoded = "$scratchDir/encoded.mp4"
-        if (probe.rotation == 0) return Job(listOf(encodeArgs(input, probe, clips, hardware, encoded, meta = meta)), encoded)
-        val final = "$scratchDir/final.mp4"
-        return Job(listOf(
-            encodeArgs(input, probe, clips, hardware, encoded, faststart = false, meta = meta),
-            listOf("-y", "-hide_banner", "-benchmark", "-v", "info", "-display_rotation:v:0", "${probe.rotation}", "-i", encoded,
-                "-map", "0", "-c", "copy") + meta + listOf("-movflags", "+faststart", final),
-        ), final)
-    }
-
     /** Fit inside 1920x1080 (or 1080x1920 as coded), never upscale, even sizes: YouTube's 1080p frame. */
     const val FIT_1080 = "scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
         ":force_original_aspect_ratio=decrease:force_divisible_by=2"
 
-    fun encodeArgs(input: () -> String, probe: Probe, clips: List<IntRange>, hardware: Boolean, out: String, faststart: Boolean = true,
-                   meta: List<String> = emptyList()): List<String> {
-        val pts = probe.pts; val hwDecoder = probe.hwDecoder; val hasAudio = probe.hasAudio
-        val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info") // -benchmark: FFmpeg reports its CPU/real time and peak memory
-        for (c in clips) {
-            val (start, duration) = window(pts, c.first, c.last)
-            if (hardware) args += listOf("-c:v", hwDecoder, "-ndk_codec", "1")
-            // Camera files are landscape-coded with a rotation flag. Don't rotate pixels: no per-frame
-            // transpose, and for 1080p sources the scale is a no-op, so MediaCodec decode feeds MediaCodec
-            // encode directly. The flag is put back on the output (see exportCommands).
-            args += listOf("-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", input())
-        }
-        val a = if (hasAudio) 1 else 0
-        val graph = clips.indices.joinToString("") { i -> "[$i:v:0]" + if (hasAudio) "[$i:a:0]" else "" } +
-            "concat=n=${clips.size}:v=1:a=$a[cv]" + (if (hasAudio) "[ca]" else "") + ";" +
-            "[cv]$FIT_1080," +
-            (if (hardware) "format=nv12" else "format=yuv420p") + "[v]"
-        args += listOf("-filter_complex", graph, "-map", "[v]")
-        if (hasAudio) args += listOf("-map", "[ca]")
-        args += listOf("-fps_mode", "passthrough")
-        args += videoEncoder(probe, hardware)
-        if (hasAudio) args += AUDIO_ENCODER
-        args += meta
-        if (faststart) args += listOf("-movflags", "+faststart")
-        args += out
-        return args
-    }
-
-    /** YouTube's recommended bitrates, on the phone's encoder or libx264. [bFrames]: only libx264 makes them. */
-    fun videoEncoder(probe: Probe, hardware: Boolean, bFrames: Int = 2): List<String> {
+    /**
+     * YouTube's recommended upload settings for SDR 1080p: H.264 High at 8 Mbit/s (12 above 30 fps), never upscaled; on the phone's
+     * encoder, or libx264. No B-frames, so that [Studio.exportJob]'s batches join on the exact tick.
+     */
+    fun videoEncoder(probe: Probe, hardware: Boolean): List<String> {
         val fps = probe.fps; val high = fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
         val bitrate = when {
             shortSide >= 1080 -> if (high) 12_000_000 else 8_000_000
@@ -197,7 +145,7 @@ object Export {
             "-bitrate_mode", "vbr", "-b:v", "$bitrate", "-g", "$gop",
         ) else listOf(
             "-c:v", "libx264", "-preset", "veryfast", "-profile:v", "high", "-crf", "20",
-            "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "$bFrames",
+            "-maxrate", "$bitrate", "-bufsize", "${bitrate * 2}", "-g", "${(gop + 1) / 2}", "-bf", "0",
         )
     }
 

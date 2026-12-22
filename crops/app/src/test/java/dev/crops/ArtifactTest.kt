@@ -30,7 +30,8 @@ class ArtifactTest {
     private fun export(clips: List<IntRange>, name: String): File {
         val scratch = File(dir, "scratch-$name").apply { deleteRecursively(); mkdirs() }
         val meta = Export.metadataArgs(Taken.ofExport(probe, clips), Origin.of(Origin.EXPORT, "file://${DesktopEngine.video}", DesktopEngine.video, probe, clips))
-        val job = Export.exportJob({ engine.once(DesktopEngine.video) }, probe, clips, hardware = false, scratchDir = scratch.path, meta = meta)
+        val job = ExportTest.studio(probe, clips).exportJob({ engine.once(DesktopEngine.video) }, probe, hardware = false, scratchDir = scratch.path, meta = meta)
+        job.texts.forEach { (path, text) -> File(path).writeText(text) }
         job.commands.forEach { assertTrue(engine.ffmpeg(it) {}) }
         return File(dir, "$name.mp4").also { File(job.result).copyTo(it, overwrite = true) }
     }

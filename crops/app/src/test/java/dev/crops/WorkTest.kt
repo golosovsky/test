@@ -172,7 +172,7 @@ class WorkTest {
             Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
             fun projects() { a.findViewById<android.view.View>(R.id.tab_crops).performClick(); a.findViewById<android.view.View>(R.id.tab_sessions).performClick(); idle(); Sessions.io.submit {}.get(); idle() }
             projects(); engine.runs.clear()
-            assertEquals("↻ Try again: compress, H.264 quick", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details.startsWith("Cut short"))
+            assertEquals("↻ Try again: compress, Plays anywhere", a.rows.rows[1].title); assertTrue(a.rows.rows[1].details.startsWith("Cut short"))
             a.rows.rows[1].onClick!!(); waitUntil { WorkService.title == null }
             assertEquals(listOf(COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
 

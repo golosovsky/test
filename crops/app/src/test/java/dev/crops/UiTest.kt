@@ -194,7 +194,7 @@ class UiTest {
 
             // The Logcat story a shared log would tell.
             val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-            listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "export: trying MediaCodec", "export: trying libx264", "export saved")
+            listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "work: trying MediaCodec", "work: trying software", "work: export SAVED")
                 .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
             // (i): full path and ffprobe's details of the source video.
@@ -233,7 +233,7 @@ class UiTest {
             settle(); shot(a, "08_artifacts")
             a.findViewById<View>(R.id.tab_crops).performClick(); idle()
 
-            // Compress: presets for the open video; start x265, watch FFmpeg's own progress, cancel; then H.264 quick to the end.
+            // Compress: presets for the open video; start x265, watch FFmpeg's own progress, cancel; then x264 to the end.
             a.findViewById<View>(R.id.tab_compress).performClick(); idle()
             assertEquals(View.VISIBLE, a.compressList.visibility)
             fun card(id: String): CompressList.Card {
@@ -307,7 +307,7 @@ class UiTest {
             turnWheel(a, -2); turnWheel(a, +6) // zoom out and in on the artifact too
             assertTrue(a.timeline.perFrame)
             settle(a); assertAllTilesExact(a); shot(a, "08g_working_on_export")
-            listOf("compress hevc (HEVC balanced)", "compress: trying MediaCodec decoding", "compress: cancel requested", "compress hevc CANCELLED", "compress h264q saved")
+            listOf("compress hevc (Small)", "work: trying MediaCodec", "work: cancelled", "work: compress CANCELLED", "work: compress SAVED")
                 .forEach { assertTrue("log has '$it'", clog.contains(it)) }
 
             // Logs: copy the live log, save it as a file, copy the file.
@@ -323,7 +323,7 @@ class UiTest {
             assertTrue("saved log shows its size: ${rows.rows[2].details}", !rows.rows[2].details.startsWith("0 B"))
             clipboard.setPrimaryClip(android.content.ClipData.newPlainText("", ""))
             a.library.findViewHolderForAdapterPosition(2)!!.itemView.performClick()
-            waitUntil { clip().contains("export saved") }
+            waitUntil { clip().contains("work: export SAVED") }
             settle(); shot(a, "09_logs")
 
             // Back to Crops: still the export, at the frame where we left it.
@@ -357,7 +357,7 @@ class UiTest {
                 assertEquals(LANE_EVENTS, p.value); assertEquals("Events (above the background)", p.summary.toString())
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.16.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
+            assertEquals("Crops 0.17.0", f.findPreference<androidx.preference.Preference>("version")!!.title.toString())
             assertTrue(f.findPreference<androidx.preference.Preference>("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
         }
     }

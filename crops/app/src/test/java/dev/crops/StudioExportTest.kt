@@ -129,6 +129,8 @@ class StudioExportTest {
         job.commands.forEach { println(it.joinToString(" ")) }
         assertEquals(3, job.commands.size); assertEquals("5 pictures and 5 sounds", 10, n)
         assertEquals(4, job.commands[0].count { it == "hevc_mediacodec" })
+        for (c in job.commands.dropLast(1)) listOf("-profile:v high", "-bitrate_mode vbr", "-b:v 8000000", "-g 30", "format=nv12", "-ndk_codec 1 -noautorotate -ss ").forEach { assertTrue(it, it in c.joinToString(" ")) }
+        job.commands.last().joinToString(" ").let { join -> listOf("-display_rotation:v:0 -90", "-c:v copy", "-c:a aac -b:a 384k -ar 48000 -ac 2").forEach { assertTrue(it, it in join) } }
         assertTrue(job.commands.dropLast(1).all { "h264_mediacodec" in it && it.last().startsWith("/cache/export/part") })
         assertEquals(listOf(0L, s.start(s.blocks[4]) / 1000, s.length / 1000), job.startsMs)
         assertEquals("/cache/export/final.mp4", job.commands.last().last())

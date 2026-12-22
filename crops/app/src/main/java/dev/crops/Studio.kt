@@ -209,10 +209,12 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     private fun soundGraph(first: Int): String {
         val heard = heard
         require(heard.isNotEmpty()) { "everything is muted: nothing to mix" }
+        // One sound at a time can't clip: it stays exactly as the camera recorded it.
+        val overlaps = heard.sortedBy(::audioFrom).zipWithNext().any { (a, b) -> audioTo(a) > audioFrom(b) }
         return heard.withIndex().joinToString("") { (i, b) ->
             "[${first + i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay=${sample(audioFrom(b))}S:all=1[a$i];"
         } + heard.indices.joinToString("") { "[a$it]" } +
-            "amix=inputs=${heard.size}:normalize=0:dropout_transition=0,alimiter=limit=0.95:level=0:latency=1,apad,atrim=end_sample=${sample(length)}[a]"
+            "amix=inputs=${heard.size}:normalize=0:dropout_transition=0,${if (overlaps) "alimiter=limit=0.95:level=0:latency=1," else ""}apad,atrim=end_sample=${sample(length)}[a]"
     }
 
     // ---- export -----------------------------------------------------------------------------------------
@@ -236,7 +238,8 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     }
 
     /**
-     * The new video as FFmpeg runs, all inside [scratchDir] like [Export.exportJob]: the picture in batches of [batch] shots,
+     * The new video as FFmpeg runs, all inside [scratchDir], the app's private cache: FFmpeg never writes to shared
+     * storage ([Library.save] copies the result out). The picture comes in batches of [batch] shots,
      * then one last run that joins the batches without re-encoding, mixes the sound and restores the camera's rotation flag.
      * Batches because every shot is an input with its own decoder: 20 in one run took 1.4 GB, and a phone has few hardware decoders.
      * No B-frames: each batch then decodes and shows its frames in the same order, so batches join on the exact tick.
@@ -261,7 +264,7 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
                 }
             } + shots.indices.joinToString("") { "[s$it]" } + "interleave=n=${shots.size},${Export.FIT_1080}[v]"
             quiet + inputs + listOf("-filter_complex", graph, "-map", "[v]", "-fps_mode", "passthrough", "-enc_time_base:v", "1:$TICKS") +
-                Export.videoEncoder(probe, hardware, bFrames = 0) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
+                Export.videoEncoder(probe, hardware) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
         }
         // Each batch lasts exactly until the next one starts, whatever its own file says.
         val list = "ffconcat version 1.0\n" + batches.withIndex().joinToString("") { (n, s) ->

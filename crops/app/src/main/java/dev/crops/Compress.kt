@@ -45,47 +45,47 @@ object Compress {
     /** The phone's x265 has no NEON code: 4.4× slower than with it (13.1 → 3.0 fps on the same desktop core count). */
     private const val NOASM = "On this phone x265 runs without its NEON code (how FFmpegKit builds it): expect well under real time; long videos take many minutes"
 
-    private val sdrOnly = { p: Export.Probe -> if (p.hdr) "HDR video: H.264 here is 8-bit SDR and would wash it out. Use an HEVC preset." else null }
+    private val sdrOnly = { p: Export.Probe -> if (p.hdr) "HDR video: H.264 here is 8-bit SDR and would wash it out. Use Small, Smallest or Night." else null }
 
     /** Ordered by how useful they are day to day: the first is the recommendation. */
     val PRESETS = listOf(
-        Preset("hevchw", "HEVC hardware",
+        Preset("hevchw", "Fast",
             "The phone's own HEVC encoder chip at 7 Mbit/s (10.5 above 30 fps): the fast one, and cool. Works on this phone.",
             listOf("Many times faster than software, barely uses the battery", "Half the size of the camera's file"),
-            listOf("Bigger than HEVC balanced: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; check a result zoomed in"),
+            listOf("Bigger than Small: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; check a result zoomed in"),
             "~50% (fixed bit rate) · measured on the phone only",
             true, { p ->
                 listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
                     "-b:v", if (p.fps > 31) "10500000" else "7000000", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
-            }, { p -> if (p.hdr) "HDR video: the hardware path here is 8-bit. Use HEVC balanced (10-bit for HDR)." else null }),
-        Preset("hevc", "HEVC balanced",
+            }, { p -> if (p.hdr) "HDR video: the hardware path here is 8-bit. Use Small (10-bit)." else null }),
+        Preset("hevc", "Small",
             "x265 at constant quality 24: the smallest file that still looks like the original on a phone.",
             listOf("4–6× smaller (16–24% of the original)", "Looks identical at phone size; zoomed 2×, only the finest twigs soften a hair", "Plays on every phone since ~2016, Samsung Gallery, YouTube, WhatsApp"),
             listOf(NOASM, "Old Windows PCs need the free HEVC extension"),
             "15–24% · SSIM 0.979–0.982 · 10-bit · 10–13 fps desktop, ~3 without NEON",
             false, x265(24)),
-        Preset("dark10", "Low light (HEVC)",
-            "HEVC balanced plus x265's dark-scene AQ (aq-mode 3): more bits where it's dark, so night skies and shadows don't block up.",
-            listOf("The dark-scene bias keeps gradients and shadows clean in night video", "About as small as HEVC balanced (18–25%)"),
-            listOf("Slower than HEVC balanced", NOASM),
+        Preset("dark10", "Night",
+            "Small plus x265's dark-scene AQ (aq-mode 3): more bits where it's dark, so night skies and shadows don't block up.",
+            listOf("The dark-scene bias keeps gradients and shadows clean in night video", "About as small as Small (18–25%)"),
+            listOf("Slower than Small", NOASM),
             "18–25% · SSIM 0.980–0.982 · 13–16 fps desktop",
             false, x265(24, extra = ":aq-mode=3")),
-        Preset("hevc26", "HEVC smaller",
-            "x265 at quality 26: a third smaller again than balanced, for long videos you keep but rarely watch.",
-            listOf("6–9× smaller (11–17%)", "A little faster than HEVC balanced"),
+        Preset("hevc26", "Smallest",
+            "x265 at quality 26: a third smaller again than Small, for long videos you keep but rarely watch.",
+            listOf("6–9× smaller (11–17%)", "A little faster than Small"),
             listOf("Zoomed in 2×, foliage and fine texture are a little softer; at phone size it still looks the same", NOASM),
             "11–17% · SSIM 0.975–0.979 · 10-bit · 12–15 fps desktop",
             false, x265(26)),
-        Preset("h264q", "H.264 quick",
+        Preset("h264q", "Plays anywhere",
             "x264 veryfast at quality 21: three times smaller in a few seconds, and it plays absolutely everywhere.",
             listOf("The fastest software preset: ~2× real time on a desktop CPU", "H.264 plays on anything, including old PCs, TVs and browsers"),
             listOf("Bigger than any HEVC preset (33–36%)"),
             "33–36% · SSIM 0.979–0.983 · 50–60 fps desktop",
             false, { listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p") }, sdrOnly),
-        Preset("yt1080", "YouTube 1080p (H.264)",
+        Preset("yt1080", "YouTube",
             "YouTube's recommended upload settings: H.264 High, 8 Mbit/s cap (12 above 30 fps), 2 B-frames, closed GOP of half the frame rate.",
             listOf("Best quality of all presets (SSIM 0.980–0.984)", "Uploads to YouTube without a second generation of loss in their pipeline's input"),
-            listOf("Saves the least: 50–66% of the original", "x264 medium: slower than H.264 quick"),
+            listOf("Saves the least: 50–66% of the original", "x264 medium: slower than Plays anywhere"),
             "50–66% · SSIM 0.980–0.984 · 21–26 fps desktop",
             false, { p ->
                 val cap = if (p.fps > 31) 12_000_000 else 8_000_000

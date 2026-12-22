@@ -4,6 +4,27 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.17.0] - 2026-12-22
+
+The second step of the redesign: export and compress are two acts, never one.
+
+### Added
+- **Hold Export**, in Crops or in Studio, for *Original, then* one of your presets. The export is saved first; then a smaller file is made from it and saved as well.
+- If the second part fails or is cancelled, the export is already saved, and **Try again** makes only the smaller file. It needs neither the project nor the original video for that.
+- Settings › **Presets when saving:** which presets that menu offers, at most four. One that can't take the open video is greyed and says why.
+- Export says **Cancel** while something is being made.
+
+### Changed
+- The presets have short names: Fast, Small, Smallest, Night, Plays anywhere, YouTube.
+- Joining clips goes through Studio's exporter. 20 clips peak at 552 MB instead of 941 MB, and no number of clips got slower (measured on a computer).
+- Clips that don't overlap keep their sound exactly as recorded: the limiter only works where sounds are added up.
+- Work belongs to the app, not to its window: closing and reopening the window finds it as it is.
+
+### Fixed
+- **Cancel** is over at once. It used to wait until FFmpeg had finished the frames it was holding: 5 s for the small presets on a computer, more on the phone.
+- An app killed while a finished video was being copied to Downloads could leave half a file there. It is now invisible until it is whole, and Android removes it if it never is.
+- Cancelling a compression no longer stops the strip's thumbnails and Studio's sound along with it.
+
 ## [0.16.0] - 2026-12-22
 
 The first step of the second redesign: nothing you do is lost while the rest is rebuilt. Sessions saved by 0.15.0 open as they were.
