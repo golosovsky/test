@@ -96,10 +96,12 @@ class ResultUiTest {
         drag(t, 5000f); waitUntil { strip() == 90 }
         assertEquals("the strip's own player isn't moved along: one video decodes at a time", parked, a.currentFrame())
         val seen = mutableListOf<Int>()
-        while (t.position < s.length && seen.size < 60) { drag(t, -(100_000 * t.scale).toFloat()); follows(); seen += strip()!! }
+        a.zoomTo(a.timeline.zoom + 3); idle() // closer, for small steps
+        while (t.position < s.length && seen.size < 60) { drag(t, -60 * d); follows(); seen += strip()!! } // slower would be a hold
+        a.zoomTo(a.timeline.zoom - 3); idle()
         println("strip under the result: $seen")
-        assertTrue("$seen: through #1, then a jump back to #2", seen.zipWithNext().count { (p, n) -> n < p } == 1 && seen.first() in 91..95 && seen.last() == 59)
-        drag(t, 5000f); drag(t, -(700_000 * t.scale).toFloat()); follows(); settle(); shot("11b_strip_follows")
+        assertTrue("$seen: through #1, then a jump back to #2", seen.zipWithNext().count { (p, n) -> n < p } == 1 && seen.first() in 91..104 && seen.last() == 59)
+        drag(t, 5000f); drag(t, -(1_000_000 * t.scale).toFloat()); follows(); assertTrue(strip()!! in 40..47); settle(); shot("11b_strip_follows")
 
         // Zooming keeps that moment under the line; playing takes the strip along to the end.
         val here = strip()!!; a.zoomTo(a.timeline.zoom + 1); idle(); waitUntil { strip() == here }; a.zoomTo(a.timeline.zoom - 1); idle()
@@ -109,7 +111,7 @@ class ResultUiTest {
         drag(t, 5000f); waitUntil { strip() == 90 }
         held(); assertTrue(!a.onResult); assertEquals("a clip begins there", 90, s.clips.maxBy { it.id }.frames.first)
         a.focus(true); drag(t, 5000f); waitUntil { strip() == 90 }
-        drag(a.strip, -20f); assertTrue(!a.onResult); assertTrue("on from f90: f${a.currentFrame()}", a.currentFrame() in 90..96); assertEquals(a.currentFrame(), strip())
+        drag(a.strip, -100f); assertTrue(!a.onResult); assertTrue("on from f90: f${a.currentFrame()}", a.currentFrame() in 91..112); assertEquals(a.currentFrame(), strip())
     }
 
     @Test fun holdingAClipReordersTheRow() = Phone.open {
