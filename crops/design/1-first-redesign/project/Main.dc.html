@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Crops editor prototype</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap">
+<style>
+body{margin:0}
+.fr{background-image:url(/_blob/72051ec95898067b11ea97bb0514c4f9)}
+.st{background-image:url(/_blob/36cd9fecaf1b89a56b014b76fd84795c)}
+button{font:inherit;color:inherit;border:0;background:none;padding:0;cursor:pointer;touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:focus-visible{outline:2px solid #ededed;outline-offset:2px}
+.bl{transition:transform .12s,background-color .12s}.bl:active{transform:scale(.96);background:#1f1f1f}
+@keyframes cutA{from{opacity:1;transform:translateY(-70%)}60%{opacity:1}to{opacity:0;transform:translateY(40%)}}
+@keyframes cutB{from{opacity:1;transform:translateY(-70%)}60%{opacity:1}to{opacity:0;transform:translateY(40%)}}
+.sA{animation:cutA .22s ease-out}.sB{animation:cutB .22s ease-out}
+@media (prefers-reduced-motion:reduce){.sA,.sB{animation:none}.bl{transition:none}}
+</style>
+</helmet>
+<div style="width:412px;height:891px;position:relative;overflow:hidden;background:#000;color:#ededed;font-family:Geist,Inter,system-ui,sans-serif;font-size:14px;line-height:20px;user-select:none;display:flex;flex-direction:column">
+
+<div style="position:relative;flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden">
+<button aria-label="Play or pause" onClick="{{ play }}" class="fr" style="{{ previewStyle }}"></button>
+<div style="position:absolute;left:12px;right:12px;top:40px;display:flex;gap:8px;align-items:center">
+<button onClick="{{ openLibrary }}" style="height:44px;padding:0 14px;border-radius:22px;background:rgba(10,10,10,.78);border:1px solid rgba(255,255,255,.14);display:flex;align-items:center;gap:8px;font-weight:500"><svg aria-hidden="true" width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M2 4h12M2 8h12M2 12h8"></path></svg>20261220_210543</button>
+<div style="flex:1"></div>
+<sc-if value="{{ canUndo }}" hint-placeholder-val="{{ true }}"><button aria-label="Undo" onClick="{{ undo }}" style="width:44px;height:44px;border-radius:22px;background:rgba(10,10,10,.78);border:1px solid rgba(255,255,255,.14);display:grid;place-items:center"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3 2.5 6.5 6 10M3 6.500h7.500a4.250 4.250 0 0 1 0 8.500H7"></path></svg></button></sc-if>
+<button onClick="{{ openExport }}" style="height:44px;padding:0 18px;border-radius:22px;background:#ededed;color:#0a0a0a;font-weight:600">Export</button>
+</div>
+<div style="position:absolute;left:12px;right:12px;bottom:12px;display:flex;justify-content:space-between;align-items:center">
+<div style="display:flex;padding:3px;border-radius:25px;background:rgba(10,10,10,.78);border:1px solid rgba(255,255,255,.14)">
+<button onClick="{{ toCut }}" aria-pressed="{{ isCut }}" style="{{ cutTab }}">Cut</button>
+<button onClick="{{ toArrange }}" aria-pressed="{{ isArrange }}" style="{{ arrangeTab }}">Arrange</button>
+</div>
+<button aria-label="Save this frame as a photo" onClick="{{ snap }}" class="bl" style="width:48px;height:48px;border-radius:24px;background:rgba(10,10,10,.78);border:1px solid rgba(255,255,255,.14);display:grid;place-items:center"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"><path d="M2.500 6.500h3l1.500-2.500h6l1.500 2.500h3v9.500h-15z"></path><circle cx="10" cy="11" r="2.800"></circle></svg></button>
+</div>
+<sc-if value="{{ note }}" hint-placeholder-val="{{ false }}"><div role="status" style="position:absolute;bottom:72px;padding:8px 14px;border-radius:20px;background:#ededed;color:#0a0a0a;font-size:13px;font-weight:500">{{ note }}</div></sc-if>
+</div>
+
+<div style="background:#000;border-top:1px solid #1f1f1f;padding-bottom:20px">
+<div style="height:48px;display:flex;align-items:center;gap:12px;padding-left:16px">
+<div style="font-family:'Geist Mono',ui-monospace,monospace;font-size:18px;font-weight:500;letter-spacing:-.02em;white-space:nowrap">{{ time }}</div>
+<div style="font-family:'Geist Mono',ui-monospace,monospace;font-size:12px;color:#a1a1a1;white-space:nowrap">{{ sub }}</div>
+<sc-if value="{{ isCut }}" hint-placeholder-val="{{ true }}"><div style="flex:1;min-width:0;display:flex;justify-content:flex-end;gap:6px;overflow-x:auto;padding-right:12px;scrollbar-width:none">
+<sc-for list="{{ chips }}" as="c" hint-placeholder-count="2"><button onClick="{{ c.pick }}" aria-pressed="{{ c.sel }}" style="{{ c.style }}"><span style="{{ c.dot }}"></span>{{ c.len }}<sc-if value="{{ c.sel }}" hint-placeholder-val="{{ false }}"><span onClick="{{ c.remove }}" style="padding:8px 0 8px 4px;color:#a1a1a1">✕</span></sc-if></button></sc-for>
+</div></sc-if>
+</div>
+
+<div onPointerDown="{{ down }}" onPointerMove="{{ move }}" onPointerUp="{{ up }}" onPointerCancel="{{ up }}" style="{{ laneStyle }}">
+<sc-if value="{{ isCut }}" hint-placeholder-val="{{ true }}">
+<div class="st" style="{{ stripStyle }}">
+<svg aria-hidden="true" width="530" height="96" style="position:absolute;inset:0"><path d="M0 77 L11.2 77.0 L22.4 77.0 L33.6 77.0 L44.8 77.0 L56.0 77.0 L67.2 77.0 L78.4 50.4 L89.6 49.2 L100.8 49.0 L112.0 49.9 L123.2 76.1 L134.4 49.8 L145.6 32.2 L156.8 31.8 L168.0 31.8 L179.2 38.4 L190.4 61.6 L201.6 50.3 L212.8 44.7 L224.0 44.4 L235.2 44.6 L246.4 54.6 L257.6 63.1 L268.8 77.0 L280.0 77.0 L291.2 77.0 L302.4 77.0 L313.6 77.0 L324.8 77.0 L336.0 77.0 L347.2 77.0 L358.4 77.0 L369.6 77.0 L380.8 77.0 L392.0 77.0 L403.2 77.0 L414.4 77.0 L425.6 77.0 L436.8 77.0 L448.0 46.0 L459.2 44.4 L470.4 44.0 L481.6 44.1 L492.8 76.2 L504.0 77.0 L515.2 77.0 L526 77 Z" fill="#FFD65A" fill-opacity=".44"></path><path d="M0 77 L11.2 77.0 L22.4 77.0 L33.6 77.0 L44.8 77.0 L56.0 77.0 L67.2 77.0 L78.4 50.4 L89.6 49.2 L100.8 49.0 L112.0 49.9 L123.2 76.1 L134.4 49.8 L145.6 32.2 L156.8 31.8 L168.0 31.8 L179.2 38.4 L190.4 61.6 L201.6 50.3 L212.8 44.7 L224.0 44.4 L235.2 44.6 L246.4 54.6 L257.6 63.1 L268.8 77.0 L280.0 77.0 L291.2 77.0 L302.4 77.0 L313.6 77.0 L324.8 77.0 L336.0 77.0 L347.2 77.0 L358.4 77.0 L369.6 77.0 L380.8 77.0 L392.0 77.0 L403.2 77.0 L414.4 77.0 L425.6 77.0 L436.8 77.0 L448.0 46.0 L459.2 44.4 L470.4 44.0 L481.6 44.1 L492.8 76.2 L504.0 77.0 L515.2 77.0 L526 77" fill="none" stroke="#FFD65A" stroke-width="1.5"></path></svg>
+<div style="position:absolute;left:0;right:0;bottom:0;height:15px;background:rgba(0,0,0,.55)"></div>
+<sc-for list="{{ ticks }}" as="k" hint-placeholder-count="5"><div style="{{ k.style }}">{{ k.label }}</div></sc-for>
+<sc-for list="{{ marks }}" as="m" hint-placeholder-count="2"><button aria-label="{{ m.name }}" onClick="{{ m.pick }}" style="{{ m.style }}">{{ m.label }}</button></sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ isArrange }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;inset:0 0 auto 0;height:18px;background:#1a1a1a"></div>
+<sc-for list="{{ rulers }}" as="k" hint-placeholder-count="3"><div style="{{ k.style }}">{{ k.label }}</div></sc-for>
+<sc-for list="{{ rows }}" as="r" hint-placeholder-count="2">
+<div style="{{ r.lane }}"></div>
+<button aria-label="{{ r.name }}" onClick="{{ r.pick }}" style="{{ r.video }}">{{ r.label }}</button>
+<div style="{{ r.audio }}"></div>
+<div style="{{ r.gutter }}"><span style="{{ r.edge }}"></span>
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#ededed" stroke-width="1.6"><path d="M1.500 10S4.500 4.500 10 4.500 18.500 10 18.500 10 15.500 15.500 10 15.500 1.500 10 1.500 10z"></path><circle cx="10" cy="10" r="2.500"></circle></svg>
+<svg aria-hidden="true" width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="#ededed" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M3 8v4h3l4 3.500v-11L6 8zM13 7.500a3.500 3.500 0 0 1 0 5M15.500 5a7 7 0 0 1 0 10"></path></svg></div>
+</sc-for>
+</sc-if>
+<div style="position:absolute;left:204.500px;width:3px;top:0;bottom:0;background:#fff;pointer-events:none"></div>
+<svg aria-hidden="true" class="{{ slashClass }}" width="60" height="120" viewBox="0 0 60 120" style="{{ slashStyle }}"><path d="M8 118Q38 66 54 2 26 58 8 118z" fill="#fff"></path></svg>
+</div>
+
+<div aria-hidden="true" style="height:36px;margin:4px 12px 0;background-image:repeating-linear-gradient(90deg,#8f8f8f 0 1.500px,transparent 1.500px 8px);background-size:100% 14px;background-repeat:no-repeat;background-position:center;position:relative"><div style="position:absolute;inset:0;background:linear-gradient(90deg,#000,transparent 45%,transparent 55%,#000)"></div><div style="position:absolute;left:193px;top:6px;width:2px;height:24px;background:#fff"></div></div>
+
+<div style="margin:8px 12px 0;height:72px;border-radius:20px;background:#0a0a0a;border:1px solid #2e2e2e;display:flex;overflow:hidden">
+<button class="bl" onClick="{{ bladeIn }}" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px"><svg aria-hidden="true" width="40" height="34" viewBox="0 0 44 40"><path d="M14 28Q29 17 41 3 34 22 17 31z" fill="#ededed"></path><path d="M10 25l10 10M13.500 31.500 4 39" stroke="#a1a1a1" stroke-width="2.600" stroke-linecap="round" fill="none"></path></svg><span style="font-size:12px;line-height:16px;font-weight:500">{{ inLabel }}</span></button>
+<button class="bl" aria-label="{{ playLabel }}" onClick="{{ play }}" style="width:84px;border-left:1px solid #2e2e2e;border-right:1px solid #2e2e2e;display:grid;place-items:center">
+<sc-if value="{{ playing }}" hint-placeholder-val="{{ false }}"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#ededed"><path d="M6 4h4v16H6zM14 4h4v16h-4z"></path></svg></sc-if>
+<sc-if value="{{ paused }}" hint-placeholder-val="{{ true }}"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="#ededed"><path d="M7 4l13 8-13 8z"></path></svg></sc-if></button>
+<button class="bl" onClick="{{ bladeOut }}" style="flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px"><svg aria-hidden="true" width="40" height="34" viewBox="0 0 44 40"><g transform="matrix(-1 0 0 1 44 0)"><path d="M14 28Q29 17 41 3 34 22 17 31z" fill="#ededed"></path><path d="M10 25l10 10M13.500 31.500 4 39" stroke="#a1a1a1" stroke-width="2.600" stroke-linecap="round" fill="none"></path></g></svg><span style="font-size:12px;line-height:16px;font-weight:500">{{ outLabel }}</span></button>
+</div>
+</div>
+
+<sc-if value="{{ sheet }}" hint-placeholder-val="{{ false }}"><button aria-label="Close" onClick="{{ close }}" style="position:absolute;inset:0;background:rgba(0,0,0,.6)"></button></sc-if>
+
+<sc-if value="{{ exportSheet }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:0;right:0;bottom:0;background:#0a0a0a;border-top:1px solid #2e2e2e;border-radius:24px 24px 0 0;padding:20px 16px 32px;display:flex;flex-direction:column;gap:16px">
+<div style="font-size:20px;line-height:26px;font-weight:600">Export</div>
+<div style="display:flex;padding:3px;border-radius:14px;background:#1a1a1a"><sc-for list="{{ whats }}" as="w" hint-placeholder-count="3"><button onClick="{{ w.pick }}" aria-pressed="{{ w.sel }}" style="{{ w.style }}">{{ w.label }}</button></sc-for></div>
+<div style="display:flex;flex-direction:column;border:1px solid #2e2e2e;border-radius:16px;overflow:hidden"><sc-for list="{{ sizes }}" as="z" hint-placeholder-count="4"><button onClick="{{ z.pick }}" aria-pressed="{{ z.sel }}" style="{{ z.style }}"><span style="{{ z.dot }}"></span><span style="flex:1;text-align:left"><span style="display:block;font-weight:500">{{ z.name }}</span><span style="display:block;font-size:13px;line-height:18px;color:#a1a1a1">{{ z.about }}</span></span><span style="font-family:'Geist Mono',monospace;font-size:13px;color:#a1a1a1">{{ z.pct }}</span></button></sc-for></div>
+<button onClick="{{ doExport }}" class="bl" style="height:52px;border-radius:16px;background:#ededed;color:#0a0a0a;font-weight:600;font-size:16px">{{ cta }}</button>
+<div style="text-align:center;font-size:13px;color:#a1a1a1">Always a new file in Download/crops</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ librarySheet }}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute;left:0;right:0;bottom:0;height:700px;box-sizing:border-box;background:#0a0a0a;border-top:1px solid #2e2e2e;border-radius:24px 24px 0 0;padding:20px 16px 32px;display:flex;flex-direction:column;gap:16px">
+<div style="display:flex;align-items:center;justify-content:space-between"><div style="font-size:20px;line-height:26px;font-weight:600">Library</div><button onClick="{{ close }}" style="height:44px;padding:0 18px;border-radius:22px;background:#ededed;color:#0a0a0a;font-weight:600">Open Video…</button></div>
+<div style="display:flex;padding:3px;border-radius:14px;background:#1a1a1a"><sc-for list="{{ libs }}" as="w" hint-placeholder-count="3"><button onClick="{{ w.pick }}" aria-pressed="{{ w.sel }}" style="{{ w.style }}">{{ w.label }}</button></sc-for></div>
+<sc-if value="{{ libList }}" hint-placeholder-val="{{ true }}"><div style="flex:1;display:flex;flex-direction:column"><sc-for list="{{ files }}" as="f" hint-placeholder-count="3"><button onClick="{{ close }}" style="height:76px;display:flex;align-items:center;gap:14px;text-align:left;border-bottom:1px solid #1f1f1f"><span class="fr" style="{{ f.thumb }}"></span><span style="flex:1;min-width:0"><span style="display:block;font-weight:500">{{ f.name }}</span><span style="display:block;font-size:13px;color:#a1a1a1">{{ f.about }}</span></span></button></sc-for></div></sc-if>
+<sc-if value="{{ libGrid }}" hint-placeholder-val="{{ false }}"><div style="flex:1;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;align-content:start"><sc-for list="{{ shots }}" as="f" hint-placeholder-count="6"><div class="fr" style="{{ f.thumb }}"></div></sc-for></div></sc-if>
+<div style="display:flex;gap:8px"><button style="flex:1;height:48px;border-radius:14px;border:1px solid #2e2e2e;font-weight:500">Settings</button><button style="flex:1;height:48px;border-radius:14px;border:1px solid #2e2e2e;font-weight:500">Logs</button></div>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"screen":{"editor":"enum","options":["cut","marking","arrange","export","library"],"default":"cut"},"$preview":{"width":412,"height":891}}'>
+const PX = 112, END = 4.7;
+const COL = ['#ab56e7', '#e7da56', '#56e7ce'];
+const snapT = (t) => Math.round(Math.max(0, Math.min(END, t)) * 30) / 30;
+const fmt = (t) => '0:' + t.toFixed(3).padStart(6, '0');
+const frame = (t, w, h, extra) => { const i = Math.max(0, Math.min(46, Math.floor(t * 10 + 0.01))); return { width: w, height: h, backgroundSize: w * 8 + 'px ' + h * 6 + 'px', backgroundPosition: -(i % 8) * w + 'px ' + -Math.floor(i / 8) * h + 'px', flexShrink: 0, ...extra }; };
+class Component extends DCLogic {
+  constructor(p) {
+    super(p);
+    const s = p.screen ?? 'cut';
+    const clips = [{ id: 1, a: 1, b: 1.967 }, { id: 2, a: 3, b: 3.933 }];
+    this.state = { t: s === 'marking' ? 2.8 : 1.467, u: 0.6, open: s === 'marking' ? 2.3 : null, clips: s === 'marking' ? clips.slice(0, 1) : clips, next: s === 'marking' ? 2 : 3, sel: s === 'marking' ? null : 1,
+      mode: s === 'arrange' ? 'arrange' : 'cut', sheet: s === 'export' ? 'export' : s === 'library' ? 'library' : '', what: 0, size: 0, lib: 0, playing: false, hist: [], slash: 0, side: 1, note: '' };
+  }
+  componentWillUnmount() { cancelAnimationFrame(this.raf); clearTimeout(this.nt); }
+  buzz(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+  say(note) { clearTimeout(this.nt); this.setState({ note }); this.nt = setTimeout(() => this.setState({ note: '' }), 1600); }
+  blocks(s) { let at = 0; return s.clips.map((c) => { const r = { c, from: at, to: at + c.b - c.a }; at = r.to; return r; }); }
+  save(s) { return s.hist.concat([{ clips: s.clips, open: s.open, next: s.next, sel: s.sel }]).slice(-50); }
+  blade(side) {
+    this.buzz(side < 0 ? [8, 24, 14] : [22]);
+    this.setState((s) => {
+      const base = { hist: this.save(s), slash: s.slash + 1, side };
+      const edit = (id, k, v) => s.clips.map((c) => (c.id === id ? { ...c, [k]: v } : c));
+      if (s.mode === 'arrange') {
+        const b = this.blocks(s).find((x) => s.u >= x.from && s.u < x.to); if (!b) return null;
+        const at = snapT(b.c.a + s.u - b.from);
+        if (side < 0) return at < b.c.b - 0.05 ? { ...base, sel: b.c.id, clips: edit(b.c.id, 'a', at), u: b.from } : null;
+        return at > b.c.a + 0.05 ? { ...base, sel: b.c.id, clips: edit(b.c.id, 'b', at) } : null;
+      }
+      const t = snapT(s.t), c = s.open === null && s.clips.find((x) => t >= x.a && t <= x.b);
+      if (side < 0) { if (c && t < c.b) return { ...base, sel: c.id, clips: edit(c.id, 'a', t) }; return { ...base, open: t, sel: null }; }
+      if (c && t > c.a) return { ...base, sel: c.id, clips: edit(c.id, 'b', t) };
+      const from = s.open !== null ? s.open : Math.max(0, ...s.clips.filter((x) => x.b < t).map((x) => x.b));
+      if (Math.abs(from - t) < 0.03) return null;
+      return { ...base, open: null, clips: s.clips.concat([{ id: s.next, a: Math.min(from, t), b: Math.max(from, t) }]), next: s.next + 1, sel: s.next };
+    });
+  }
+  stop() { cancelAnimationFrame(this.raf); if (this.state.playing) this.setState({ playing: false }); }
+  toggle() {
+    this.buzz(10);
+    if (this.state.playing) return this.stop();
+    this.setState({ playing: true });
+    let last = performance.now();
+    const step = (n) => {
+      const d = (n - last) / 1000; last = n;
+      this.setState((s) => { const k = s.mode === 'cut' ? 't' : 'u'; const end = k === 't' ? END : this.blocks(s).reduce((m, b) => b.to, 0); return s[k] + d >= end ? { [k]: 0 } : { [k]: s[k] + d }; });
+      this.raf = requestAnimationFrame(step);
+    };
+    this.raf = requestAnimationFrame(step);
+  }
+  renderVals() {
+    const s = this.state, cut = s.mode === 'cut', bl = this.blocks(s), total = bl.length ? bl[bl.length - 1].to : 0;
+    const cur = bl.find((b) => s.u >= b.from && s.u < b.to) || bl[bl.length - 1];
+    const shown = cut ? s.t : cur ? cur.c.a + Math.min(s.u - cur.from, cur.c.b - cur.c.a) : 0;
+    const inside = s.open === null && s.clips.find((c) => snapT(s.t) >= c.a && snapT(s.t) <= c.b);
+    const h = cut ? 586 : 486, w = Math.round(h * 9 / 16);
+    const tab = (on) => ({ height: 44, padding: '0 16px', borderRadius: 22, fontWeight: 500, background: on ? '#ededed' : 'transparent', color: on ? '#0a0a0a' : '#ededed' });
+    const seg = (on) => ({ flex: 1, height: 44, borderRadius: 11, fontSize: 13, fontWeight: 500, background: on ? '#333' : 'transparent', color: on ? '#fff' : '#a1a1a1' });
+    const color = (id) => COL[(id - 1) % 3];
+    const box = (l, r, o) => ({ position: 'absolute', left: l, width: Math.max(3, r - l), top: 0, height: 96, boxSizing: 'border-box', textAlign: 'left', verticalAlign: 'top', display: 'flex', padding: '2px 5px', fontSize: 11, lineHeight: '14px', color: '#fff', textShadow: '0 0 3px #000', ...o });
+    const marks = s.clips.map((c) => ({ name: 'Select clip ' + c.id, label: '#' + c.id, pick: () => { if (!this.dragged) this.setState({ sel: c.id }); }, style: box(c.a * PX, c.b * PX, { background: color(c.id) + (c.id === s.sel ? 'a6' : '73'), border: c.id === s.sel ? '2px solid #fff' : 0 }) }));
+    if (s.open !== null) { const a = Math.min(s.open, s.t), b = Math.max(s.open, s.t); marks.push({ name: 'Clip being marked', label: 'IN', pick: () => {}, style: box(a * PX, b * PX, { background: color(s.next) + '59', borderLeft: '3px solid ' + color(s.next) }) }); }
+    const x = (u) => 206 + (u - s.u) * PX;
+    const whats = ['Clips Joined', 'Arrangement', 'Whole Video'], n = s.clips.length;
+    const down = (e) => { this.stop(); this.dragged = false; this.d = { x: e.clientX, v: cut ? s.t : s.u }; };
+    return {
+      previewStyle: frame(shown, w, h, { display: 'block' }), time: fmt(cut ? s.t : s.u), sub: cut ? 'f' + Math.round(s.t * 30) : '/ ' + fmt(total),
+      isCut: cut, isArrange: !cut, cutTab: tab(cut), arrangeTab: tab(!cut), playing: s.playing, paused: !s.playing, playLabel: s.playing ? 'Pause' : 'Play', note: s.note, canUndo: s.hist.length > 0,
+      chips: s.clips.map((c) => ({ sel: c.id === s.sel, len: (c.b - c.a).toFixed(1) + ' s', pick: () => this.setState({ sel: c.id, t: c.a }), remove: (e) => { e.stopPropagation(); this.buzz([10, 30, 10]); this.setState((q) => ({ hist: this.save(q), clips: q.clips.filter((k) => k.id !== c.id), sel: null })); },
+        style: { height: 36, flexShrink: 0, padding: '0 12px', borderRadius: 18, border: '1px solid ' + (c.id === s.sel ? '#ededed' : '#2e2e2e'), display: 'flex', alignItems: 'center', gap: 7, fontSize: 13, fontVariantNumeric: 'tabular-nums' }, dot: { width: 8, height: 8, borderRadius: 4, background: color(c.id) } })),
+      laneStyle: { position: 'relative', height: cut ? 96 : 196, overflow: 'hidden', touchAction: 'none', cursor: 'grab', background: '#0a0a0a' },
+      stripStyle: { position: 'absolute', top: 0, left: 206 - s.t * PX, width: 530, height: 96, backgroundSize: '560px 96px' }, marks,
+      ticks: [0, 1, 2, 3, 4].map((k) => ({ label: '0:0' + k, style: { position: 'absolute', left: k * PX, bottom: 0, height: 15, paddingLeft: 3, borderLeft: '1px solid #d9d9d9', fontSize: 10, lineHeight: '15px', color: '#fff' } })),
+      rulers: [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5, 4].filter((k) => k <= total + 0.01).map((k) => ({ label: '0:0' + k.toFixed(1), style: { position: 'absolute', left: x(k), top: 0, height: 18, paddingLeft: 3, borderLeft: '1px solid #a1a1a1', fontSize: 10, lineHeight: '18px' } })),
+      rows: bl.slice(0, 4).map((b, i) => { const y = 18 + i * 44, l = x(b.from), bw = (b.to - b.from) * PX, on = b.c.id === s.sel, line = on ? 'inset 0 0 0 2px #fff' : 'none'; return { name: 'Select clip ' + b.c.id, label: '#' + b.c.id, pick: () => { if (!this.dragged) this.setState({ sel: b.c.id }); },
+        lane: { position: 'absolute', left: 0, right: 0, top: y, height: 42, background: '#121212' }, video: { position: 'absolute', left: l, top: y + 1, width: bw, height: 19, borderRadius: 4, background: color(b.c.id), color: '#000', fontSize: 11, fontWeight: 600, lineHeight: '19px', textAlign: 'left', paddingLeft: 6, boxSizing: 'border-box', boxShadow: line },
+        audio: { position: 'absolute', left: l, top: y + 21, width: bw, height: 20, borderRadius: 4, background: 'linear-gradient(rgba(0,0,0,.6),rgba(0,0,0,.6)),' + color(b.c.id), boxShadow: line }, gutter: { position: 'absolute', left: 0, top: y, width: 72, height: 42, background: '#1a1a1a', display: 'flex', alignItems: 'center', justifyContent: 'space-evenly' }, edge: { position: 'absolute', left: 0, top: 0, bottom: 0, width: 3, background: color(b.c.id) } }; }),
+      inLabel: !cut ? 'Trim Start' : inside ? 'Trim Start' : s.open !== null ? 'Move In' : 'In', outLabel: !cut ? 'Trim End' : s.open !== null ? 'Cut' : inside ? 'Trim End' : 'Out',
+      slashClass: s.slash ? (s.slash % 2 ? 'sA' : 'sB') : '', slashStyle: { position: 'absolute', left: 176, top: -12, opacity: 0, pointerEvents: 'none', scale: s.side < 0 ? '1 1' : '-1 1' },
+      down, move: (e) => { if (!this.d) return; const dx = e.clientX - this.d.x; if (Math.abs(dx) > 5) this.dragged = true; if (!this.dragged) return; const v = this.d.v - dx / PX; this.setState(cut ? { t: snapT(v) } : { u: Math.max(0, Math.min(total, v)) }); }, up: () => { this.d = null; },
+      play: () => this.toggle(), bladeIn: () => this.blade(-1), bladeOut: () => this.blade(1),
+      undo: () => { this.buzz(10); this.setState((q) => (q.hist.length ? { ...q.hist[q.hist.length - 1], hist: q.hist.slice(0, -1) } : null)); },
+      snap: () => { this.buzz([10, 40, 16]); this.say('Frame Saved'); }, toCut: () => { this.stop(); this.setState({ mode: 'cut' }); },
+      toArrange: () => { this.stop(); if (n) this.setState({ mode: 'arrange', u: Math.min(s.u, total) }); else this.say('Cut a clip first'); },
+      openExport: () => { this.stop(); this.setState({ sheet: 'export', what: n ? (cut ? 0 : 1) : 2 }); }, openLibrary: () => { this.stop(); this.setState({ sheet: 'library' }); }, close: () => this.setState({ sheet: '' }),
+      sheet: !!s.sheet, exportSheet: s.sheet === 'export', librarySheet: s.sheet === 'library',
+      whats: whats.map((label, i) => ({ label, sel: i === s.what, pick: () => this.setState({ what: i }), style: seg(i === s.what) })),
+      sizes: [['Original Quality', 'No visible loss', ''], ['Fast & Smaller', 'HEVC on the phone’s chip', '~50%'], ['Small', 'HEVC, slower', '15–24%'], ['Smallest', 'HEVC, slower, a little softer', '11–17%']].map((z, i) => ({ name: z[0], about: z[1], pct: z[2], sel: i === s.size, pick: () => { this.buzz(8); this.setState({ size: i }); }, style: { minHeight: 60, padding: '10px 14px', display: 'flex', alignItems: 'center', gap: 12, borderBottom: i < 3 ? '1px solid #1f1f1f' : 0, background: i === s.size ? '#1a1a1a' : 'transparent' }, dot: { width: 18, height: 18, boxSizing: 'border-box', borderRadius: 9, border: i === s.size ? '5px solid #ededed' : '1.5px solid #878787' } })),
+      cta: s.what === 0 ? 'Export ' + n + (n === 1 ? ' Clip' : ' Clips') : s.what === 1 ? 'Export Arrangement' : 'Export Whole Video', doExport: () => { this.buzz([12, 50, 20]); this.setState({ sheet: '' }); this.say('Prototype: nothing is exported'); },
+      libs: ['Edits', 'Videos', 'Snapshots'].map((label, i) => ({ label, sel: i === s.lib, pick: () => this.setState({ lib: i }), style: seg(i === s.lib) })), libList: s.lib < 2, libGrid: s.lib === 2,
+      files: (s.lib === 0 ? [['20261220_210543', '2 clips · arrangement', 1.5], ['20261221_102538', '1 clip', 4], ['20261221_102546', '3 clips', 3]] : [['20261220_210543_c1-c2', 'Joined', 1.2], ['20261220_210543_studio', 'Arrangement', 3.4], ['20261220_210543_small', 'Small', 0.3]]).map((f) => ({ name: f[0], about: f[1], thumb: frame(f[2], 36, 60, { borderRadius: 6, display: 'block' }) })),
+      shots: [0.2, 1.4, 2.1, 2.9, 3.6, 4.5].map((t) => ({ thumb: frame(t, 122, 217, { borderRadius: 8 }) })),
+    };
+  }
+}
+</script>
+</body>
+</html>

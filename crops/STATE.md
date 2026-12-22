@@ -21,6 +21,7 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/youthful-hopper-5ntwfs
 | tested here, **not yet on the phone** | Muting never touches the picture | `MixSound.kt`, `StudioUiTest` |
 | tested here, **not yet on the phone** | Sessions: save as you go, restore | [SESSIONS.md](SESSIONS.md), `SessionsTest` |
 | tested here, **not yet on the phone** | Studio export, and exporting while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
+| concept, nothing built | A redesign of the whole interface; the owner picks the direction | [design/](design/README.md) |
 | not started | "Export N joined" in the Crops tab takes 1.4 GB for about 20 clips; Studio's batches would fix it | `Export.exportJob`, `Studio.exportJob` |
 
 ## Open questions, for a log from the phone
@@ -47,6 +48,7 @@ Ask the owner for the 0.15.0 log after an export in Studio, then settle the open
 | Studio: model, choices, measurements, what was rejected and why | [STUDIO.md](STUDIO.md) |
 | The save format | [SESSIONS.md](SESSIONS.md) |
 | The phone: facts, quirks, reference clips | [devices/](devices/README.md) |
+| Interface concepts, kept whole | [design/](design/README.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 
 Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline`, `Session` (marks), `Studio` (timeline model). With it: `MainActivity` (glue), `StudioTimeline` (the view), `StudioPlayer`, `Engine` (FFmpegKit, or desktop FFmpeg in tests).
