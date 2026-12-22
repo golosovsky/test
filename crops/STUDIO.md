@@ -1,6 +1,6 @@
 # Studio: plan
 
-Status: **all four steps are built (0.14.0)**: model, Select → Next, playable timeline, gestures, export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
+Status: **all four steps are built (since 0.14.0)**: model, Select → Next, playable timeline, gestures, export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
 
 ## What it does
 
@@ -49,8 +49,8 @@ Colours: start at purple and turn the hue by the golden angle (137.5°) each tim
 
 | Need | Piece |
 |---|---|
-| Preview | ExoPlayer (already used): a playlist of `ClippingMediaSource` runs, each merged with its slice of the audio mix |
-| Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` through memory into one WAV per run in the cache; the export uses the same graph. One WAV per run because ExoPlayer clips PCM only to whole buffers (up to 100 ms), which would drift at every cut |
+| Preview | ExoPlayer (already used): a playlist of `ClippingMediaSource` runs, each merged with its stretch of the timeline as sound (`MixSound`) |
+| Audio mix | FFmpeg `adelay` + `amix=normalize=0` + `alimiter` into one file in the cache; the export uses the same graph. The playlist's own sound track only holds each sample's place on the timeline, and an `AudioProcessor` just before the speaker swaps it for the mix's sample there. So sound is exact across cuts, and a new mix (mute, unmute) needs no reload |
 | Export picture | FFmpeg `setpts` to the exact timeline time + `interleave`; `color` for black |
 | Rows | one view (`StudioTimeline`) that draws the rows on screen, `GestureDetector`, `OverScroller`; simpler than a RecyclerView with a shared sideways scroll |
 | Sound curve, ruler, zoom ring, thumbnails, saving, dates | what Crops has |

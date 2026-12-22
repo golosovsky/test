@@ -84,7 +84,7 @@ testdata() {
   local missing=0
   while read -r md5 name; do
     if [ -f "testdata/$name" ] && echo "$md5  testdata/$name" | md5sum -c --quiet 2>/dev/null; then say "testdata/$name: ok"
-    else say "testdata/$name: MISSING (see DEVICE.md, Reference clips)"; missing=1; fi
+    else say "testdata/$name: MISSING (see devices/galaxy-s25-fe/README.md, Reference clips)"; missing=1; fi
   done <<'EOF'
 26035ecc53c41bed8f8063337d0832bc 20261220_210543.mp4
 a5d9272f4345e9993b7bc121e3959de9 20261221_102538.mp4

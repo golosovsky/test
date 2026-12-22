@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.14.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.15.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -12,15 +12,16 @@ Version 0.14.0. What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 2. **Scrub (like Samsung Gallery):** drag the thumbnail strip left or right under the fixed white playhead. The video follows frame by frame, using ExoPlayer's scrubbing mode.
 3. **Zoom:** turn the **ring** right under the strip like a lens's focus ring or a watch crown: knurled ridges roll under your thumb with a crisp tick each, a full click marks each zoom level, and a thud with Android's stretch tells you you're at either end. The zoom follows the ring continuously and stays where you let go. No numbers on it: the strip's **time ruler** shows the scale (minutes zoomed out, then seconds, tenths, milliseconds, and a tick per frame at the finest level). You can also pinch the strip. One tile covers 60 s at the widest zoom, then 30 s, 10 s, 5 s, 2 s, 1 s, 500 ms, 250 ms, 100 ms, and finally a **single frame**. A one-tile swipe moves that much, so you can cross minutes zoomed out and nudge single frames zoomed in.
 4. **Listen with your eyes:** the line along the bottom of the strip is the audio, like an editor's audio lane. It follows the zoom, so you can spot a clap or a word and land on its exact frame. Each point is pinned to a moment of the video, so it slides with the thumbnails without changing shape. Choose its look in ⚙ Settings › Timeline › Audio lane: **events** (default: only what rises above the background, see below), a filled **loudness area**, mirrored **bars** of peak level, or a **pencil line** of peak level.
-5. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The red IN mark and the clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Every clip has its own colour, on the strip and as a dot on its chip. Selected clips get a white frame on the strip and a green chip.
+5. **Set IN / Set OUT:** marks the frame under the playhead (both inclusive). The clips (`#1`, `#2`) are drawn over exactly their frames at every zoom level, and the IN mark is a line in the colour its clip will get, so a mark starts right at the white line. Zoomed out, a frame is just a few pixels wide; at one frame per tile it fills the tile. Each clip also gets a chip below the strip. Every clip has its own colour, on the strip and as a dot on its chip. Selected clips get a white frame on the strip and a green chip.
 6. **Select:** tap a chip to select it on its own (the player jumps to its first frame). Long-press to start multi-select; chips then show their pick order ① ② ③ … Tap the ✕ on a chip to delete it.
 7. **Export:** writes to `Download/crops/<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4`. With several clips selected, they're joined into one file in pick order, e.g. `…_c2-c1.mp4`.
 8. **Studio 🎛** ([STUDIO.md](STUDIO.md)): step 1 is this same editor; **Next** puts the selected clips (or all of them) on a timeline of their own, one row each, back to back. Drag sideways to scrub, up or down for more rows, turn the ring or pinch to zoom, ▶ to play. **Hold** a clip to move it, along the timeline or to another row (the top row's picture covers the ones below; all sound is mixed). **Double-tap** it to trim: drag either end of its picture or its sound, then Apply or Discard. The **eye** hides a clip's picture, the **speaker** mutes it. **Export** makes a new video of the timeline in `Download/crops/studio`.
 9. **Compress 🗜:** shrink the whole open video on the phone (FFmpeg, nothing leaves it). Pick a preset (see [Compress](#compress-shrink-a-video-without-a-visible-loss)); progress is FFmpeg's own statistics line, and Cancel stops it. The result is a new file, `Download/crops/compressed/<original name>_compressed_<yyyyMMdd-HHmmss>_<preset>.mp4`, listed under the presets: tap to play.
 10. **Snapshot 📷:** saves the frame under the playhead to `Download/crops/snapshots/<name>_snapshot_<yyyyMMdd-HHmmss>_f<frame>.png`: the exact frame, full size and upright, as a **lossless PNG** (16-bit for 10-bit video). Its EXIF date is when that moment was filmed (see [Dates](#dates-when-was-it-filmed)). For an export or compressed video, the frame comes from the **original** when it's still there and unchanged (see [Origin](#origin-artifacts-know-where-they-came-from)); otherwise from the open video.
 11. **Artifacts 🗃:** everything Crops made, newest first, in three sections: **Crops** (exports, `Download/crops`), **Compressed** (`Download/crops/compressed`) and **Snapshots** (big thumbnails). Tap a video and **the whole app switches to it**: the strip, the marks, Compress and snapshots now work on that file, so you can compress an export or cut clips out of a compressed video. Snapshots are images, so they are only shown. The bar at the top of every tab always names the one video the app is working on, with its full path.
-12. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter: only the app's, players' and FFmpeg's lines and errors.
-13. **(i):** the full path and FFmpeg's details of the open video, with Copy.
+12. **Sessions 💾** ([SESSIONS.md](SESSIONS.md)): every edit saves itself, from its first IN mark on: marks, clips, picks, Studio's timeline, white line and zoom. Tap one to go on with it, hold it to remove it. If Android ends the app in the background, coming back to it restores the edit by itself.
+13. **Logs 🪵:** this session's live log, a row that saves it as a file in `Download/crops/logs/`, and every saved log. Tap a row to copy its contents, then paste it anywhere (an agent, a chat). A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter: only the app's, players' and FFmpeg's lines and errors.
+14. **(i):** the full path and FFmpeg's details of the open video, with Copy.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -76,7 +77,7 @@ Every visit also writes the full breakdown to the log (`storage: ...` lines).
 
 ## Dates: when was it filmed
 
-Phone videos carry a `creation_time` (plus Samsung's UTC offset), but Android's camera writes it when recording **stops**: the S25 FE's `20261220_210543.mp4` (named at 21:05:43) is stamped 21:05:49 and lasts 4.73 s. So for files Android's camera wrote (tag `com.android.version`) filming started at stamp − duration; other files are taken as stamped at the start. Crops dates what it makes from that start (`Taken.kt`, tested in `TakenTest`; details in [DEVICE.md](DEVICE.md)):
+Phone videos carry a `creation_time` (plus Samsung's UTC offset), but Android's camera writes it when recording **stops**: the S25 FE's `20261220_210543.mp4` (named at 21:05:43) is stamped 21:05:49 and lasts 4.73 s. So for files Android's camera wrote (tag `com.android.version`) filming started at stamp − duration; other files are taken as stamped at the start. Crops dates what it makes from that start (`Taken.kt`, tested in `TakenTest`; details in [devices/galaxy-s25-fe/README.md](devices/galaxy-s25-fe/README.md)):
 
 | Artifact | Date |
 |---|---|
@@ -132,7 +133,8 @@ The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, f
 - `ArtifactTest`: on the camera clip, a one-clip export is dated at its first frame (through the rotation fix-up copy too), a join and a compressed video keep the original's date, both carry their origin; snapshots of 5 frames are **bit-identical** to the same frame decoded independently, 1080×1920 upright PNG; a snapshot of a join resolves to the right original frame, and the fallback from the export itself is that same moment.
 - `StudioTest`: the Studio timeline's rules (walls, one shared offset for picture and sound, rows covering each other), 300 random edit sessions against brute force, clip colours, and FFmpeg's audio mix against one computed in the test.
 - `StudioExportTest`: Studio's exported files taken apart: every frame identified against the source and in its place to 25 µs, black where the timeline is empty, sound in sync with the preview's mix; overlaps, gaps, hidden and muted clips, 20 clips, random edits.
-- `StudioUiTest`: Studio by touch on the real activity: Next in pick order, scrubbing, 20 clips scrolled to the last row, the white line on every pixel row, zoom; and the sound that reaches the speaker is the mix, sample for sample, across a cut.
+- `StudioUiTest`: Studio by touch on the real activity: Next in pick order, scrubbing, 20 clips scrolled to the last row, the white line on every pixel row, zoom; and the sound that reaches the speaker is the mix, sample for sample, across a cut; muting while it plays reloads nothing and never moves the position.
+- `SessionsTest`: the save format (every field back, unknown ones ignored, damaged files skipped), and on the real activity an edit that survives Android ending the app, a restore from the tab, a missing video, a wrong one, and removal.
 - `UiTest`: the real activity on Robolectric (Android 16, S25 FE screen size), with real frames as thumbnails. It drags the strip with touch events, checks the ruler's labels and the context bar, turns the zoom ring detent by detent (a click per detent, ridge ticks between, a thud at the end), marks, multi-selects (chips must turn green), exports, checks the exported frames, takes a snapshot (exact frame, EXIF date to the millisecond with the camera's offset, MediaStore date), checks the three Artifacts sections (real sizes even before Android's media scan, snapshots as half-width thumbnails), copies and saves logs in the Logs tab, starts HEVC balanced in the Compress tab, waits for FFmpeg's own progress line, cancels it (nothing saved), compresses with H.264 quick and checks the file's name, frames, size and date, opens it from Artifacts (the whole app switches: player, strip, context bar, no marks) and snapshots it (taken from the original), opens the join and snapshots its first frame (the original's IN frame of clip #2), zooms on it, checks Settings (including the Audio lane choice), proves the audio lane is pinned (scrolled a few pixels, every drawn moment keeps its height, for all four looks and at single-frame zoom), and saves a screenshot of each step to `app/build/screens/`. Saving goes through a fake MediaStore that fails the test on any update or delete. A second export of the same clips must produce a new file and leave the first one's bytes unchanged. Every tile on screen must show its exact FFmpeg frame. The test also checks what the log records.
 
 ```
@@ -222,7 +224,7 @@ ffmpeg -display_rotation:v:0 -90 -i encoded.mp4 -map 0 -c copy -movflags +fastst
 
 ## Reference input (Galaxy S25 FE camera, Android 17)
 
-Everything known about the phone (codecs, FFmpeg build, screen, camera files, on-device timings, the three reference clips) is in [DEVICE.md](DEVICE.md).
+Everything known about the phone (codecs, FFmpeg build, screen, camera files, on-device timings, the three reference clips) is in [devices/galaxy-s25-fe/README.md](devices/galaxy-s25-fe/README.md).
 
 `20261220_210543.mp4`: HEVC Main (8-bit) `hvc1`, 1920×1080 (coded 1088), SDR BT.709, 30 fps, about 14 Mbps, B-frames, display matrix rotation −90 (portrait). Audio: AAC-LC 48 kHz stereo at 256 kbps, starting 59 ms after the video.
 
@@ -230,7 +232,7 @@ Tested with FFmpeg 9.1 (desktop build, software encoder) on this file. A 1.000�
 
 ## Credits
 
-App and tab icons: 🌾 "sheaf of rice", 🎛 "control knobs", 🎦 "cinema" and 🪵 "wood" from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, Apache License 2.0.
+App and tab icons: 🌾 "sheaf of rice", 🎛 "control knobs", 💾 "floppy disk", 🎦 "cinema" and 🪵 "wood" from [Noto Emoji](https://github.com/googlefonts/noto-emoji) by Google, Apache License 2.0.
 
 ## Build
 

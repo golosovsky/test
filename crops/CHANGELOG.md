@@ -4,6 +4,20 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.15.0] - 2026-12-22
+
+### Added
+- **Sessions tab:** every edit saves itself as it is made and when the app is minimized: marks, clips, picks, Studio's timeline, white line and zoom. Tap one to go on with it, hold to remove it. When Android ends the app in the background, coming back to it restores the edit by itself. The format is in [SESSIONS.md](SESSIONS.md).
+- [STATE.md](STATE.md): where the project stands, for the next agent. [devices/](devices/README.md): one folder per tested phone, with its quirks.
+- The log says when a mark lands on a frame that stands still, when a session is saved or restored, and whether a Studio edit had to reload the picture.
+
+### Changed
+- The IN mark has the colour its clip will get, instead of red.
+
+### Fixed
+- **Studio's preview flickered when a sound was muted or switched on,** and could jump back up to a second. The picture is no longer reloaded for that: the new mix is swapped in just before the speaker. Edits that do change the picture keep the last one up instead of going black.
+- The IN mark was as wide as a clip where the camera had been switched while filming: that frame lasts a second in the file.
+
 ## [0.14.0] - 2026-12-21
 
 ### Added
@@ -55,7 +69,7 @@ Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
 ### Added
 - `tools/setup.sh`: one command for the whole toolchain (JDK 21, Android SDK, desktop FFmpeg 9.1 pinned by lock file, hyperfine/perf), so every machine and session tests against the phone's FFmpeg release. Gradle finds it and the reference clip without environment variables.
-- [DEVICE.md](DEVICE.md): everything known about the S25 FE from its files and logs, for end-to-end testing.
+- [devices/galaxy-s25-fe/README.md](devices/galaxy-s25-fe/README.md) (then `DEVICE.md`): everything known about the S25 FE from its files and logs, for end-to-end testing.
 - The three S25 FE reference clips (`testdata/`) and the signing key (`signing/crops-debug.keystore`) are in the repository: every machine runs the same tests and builds APKs that install as updates.
 - Tests now run on FFmpeg 9.1 (was 6.1 on the build machine); the old audio-bitrate failure is gone.
 

@@ -70,7 +70,7 @@
     <string name="context_none">No video open</string>
     <string name="context_label">Working on</string>
     <string name="tab_sessions">Sessions</string>
-    <string name="sessions_hint">Edits are saved as you go. Tap one to go on with it, hold to remove it</string>
+    <string name="sessions_hint">Edits save themselves. Tap to go on, hold to remove</string>
     <string name="no_sessions">No sessions yet</string>
     <string name="no_sessions_details">Set an IN in Crops or Studio and the edit is kept here by itself.</string>
     <string name="session_timeline">Studio timeline</string>
