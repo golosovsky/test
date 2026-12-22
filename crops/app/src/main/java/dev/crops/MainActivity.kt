@@ -259,7 +259,7 @@ class MainActivity : AppCompatActivity() {
     /** Open video [u], and once it is read put [saved]'s edit on it. */
     private fun open(u: Uri, saved: SavedSession? = null) {
         keepSession("another video opened")
-        sessionId = null; sessionText = null; restoring = null
+        sessionId = null; sessionText = null; restoring = null; removed = null
         uri = u; probe = null; session = Session()
         resetStudio()
         presets.probe = null; timeline = Timeline(LongArray(0)); problem = null; thumbs = null; wave = null; loudness = null
@@ -906,10 +906,15 @@ class MainActivity : AppCompatActivity() {
     /** The session waiting for its video to be picked again. */
     private var relink: SavedSession? = null
 
+    /** What was marked and arranged when the open edit's session was removed: only a change to it starts a new one. */
+    private var removed: Any? = null
+    private fun work() = listOf(session.clips.toList(), session.pendingIn, studio?.blocks)
+
     /** The edit as it is now, or null while there is nothing to keep. */
     private fun sessionNow(): SavedSession? {
         val u = uri ?: return null; val p = probe ?: return null
         if (session.clips.isEmpty() && session.pendingIn == null) return null
+        if (sessionId == null && work() == removed) return null
         val id = sessionId ?: (stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)).also { sessionId = it }
         return SavedSession(id, 0, u.toString(), videoName, contextPath.text.toString(), p.pts.size, p.pts.last(),
             session.clips.toList(), session.selection.toList(), session.multi, session.pendingIn, session.nextId,
@@ -955,7 +960,7 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton(R.string.remove) { _, _ ->
                 Log.i(TAG, "session ${s.id} removed")
                 saver.execute { sessions.delete(s.id) }
-                if (s.id == sessionId) { sessionId = null; sessionText = null } // the open edit goes on; its next change starts a new session
+                if (s.id == sessionId) { sessionId = null; sessionText = null; removed = work() } // the open edit goes on; its next change starts a new session
                 if (tab == R.id.tab_sessions) showSessions()
             }.show()
     }

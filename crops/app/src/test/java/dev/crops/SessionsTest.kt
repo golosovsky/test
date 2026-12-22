@@ -150,7 +150,14 @@ class SessionsTest {
             a.rows.rows.first { it.title == File(DesktopEngine.video).name }.onHold!!(); idle()
             (org.robolectric.shadows.ShadowDialog.getLatestDialog() as androidx.appcompat.app.AlertDialog).getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick(); idle()
             assertEquals(n - 1, a.rows.rows.size)
-        } }
+            }
+            app.moveToState(Lifecycle.State.CREATED); app.moveToState(Lifecycle.State.RESUMED)
+            app.onActivity { a ->
+                assertTrue("removed stays removed", a.sessions.list().none { it.studio != null })
+                a.studio!!.toggleAudio(1); a.studioTimeline.onEdited("#1 on")
+                a.showSessions(); assertTrue("until the edit goes on", a.sessions.list().any { it.studio != null })
+            }
+        }
     }
 
     @Test fun nothingMarkedIsNothingSaved() {
