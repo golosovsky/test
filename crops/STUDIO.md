@@ -1,5 +1,8 @@
 # Studio: plan
 
+> **Planned, not built:** the second redesign keeps the picture and sound rules below but drops trimming a clip's sound apart from its
+> picture: [design/2-second-redesign](design/2-second-redesign/README.md#layers-a-clip-is-one-thing).
+
 Status: **all four steps are built (since 0.14.0)**: model, Select → Next, playable timeline, gestures, export. The 🎛 Studio tab turns the crops of one video into a new video on a multi-track timeline.
 
 ## What it does
