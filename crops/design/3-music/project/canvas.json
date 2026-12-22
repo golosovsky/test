@@ -1,0 +1,108 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-22T22:34:31Z"
+ },
+ "title": "Crops music track",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Try it: open the stack, add a song",
+   "is_interactive": true
+  },
+  "Stack.dc.html": {
+   "x": 492,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Stack open: an empty sound row",
+   "is_interactive": true
+  },
+  "Add.dc.html": {
+   "x": 984,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "Press it, slide, release",
+   "is_interactive": true
+  },
+  "Phone.dc.html": {
+   "x": 1476,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "From this phone",
+   "is_interactive": true
+  },
+  "YouTube.dc.html": {
+   "x": 1968,
+   "y": 0,
+   "w": 412,
+   "h": 891,
+   "title": "From YouTube: paste a link",
+   "is_interactive": true
+  },
+  "Getting.dc.html": {
+   "x": 0,
+   "y": 1011,
+   "w": 412,
+   "h": 891,
+   "title": "It fills up while you go on editing",
+   "is_interactive": true
+  },
+  "Music.dc.html": {
+   "x": 492,
+   "y": 1011,
+   "w": 412,
+   "h": 891,
+   "title": "The song under the clips",
+   "is_interactive": true
+  },
+  "Song.dc.html": {
+   "x": 984,
+   "y": 1011,
+   "w": 412,
+   "h": 891,
+   "title": "Picked: move, trim, remove",
+   "is_interactive": true
+  },
+  "Folded.dc.html": {
+   "x": 1476,
+   "y": 1011,
+   "w": 412,
+   "h": 891,
+   "title": "Folded away: a thin line stays",
+   "is_interactive": true
+  },
+  "Whole.dc.html": {
+   "x": 1968,
+   "y": 1011,
+   "w": 412,
+   "h": 891,
+   "title": "Nothing cut: the whole video with music",
+   "is_interactive": true
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "Stack.dc.html",
+  "Add.dc.html",
+  "Phone.dc.html",
+  "YouTube.dc.html",
+  "Getting.dc.html",
+  "Music.dc.html",
+  "Song.dc.html",
+  "Folded.dc.html",
+  "Whole.dc.html"
+ ],
+ "notes": {},
+ "designSystems": []
+}

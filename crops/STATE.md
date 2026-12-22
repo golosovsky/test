@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.21.3, branch `claude/jolly-tesla-w0ezei`._
+_Last updated: 2026-12-22, version 0.21.3, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
 
 ## In short
 
@@ -29,6 +29,7 @@ _Last updated: 2026-12-22, version 0.21.3, branch `claude/jolly-tesla-w0ezei`._
 | tested here, **not yet on the phone** | Saving the result, and saving while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
 | tested here, **not yet on the phone** | Save's menu in one touch, the card of the two stages, the preset list, the two sheets | `SaveMenu.kt`, `JobCard.kt`, `Lists.kt`, `WorkTest`, `SaveUiTest` |
 | tested here, **not yet on the phone** | Export, then compress: two files, each saved on its own, Try again does only the rest; Cancel is over at once | `Work.kt`, `WorkTest` |
+| **drawn, waits for the owner's yes** | A song under the clips, from the phone or YouTube. No app code yet | [design/3-music](design/3-music/README.md) |
 | **built, steps 1 to 5 of 6** | The approved redesign. Left: the haptics, tuned with the owner on the phone | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
 
 ## Open questions, for a log from the phone
