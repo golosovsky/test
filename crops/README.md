@@ -159,6 +159,7 @@ Everything goes to Logcat, which an app can read for itself with `logcat -d -v t
 - `clip:` begun, picked, dropped.
 - `result:` every edit, and the whole result after it.
 - `sound:` the result's mix.
+- `song:` a song added: its name, length and size, how long reading it and its curve took; or that it can't be used.
 - `lane:` the loudness meter and the peaks under the strip.
 - `thumbs:` each batch: frames, size, time to the first and to the last.
 - `snapshot:` a photo: frame, source, size.
