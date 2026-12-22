@@ -2,6 +2,8 @@
 
 For the agent who builds this. The owner has approved the design and wants it in the app. Nothing of it is built yet.
 
+**Baseline, 2026-12-22:** version 0.15.0, app code as of 7fdd8e8; all 100 tests pass (`./gradlew testDebugUnitTest`, under 4 minutes).
+
 ## Read first, in this order
 
 1. [../../CLAUDE.md](../../CLAUDE.md) and [../../STATE.md](../../STATE.md): setup, tests, the owner's rules.
