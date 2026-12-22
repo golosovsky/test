@@ -186,7 +186,7 @@ class Phone(val a: MainActivity) {
         fun on(a: MainActivity, test: Phone.() -> Unit) {
             frames(true, 16)
             val phone = Phone(a)
-            try { phone.test() } finally { frames(false, 1); phone.pass(64) } // a frame still under way arrives; it would block the next window
+            try { phone.test(); Dates.assertAll() } finally { frames(false, 1); phone.pass(64) } // a frame still under way arrives; it would block the next window
         }
         private fun frames(clocked: Boolean, ms: Long) { ShadowChoreographer.setPaused(clocked); ShadowChoreographer.setFrameDelay(Duration.ofMillis(ms)) }
         fun intent(path: String = DesktopEngine.video) = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(path)), context, MainActivity::class.java)

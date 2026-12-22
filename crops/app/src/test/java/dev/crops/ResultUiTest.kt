@@ -87,6 +87,31 @@ class ResultUiTest {
         assertTrue(a.studio !== s && a.studio.blocks.isEmpty() && !a.onResult)
     }
 
+    /** Under the result the strip shows where in the video that is: along a clip, a jump at each cut, and on from there. */
+    @Test fun theStripFollowsTheResult() = Phone.open {
+        cut(90, 104); cut(30, 59); waitUntil { a.mixed }; settle()
+        val s = a.studio; val t = a.result; val parked = a.currentFrame()
+        fun strip() = a.frameUnderPlayhead()
+        fun follows() { val f = s.frameAt(t.position.coerceAtMost(s.length - 1))!!.first; waitUntil { strip() == f } }
+        drag(t, 5000f); waitUntil { strip() == 90 }
+        assertEquals("the strip's own player isn't moved along: one video decodes at a time", parked, a.currentFrame())
+        val seen = mutableListOf<Int>()
+        while (t.position < s.length && seen.size < 60) { drag(t, -(100_000 * t.scale).toFloat()); follows(); seen += strip()!! }
+        println("strip under the result: $seen")
+        assertTrue("$seen: through #1, then a jump back to #2", seen.zipWithNext().count { (p, n) -> n < p } == 1 && seen.first() in 91..95 && seen.last() == 59)
+        drag(t, 5000f); drag(t, -(700_000 * t.scale).toFloat()); follows(); settle(); shot("11b_strip_follows")
+
+        // Zooming keeps that moment under the line; playing takes the strip along to the end.
+        val here = strip()!!; a.zoomTo(a.timeline.zoom + 1); idle(); waitUntil { strip() == here }; a.zoomTo(a.timeline.zoom - 1); idle()
+        a.play(); waitUntil(step = 10) { a.resultPlayer!!.ended }; waitUntil { strip() == 59 }
+
+        // The strip and the shutter go on from the moment that was under the line.
+        drag(t, 5000f); waitUntil { strip() == 90 }
+        held(); assertTrue(!a.onResult); assertEquals("a clip begins there", 90, s.clips.maxBy { it.id }.frames.first)
+        a.focus(true); drag(t, 5000f); waitUntil { strip() == 90 }
+        drag(a.strip, -20f); assertTrue(!a.onResult); assertTrue("on from f90: f${a.currentFrame()}", a.currentFrame() in 90..96); assertEquals(a.currentFrame(), strip())
+    }
+
     @Test fun holdingAClipReordersTheRow() = Phone.open {
         val s = twoClips(); val t = a.result; cut(5, 9); a.focus(true); drag(t, 5000f); settle()
         // Without holding, a drag scrubs and moves nothing.

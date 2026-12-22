@@ -61,7 +61,7 @@ class WorkTest {
         source = Work.Source(Uri.fromFile(File(DesktopEngine.video)), DesktopEngine.video, "clip", ExportTest.probe)
         store.save(SavedSession("p", 1, source.uri.toString(), "clip.mp4", source.path, source.probe.pts.size, source.probe.pts.last(), emptyList(), nextId = 1))
     }
-    @After fun tearDown() { assertTrue("half files: ${FakeMediaStore.pending}", FakeMediaStore.pending.isEmpty()) }
+    @After fun tearDown() { assertTrue("half files: ${FakeMediaStore.pending}", FakeMediaStore.pending.isEmpty()); Dates.assertAll() }
     private lateinit var source: Work.Source
 
     private val clips = listOf(Clip(2, 40, 44), Clip(1, 10, 19))

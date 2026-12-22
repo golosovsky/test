@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.20.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.21.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -26,7 +26,7 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 5. **Photo:** tap the shutter. It saves the frame in the preview to `Download/crops/snapshots/<name>_snapshot_<yyyyMMdd-HHmmss>_f<frame>.png`: the exact frame, full size and upright, as a **lossless PNG** (16-bit for 10-bit video). Its EXIF date is when that moment was filmed (see [Dates](#dates-when-was-it-filmed)). For an export or a compressed video, the frame comes from the **original** when it's still there and unchanged (see [Origin](#origin-artifacts-know-where-they-came-from)).
 6. **Clip, quick:** hold the shutter. The video plays into a clip; let go to end it.
 7. **Clip, exact:** hold the shutter and slide up to the lock. The video stops and the finger can go. Scrub to the last frame and tap the shutter. Both ends are included; Back throws the clip away.
-8. **The result:** each clip joins it at the end, in its own colour, on the strip as well. Touch it to preview what will be saved: scrub it, play it. **Hold** a clip and drag it to change the order.
+8. **The result:** each clip joins it at the end, in its own colour, on the strip as well. Touch it to preview what will be saved: scrub it, play it; the strip above goes along and shows where in the video that is, with a jump at each cut. **Hold** a clip and drag it to change the order.
 9. **One clip:** tap it, on the strip or in the result. White grips on the strip trim it, the **bin** at the left removes it, and Save saves only that clip. Tap it again to let go.
 10. **Layers** (the stack button): a row for each clip. Hold a clip to move it along, or to another row; the highest row's picture is what you see, and all sound is mixed. The **eye** hides a clip's picture, the **speaker** mutes it. More in [STUDIO.md](STUDIO.md).
 11. **Undo**, at the top right, takes back the last edit, one after another.
@@ -106,6 +106,8 @@ Every visit also writes the full breakdown to the log (`storage: ...` lines).
 ## Dates: when was it filmed
 
 Phone videos carry a `creation_time` (plus Samsung's UTC offset), but Android's camera writes it when recording **stops**: the S25 FE's `20261220_210543.mp4` (named at 21:05:43) is stamped 21:05:49 and lasts 4.73 s. So for files Android's camera wrote (tag `com.android.version`) filming started at stamp − duration; other files are taken as stamped at the start. Crops dates what it makes from that start (`Taken.kt`, tested in `TakenTest`; details in [devices/galaxy-s25-fe/README.md](devices/galaxy-s25-fe/README.md)):
+
+A test helper (`Dates.kt`) checks this rule on every file that the UI and work tests save, so a new way of saving can't forget it.
 
 | Artifact | Date |
 |---|---|

@@ -4,6 +4,17 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.21.0] - 2026-12-22
+
+### Added
+- **The strip follows the result:** scrub or play the lower timeline and the upper one shows where in the video that moment is, with a jump at each cut. Touch the strip, or press the shutter, and you go on from that moment. It used to stand still.
+
+### Fixed
+- The frame number beside the time was sometimes cut off (`f…`, `f2…`).
+
+### Tests
+- Every file that a test of the screen or of saving makes is checked for its date: the moment that was filmed, in every date field of an MP4, in a photo's EXIF, and in Android's "date taken" (`Dates.kt`).
+
 ## [0.20.0] - 2026-12-22
 
 The fifth step of the redesign, and the last one in code: the two sheets. The sixth, tuning the vibrations, needs the phone.

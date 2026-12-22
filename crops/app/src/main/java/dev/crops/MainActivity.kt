@@ -388,13 +388,13 @@ class MainActivity : AppCompatActivity() {
         // Half-width padding lets the first and last tiles reach the centre playhead.
         strip.addOnLayoutChangeListener { v, l, _, r, _, _, _, _, _ ->
             val pad = (r - l) / 2
-            if (v.paddingLeft != pad) { v.setPadding(pad, 0, pad, 0); centerOn(currentFrame()) }
+            if (v.paddingLeft != pad) { v.setPadding(pad, 0, pad, 0); centerOn(stripFrame()) }
         }
         strip.addOnScrollListener(object : RecyclerView.OnScrollListener() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING && !userScrubbing) {
+                    userScrubbing = true // first: the strip is the finger's now, no player's
                     focus(false)
-                    userScrubbing = true
                     frameLog.set("scrub", timeline.levelLabel())
                     scrubFrom = currentFrame(); scrubAt = now(); scrubSeeks = 0
                     player.pause()
@@ -432,6 +432,23 @@ class MainActivity : AppCompatActivity() {
 
     internal fun currentFrame() = if (pts.isEmpty()) 0 else Export.frameAt(pts, player.currentPosition)
 
+    /** The frame the strip stands at. It follows the result while that is looked at; [player] then waits elsewhere, unseen. */
+    internal fun stripFrame() = if (onResult) centred else currentFrame()
+    private var centred = 0
+    /** The result's frame that the strip last went to. */
+    private var followed: Int? = null
+
+    /** The strip shows where in the video the result is: along a clip, and with a jump at each cut. Over black it stays. */
+    private fun followStrip() {
+        val f = frameSeen() ?: return
+        if (f == followed) return
+        followed = f
+        centerOn(f)
+    }
+
+    /** The strip's player goes where the strip is, so that it can take over from there. */
+    private fun parkPlayer() { if (pts.isNotEmpty() && currentFrame() != centred) player.seekTo(Export.ms(pts, centred)) }
+
     /** The frame the centre playhead points at, from the strip's scroll position. */
     internal fun frameUnderPlayhead(): Int? {
         val cx = strip.width / 2f
@@ -449,6 +466,7 @@ class MainActivity : AppCompatActivity() {
     /** Scroll the strip so [frame] sits under the playhead. */
     internal fun centerOn(frame: Int) {
         if (pts.isEmpty()) return
+        centred = frame
         val (tile, fraction) = timeline.positionOf(frame)
         (strip.layoutManager as LinearLayoutManager).scrollToPositionWithOffset(tile, -(fraction * tilePx).roundToInt())
     }
@@ -488,7 +506,7 @@ class MainActivity : AppCompatActivity() {
     /** Zoom the strip, a little on every frame while the ring turns. New tiles are only needed when the level changes. */
     internal fun zoomTo(z: Float) {
         if (pts.isEmpty()) { timeline.zoomTo(z); return }
-        val f = currentFrame()
+        val f = stripFrame()
         val from = timeline.level
         result.scale = pxPerUs(z)
         if (timeline.zoomTo(z)) {
@@ -697,7 +715,8 @@ class MainActivity : AppCompatActivity() {
         shutter.onPress = {
             haptics.play(Feel.PRESS)
             strip.stopScroll() // a strip still gliding stops on the frame it shows
-            pressed = currentFrame(); pressedSeen = frameSeen(); pressedAt = now()
+            pressed = stripFrame(); pressedSeen = frameSeen(); pressedAt = now()
+            if (onResult) parkPlayer() // if it becomes a clip, the video has a head start
         }
         shutter.onPhoto = { photo() }
         shutter.onBegin = { beginClip() }
@@ -934,21 +953,22 @@ class MainActivity : AppCompatActivity() {
     private fun showPosition() {
         if (trimming) return
         if (pts.isEmpty()) { showTime(0, ""); return }
-        if (onResult) { showTime(result.position / 1000, getString(R.string.of, fmt(studio.length / 1000))); return }
+        if (onResult) { followStrip(); showTime(result.position / 1000, getString(R.string.of, fmt(studio.length / 1000))); return }
         val f = currentFrame()
         val from = began
         if (from != null) result.growing = pts[maxOf(from, f)] - pts[minOf(from, f)]
         else if (studio.blocks.isEmpty()) result.show(player.currentPosition * 1000)
-        showTime(Export.ms(pts, f), "f$f")
+        showTime(Export.ms(pts, f), "f$f", "f${pts.lastIndex}")
     }
 
-    /** Digits all as wide as each other in fields of a fixed width: the text can change on every frame without a new layout. */
-    private fun showTime(ms: Long, sub: String) {
-        fun set(v: TextView, text: String) {
-            if (v.text.length != text.length || v.layoutParams.width < 0) v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(text)).toInt() }
+    /** Digits are all as wide as each other, and each field has room for the longest it can get: the text changes on every frame without a new layout. */
+    private fun showTime(ms: Long, sub: String, longest: String = sub) {
+        fun set(v: TextView, text: String, room: String) {
+            if (v.tag != room.length) { v.tag = room.length; v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(room)).toInt() } }
             if (!v.text.contentEquals(text)) v.text = text
         }
-        set(time, fmt(ms)); set(timeSub, sub)
+        val end = maxOf(ms, pts.lastOrNull()?.div(1000) ?: 0, studio.length / 1000)
+        set(time, fmt(ms), fmt(end)); set(timeSub, sub, longest)
     }
 
     private val quiet = Runnable { note.isVisible = false }
@@ -1220,25 +1240,27 @@ class MainActivity : AppCompatActivity() {
             else if (began == null && pts.isNotEmpty()) Export.frameAt(pts, us / 1000).let { scrubTo(it); centerOn(it) }
         }
         result.onScrubEnd = {
-            if (onResult) { resultScrubbing = false; resultPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(result.position) } }
+            if (onResult) { resultScrubbing = false; resultPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(result.position) }; requestThumbs() }
             else { userScrubbing = false; player.isScrubbingModeEnabled = false; centerOn(currentFrame()) }
             Log.i(TAG, "result scrub to ${result.position / 1000} ms")
             frameLog.clear("result"); frameLog.flush()
         }
     }
 
-    /** Preview the result, or the strip. The one that is not looked at stands still, and the strip dims. */
+    /** Preview the result, or the strip. The strip dims and follows the result, so back on the strip the video goes on from the same moment. */
     internal fun focus(toResult: Boolean) {
         if (toResult == onResult || (toResult && (studio.blocks.isEmpty() || began != null))) return
         pause()
+        if (toResult) strip.stopScroll() // still gliding: it stops where it is, and then follows
         onResult = toResult
         frameLog.set("on", if (toResult) "result" else "strip")
+        followed = null
         stripLane.alpha = if (toResult) 0.55f else 1f
         if (toResult) {
             val p = resultPlayer ?: StudioPlayer(this, ::onResultPlaying).also { resultPlayer = it }
             loadResult()
             playerView.player = p.exo
-        } else playerView.player = player
+        } else { parkPlayer(); playerView.player = player; requestThumbs() }
         Log.i(TAG, "looking at the ${if (toResult) "result" else "strip"}")
         showPosition()
     }
@@ -1289,7 +1311,7 @@ class MainActivity : AppCompatActivity() {
         if (!onResult) return
         showPlaying(playing)
         if (playing) result.postOnAnimation(followResult)
-        else if (!resultScrubbing) { result.show(if (resultPlayer!!.ended) studio.length else resultPlayer!!.position); showPosition() }
+        else if (!resultScrubbing) { result.show(if (resultPlayer!!.ended) studio.length else resultPlayer!!.position); showPosition(); requestThumbs() }
     }
 
     private val followResult = object : Runnable {
@@ -1358,7 +1380,7 @@ class MainActivity : AppCompatActivity() {
         if (opening || trimming || (sessionId == null && work() == removed)) return null
         val id = sessionId ?: newId().also { sessionId = it }
         return SavedSession(id, 0, u.toString(), videoName, videoPath, p.pts.size, p.pts.last(), studio.clips, listOfNotNull(picked), began, studio.nextId,
-            currentFrame(), timeline.zoom, onResult,
+            stripFrame(), timeline.zoom, onResult,
             if (studio.blocks.isEmpty()) null else SavedSession.Edit(studio.blocks, studio.edited, result.position, result.layers))
     }
 
@@ -1709,6 +1731,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun requestThumbs() {
         val t = thumbs ?: return
+        if (onResult && (resultScrubbing || resultPlayer?.exo?.isPlaying == true)) return // the decoders are the result's; keyframes will do till it stands
         if (!timeline.perFrame && timeline.stepMs > 1_000) return
         // The tiles laid out now (LinearLayoutManager's "visible" checks exclude the strip's half-screen padding).
         val first = strip.getChildAt(0)?.let(strip::getChildAdapterPosition)?.takeIf { it >= 0 } ?: return
@@ -1716,7 +1739,7 @@ class MainActivity : AppCompatActivity() {
         val n = last - first + 1
         val from = timeline.firstFrame((first - n).coerceAtLeast(0))
         val to = timeline.lastFrame((last + n).coerceAtMost(timeline.tileCount - 1))
-        val centre = currentFrame()
+        val centre = stripFrame()
         t.request(maxOf(from, centre - 225)..minOf(to, centre + 225))
     }
 
