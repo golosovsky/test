@@ -23,6 +23,8 @@ class FakeMediaStore : ContentProvider() {
         /** Gallery's "date taken" (ms) the app gave each file on insert. */
         val taken = ConcurrentHashMap<File, Long>()
         private val ids = AtomicLong()
+        /** Files being written: no other app sees them. */
+        val pending: MutableSet<Uri> = ConcurrentHashMap.newKeySet()
     }
 
     override fun onCreate() = true
@@ -33,7 +35,7 @@ class FakeMediaStore : ContentProvider() {
         var f = File(dir, name); var n = 0
         while (!f.createNewFile()) f = File(dir, "${name.substringBeforeLast('.')} (${++n}).${name.substringAfterLast('.')}")
         values.getAsLong(MediaStore.MediaColumns.DATE_TAKEN)?.let { taken[f] = it }
-        return ContentUris.withAppendedId(uri, ids.incrementAndGet()).also { files[it] = f }
+        return ContentUris.withAppendedId(uri, ids.incrementAndGet()).also { files[it] = f; if (values.getAsInteger(MediaStore.MediaColumns.IS_PENDING) == 1) pending += it }
     }
 
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor =
@@ -59,6 +61,12 @@ class FakeMediaStore : ContentProvider() {
     }
 
     override fun getType(uri: Uri): String? = null
-    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int = error("app tried to modify $uri")
-    override fun delete(uri: Uri, selection: String?, args: Array<String>?): Int = error("app tried to delete $uri")
+    override fun update(uri: Uri, values: ContentValues?, selection: String?, args: Array<String>?): Int {
+        check(pending.remove(uri) && values!!.keySet() == setOf(MediaStore.MediaColumns.IS_PENDING) && values.getAsInteger(MediaStore.MediaColumns.IS_PENDING) == 0) { "app tried to modify $uri" }
+        return 1
+    }
+    override fun delete(uri: Uri, selection: String?, args: Array<String>?): Int {
+        check(pending.remove(uri)) { "app tried to delete $uri" } // only a file of its own that it couldn't finish
+        files.remove(uri)!!.delete(); return 1
+    }
 }

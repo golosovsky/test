@@ -29,8 +29,8 @@ interface Engine {
     fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean
     /** The last lines FFmpeg wrote when a run on this thread last failed. */
     fun failure(): String? = failed.get()
-    /** Stop every FFmpeg run in progress (it then returns false). */
-    fun cancel() {}
+    /** Stop the FFmpeg run that [of] is waiting for, if any (it then returns false). Others go on. */
+    fun cancel(of: Thread) {}
     /** Run ffmpeg with its output ([Export.PIPE]) going to [read] through memory; [read] gets all of it. */
     fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean
     fun version(): String
@@ -66,7 +66,8 @@ object FFmpegKitEngine : Engine {
         val s = FFmpegSession.create(args.toTypedArray(), null, null, {
             onStats(Stats(it.videoFrameNumber.toLong(), it.videoFps.toDouble(), it.time.toLong(), it.size, it.bitrate, it.speed))
         }, LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
-        FFmpegKitConfig.ffmpegExecute(s)
+        running[Thread.currentThread()] = s.sessionId
+        try { FFmpegKitConfig.ffmpegExecute(s) } finally { running.remove(Thread.currentThread()) }
         Log.i(TAG, "ffmpeg ${s.command}: rc=${s.returnCode} in ${s.duration} ms ${s.failStackTrace ?: ""}")
         if (!ReturnCode.isSuccess(s.returnCode)) Engine.failed(s.allLogsAsString.orEmpty() + (s.failStackTrace ?: ""))
         return ReturnCode.isSuccess(s.returnCode)
@@ -89,7 +90,8 @@ object FFmpegKitEngine : Engine {
         return ok
     }
 
-    override fun cancel() = com.antonkarpenko.ffmpegkit.FFmpegKit.cancel()
+    private val running = java.util.concurrent.ConcurrentHashMap<Thread, Long>()
+    override fun cancel(of: Thread) { running[of]?.let { com.antonkarpenko.ffmpegkit.FFmpegKit.cancel(it) } }
 }
 
 /**

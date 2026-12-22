@@ -96,6 +96,13 @@ object Compress {
 
     fun preset(id: String) = PRESETS.first { it.id == id }
 
+    /** The presets offered beside the original: at most [MOST], chosen in Settings. */
+    const val KEY = "presets"
+    const val MOST = 4
+    val DEFAULT = setOf("hevchw", "h264q", "hevc", "hevc26")
+    fun on(context: android.content.Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).getStringSet(KEY, DEFAULT)!!
+        .let { ids -> PRESETS.filter { it.id in ids } }
+
     /**
      * One FFmpeg run: the whole video, re-encoded with [preset], to [out]. [hwDecode]: the phone's MediaCodec
      * decodes (frees the CPU for x265/x264); the app retries without it if the phone refuses.

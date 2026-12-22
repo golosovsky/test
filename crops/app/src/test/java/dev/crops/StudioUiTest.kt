@@ -251,7 +251,7 @@ class StudioUiTest {
         a.findViewById<View>(R.id.studio_discard).performClick(); later(); assertEquals(View.VISIBLE, button.visibility)
         val length = s.length; val shots = s.shots()
         settle(); button.performClick(); idle()
-        assertTrue(a.exporting && !button.isEnabled); assertTrue(status(a), status(a).contains("_studio_"))
+        assertTrue(a.exporting); assertEquals("Cancel", (button as android.widget.TextView).text.toString()); assertTrue(status(a), status(a).contains("_studio_"))
         shot(a, "21_studio_exporting")
         val service = shadowOf(a.application).nextStartedService
         assertEquals("a service keeps it going when minimized", WorkService::class.java.name, service.component!!.className)

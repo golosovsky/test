@@ -51,13 +51,13 @@ class DesktopEngine(private val ffDir: String) : Engine {
             }
         }
         val ok = p.waitFor() == 0
-        running -= p
+        running -= Thread.currentThread()
         if (!ok) { System.err.println(err.takeLast(600)); Engine.failed(err.toString()) }
         return ok
     }
 
-    override fun cancel() { running.forEach { it.destroy() } }
-    private val running = java.util.concurrent.CopyOnWriteArrayList<Process>()
+    override fun cancel(of: Thread) { running[of]?.destroy() }
+    private val running = ConcurrentHashMap<Thread, Process>()
 
     /** Desktop FFmpeg is its own process: "pipe:1" is its stdout. */
     override fun stream(args: List<String>, read: (InputStream) -> Unit): Boolean {
@@ -73,7 +73,7 @@ class DesktopEngine(private val ffDir: String) : Engine {
         }
         val b = ProcessBuilder(listOf("$ffDir/$tool") + resolved)
         if (!stderr) b.redirectError(ProcessBuilder.Redirect.to(File("/dev/null")))
-        return b.start().also { if (stderr) running += it }
+        return b.start().also { if (stderr) running[Thread.currentThread()] = it }
     }
 
     fun run(tool: String, args: List<String>): ByteArray {

@@ -14,7 +14,12 @@
     <string name="hint_open">Open a video to start.</string>
     <string name="position">f%1$d / %2$d · %3$s · 1 tile = %4$s</string>
     <string name="exporting">Exporting %1$s…</string>
-    <string name="saved">Saved %1$s (%2$.1f s)</string>
+    <string name="saved">Saved %1$s (%2$s, %3$.1f s)</string>
+    <string name="original">Original</string>
+    <string name="original_then">Original, then %1$s</string>
+    <string name="presets">Presets when saving (at most 4)</string>
+    <string name="presets_none">Only the original</string>
+    <string name="presets_most">At most %1$d: switch one off first.</string>
     <string name="failed">Export failed. Try again in Projects; details in Logs.</string>
     <string name="tab_crops">Crops</string>
     <string name="tab_studio">Studio</string>
@@ -41,7 +46,8 @@
     <string name="compressing">%1$s: %2$s…</string>
     <string name="compressed">Saved %1$s: %2$s → %3$s (%4$d%%) in %5$s</string>
     <string name="compress_failed">Compression failed. Try again in Projects; details in Logs.</string>
-    <string name="compress_cancelled">Compression cancelled.</string>
+    <string name="cancelled">Cancelled.</string>
+    <string name="compress_failed_export_saved">Compression failed; the export is saved. Try again in Projects; details in Logs.</string>
     <string name="compressed_videos">Compressed videos · Download/crops/compressed</string>
     <string name="no_compressed">None yet</string>
     <string name="no_compressed_details">Pick a preset above. Each result is a new file; tap one to work on it.</string>

@@ -35,6 +35,13 @@ class StorageFragment : PreferenceFragmentCompat() {
             setEntries(R.array.audio_lane_names); setEntryValues(R.array.audio_lane_values); setDefaultValue(LANE_DEFAULT)
             summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
         })
+        // The presets that holding Export offers beside the original.
+        timeline.addPreference(androidx.preference.MultiSelectListPreference(requireContext()).apply {
+            key = Compress.KEY; setTitle(R.string.presets); isIconSpaceReserved = false
+            entries = Compress.PRESETS.map { it.name }.toTypedArray(); entryValues = Compress.PRESETS.map { it.id }.toTypedArray(); setDefaultValue(Compress.DEFAULT)
+            setSummaryProvider { p -> Compress.PRESETS.filter { it.id in (p as androidx.preference.MultiSelectListPreference).values }.joinToString { it.name }.ifEmpty { getString(R.string.presets_none) } }
+            setOnPreferenceChangeListener { _, ids -> ((ids as Set<*>).size <= Compress.MOST).also { if (!it) android.widget.Toast.makeText(requireContext(), getString(R.string.presets_most, Compress.MOST), android.widget.Toast.LENGTH_LONG).show() } }
+        })
         val context = requireContext().applicationContext
         thread(name = "storage") { Storage.measure(context).let { r -> activity?.runOnUiThread { if (isAdded) show(r) } } }
     }

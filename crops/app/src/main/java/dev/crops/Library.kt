@@ -13,6 +13,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.content.contentValuesOf
 import androidx.recyclerview.widget.RecyclerView
 import coil3.load
 import coil3.video.videoFramePercent
@@ -42,6 +43,30 @@ object Library {
             }
         }
         return out.sortedWith(compareByDescending<Item> { it.addedMs }.thenByDescending { ContentUris.parseId(it.uri) })
+    }
+
+    fun name(context: Context, item: Uri) =
+        context.contentResolver.query(item, arrayOf(MediaStore.MediaColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    /**
+     * Save a NEW file in Download/[folder] through MediaStore, which picks "name (1).mp4" if [name] is taken. It is pending until
+     * it is whole: no other app sees half a file, and Android deletes one that is never finished. Crops holds no storage
+     * permission, so it can't change or delete anything it did not make.
+     */
+    fun save(context: Context, folder: String, name: String, mime: String, takenUs: Long? = null, write: (java.io.OutputStream) -> Unit): Uri {
+        val store = context.contentResolver
+        val item = store.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, contentValuesOf(
+            MediaStore.MediaColumns.RELATIVE_PATH to "${android.os.Environment.DIRECTORY_DOWNLOADS}/$folder",
+            MediaStore.MediaColumns.DISPLAY_NAME to name,
+            MediaStore.MediaColumns.MIME_TYPE to mime,
+            MediaStore.MediaColumns.IS_PENDING to 1,
+        ).apply { takenUs?.let { put(MediaStore.MediaColumns.DATE_TAKEN, Math.floorDiv(it, 1000L)) } }) // Gallery's "date taken"
+            ?: error("MediaStore refused $name")
+        try {
+            store.openOutputStream(item)!!.use(write)
+            store.update(item, contentValuesOf(MediaStore.MediaColumns.IS_PENDING to 0), null, null)
+        } catch (e: Exception) { store.delete(item, null, null); throw e } // half of this very file
+        return item
     }
 
     /**

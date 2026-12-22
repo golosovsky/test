@@ -79,6 +79,9 @@ object Export {
             "-c:v", "png", "-compression_level", "3", "-update", "1", out) // zlib level 3: half the encode time of the default, 4% bigger, still lossless
     }
 
+    /** Read what the app needs to know about a video; [input] gives a fresh URL for each ffprobe run (see Engine.input). */
+    fun probe(input: () -> String): Probe? = parseProbe(Engine.instance.ffprobe(probeStreamsArgs(input())), Engine.instance.ffprobe(probeFramesArgs(input())))
+
     /** ffprobe arguments that list every video packet's pts. Reads the index only, no decoding. */
     fun probeFramesArgs(url: String) =
         listOf("-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0", url)

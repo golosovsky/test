@@ -171,6 +171,7 @@ class Sessions(private val dir: File) {
 
     companion object {
         private const val REMOVED = "removed"
+        fun of(context: android.content.Context) = Sessions(File(context.filesDir, "sessions"))
         val io: ExecutorService = Executors.newSingleThreadExecutor { Thread(it, "projects") }
         /** The job running in this process, if any. */
         @Volatile internal var live: String? = null
