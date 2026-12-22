@@ -52,6 +52,9 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
     /** The timeline as it is now, untouched by later edits. */
     fun snapshot() = Studio(pts, emptyList()).also { it.blocks = blocks }
 
+    /** A timeline as it was saved: its rows, and whether they were edited by hand. */
+    constructor(pts: LongArray, rows: List<Block>, edited: Boolean) : this(pts, emptyList()) { blocks = rows; this.edited = edited; settle() }
+
     /** Go back to earlier [blocks] (Discard). */
     fun restore(to: List<Block>) { blocks = to; runCache = null }
 

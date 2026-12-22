@@ -24,9 +24,9 @@ import coil3.video.videoFramePercent
 object Library {
     data class Item(val uri: Uri, val name: String, val size: Long, val addedMs: Long, val durationMs: Long)
 
-    /** One row: [video] rows show a frame of it; [onClick] null = informational (empty state); [header] = a section title. */
+    /** One row: [video] rows show a frame of it; [onClick] null = informational (empty state); [onHold] = long press; [header] = a section title. */
     data class Row(val title: String, val details: String, val video: Uri? = null, val key: Uri? = null,
-                   val header: Boolean = false, val image: Uri? = null, val onClick: (() -> Unit)? = null)
+                   val header: Boolean = false, val image: Uri? = null, val onHold: (() -> Unit)? = null, val onClick: (() -> Unit)? = null)
 
     /** Files in Download/[folder] (not its subfolders), newest first. */
     fun files(context: Context, folder: String): List<Item> {
@@ -116,6 +116,8 @@ object Library {
             h.itemView.isActivated = row.key != null && row.key == active
             h.itemView.isClickable = row.onClick != null
             h.itemView.setOnClickListener(row.onClick?.let { f -> View.OnClickListener { f() } })
+            h.itemView.setOnLongClickListener(row.onHold?.let { f -> View.OnLongClickListener { f(); true } })
+            h.itemView.isLongClickable = row.onHold != null
         }
     }
 }

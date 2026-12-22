@@ -19,6 +19,13 @@ class Session {
     var nextId = 1
         private set
 
+    /** Back to a saved state. */
+    fun restore(s: SavedSession) {
+        clips.clear(); clips += s.clips
+        selection.clear(); selection += s.picks
+        multi = s.multi && s.picks.isNotEmpty(); pendingIn = s.pendingIn; nextId = s.nextId
+    }
+
     /** First press sets IN at [frame]; the second sets OUT and creates the clip (either order works). */
     fun mark(frame: Int): Clip? {
         val start = pendingIn ?: run { pendingIn = frame; return null }

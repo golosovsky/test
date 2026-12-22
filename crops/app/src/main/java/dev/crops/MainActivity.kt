@@ -111,10 +111,15 @@ class MainActivity : AppCompatActivity() {
     private val tileWidth by lazy { resources.getDimensionPixelSize(R.dimen.tile_width) }
 
     private val pick = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
-        u ?: return@registerForActivityResult
+        if (u == null) { // nothing picked, and nothing open: maybe an earlier edit is what's wanted
+            relink = null
+            if (uri == null && sessions.list().isNotEmpty()) tabs.selectedItemId = R.id.tab_sessions
+            return@registerForActivityResult
+        }
         // Keep read access across restarts, so snapshots of this video's artifacts can go back to it.
         runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-        open(u)
+        val s = relink; relink = null
+        open(u, s)
     }
 
     private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Log.i(TAG, "notifications ${if (it) "allowed" else "refused: exports still run, without their progress in the shade"}") }
@@ -138,6 +143,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onStop() {
         super.onStop()
+        // The last moment Android promises: after this it may end the app without another word.
+        keepSession("app minimized", wait = true)
         WorkService.title?.let { Log.i(TAG, "app minimized while working: $it") }
     }
 
@@ -215,7 +222,10 @@ class MainActivity : AppCompatActivity() {
 
         Log.i(TAG, "launch ${intent?.action} ${intent?.data}")
         val incoming = intent?.data ?: IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-        if (incoming != null) open(incoming) else pick.launch(arrayOf("video/*"))
+        // Android ended the app in the background and the user came back to it: go on where they were.
+        val left = savedInstanceState?.getString(SESSION)?.let(sessions::load)
+        if (left != null) { Log.i(TAG, "session ${left.id}: Android had ended the app"); restoreSession(left) }
+        else if (incoming != null) open(incoming) else pick.launch(arrayOf("video/*"))
         refresh()
     }
 
@@ -229,8 +239,14 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
     }
 
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        sessionId?.let { out.putString(SESSION, it) }
+    }
+
     override fun onDestroy() {
         frameLog.stop()
+        saver.shutdown()
         mixer.shutdown()
         mixRun++ // a mix still running throws its result away
         studioPlayer?.exo?.release()
@@ -240,13 +256,17 @@ class MainActivity : AppCompatActivity() {
 
     // ---- open + probe -------------------------------------------------------------------------
 
-    private fun open(u: Uri) {
-        uri = u
+    /** Open video [u], and once it is read put [saved]'s edit on it. */
+    private fun open(u: Uri, saved: SavedSession? = null) {
+        keepSession("another video opened")
+        sessionId = null; sessionText = null; restoring = null
+        uri = u; probe = null; session = Session()
         resetStudio()
-        probe = null; presets.probe = null; timeline = Timeline(LongArray(0)); session = Session(); problem = null; thumbs = null; wave = null; loudness = null
+        presets.probe = null; timeline = Timeline(LongArray(0)); problem = null; thumbs = null; wave = null; loudness = null
         val fileName = runCatching { contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
             if (it.moveToFirst()) it.getString(0) else null
         } }.getOrNull() ?: u.lastPathSegment ?: "video"
+        videoName = fileName
         baseName = fileName.substringBeforeLast('.') // MediaStore makes the final name file-system safe
         contextName.text = "🎬 $fileName"
         contextPath.visibility = View.GONE
@@ -282,6 +302,7 @@ class MainActivity : AppCompatActivity() {
                 refresh()
                 if (p != null) { centerOn(currentFrame()); strip.post { requestThumbs() } }
                 applyLaneStyle()
+                if (p != null && saved != null) resumeSession(saved, p)
             }
         }
     }
@@ -637,6 +658,7 @@ class MainActivity : AppCompatActivity() {
         }
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         showPosition()
+        keepSession("edited")
     }
 
     private fun logSelection(what: String) =
@@ -769,7 +791,7 @@ class MainActivity : AppCompatActivity() {
             .forEach { Log.i(TAG, "codec ${if (it.isEncoder) "encoder" else "decoder"} ${it.name} ${it.supportedTypes.joinToString()} hw=${it.isHardwareAccelerated}, up to ${it.supportedTypes.maxOf { t -> it.getCapabilitiesForType(t).maxSupportedInstances }} at once") }
     }.onFailure { Log.e(TAG, "device info", it) }
 
-    // ---- tabs: Crops / Compress / Artifacts / Logs ------------------------------------------------------
+    // ---- tabs: Crops / Studio / Compress / Artifacts / Sessions / Logs ------------------------------------------------------
 
     internal fun showTab(id: Int) {
         if (id == tab) return
@@ -778,7 +800,7 @@ class MainActivity : AppCompatActivity() {
         player.pause()
         tab = id
         showStudioStep() // the editor, or Studio's timeline in its place
-        library.visibility = if (id == R.id.tab_artifacts || id == R.id.tab_logs) View.VISIBLE else View.GONE
+        library.visibility = if (id == R.id.tab_artifacts || id == R.id.tab_sessions || id == R.id.tab_logs) View.VISIBLE else View.GONE
         compressList.visibility = if (id == R.id.tab_compress) View.VISIBLE else View.GONE
         // The lists scroll inside the editor's space (it stays laid out, invisible), so the player keeps its size.
         if (id != R.id.tab_crops && editor.height > 0) for (l in listOf(compressList, library, studioPanel)) l.layoutParams = l.layoutParams.apply { height = editor.height }
@@ -787,11 +809,12 @@ class MainActivity : AppCompatActivity() {
             R.id.tab_studio -> if (arranging) showStudioPosition() else refresh()
             R.id.tab_compress -> showCompress()
             R.id.tab_artifacts -> { tabs.removeBadge(R.id.tab_artifacts); showArtifacts() }
+            R.id.tab_sessions -> showSessions()
             R.id.tab_logs -> showLogs()
         }
     }
 
-    private fun tabName(id: Int) = when (id) { R.id.tab_studio -> "studio"; R.id.tab_compress -> "compress"; R.id.tab_artifacts -> "artifacts"; R.id.tab_logs -> "logs"; else -> "crops" }
+    private fun tabName(id: Int) = when (id) { R.id.tab_studio -> "studio"; R.id.tab_compress -> "compress"; R.id.tab_artifacts -> "artifacts"; R.id.tab_sessions -> "sessions"; R.id.tab_logs -> "logs"; else -> "crops" }
 
     /** A new file in Artifacts: refresh it if it's on screen, else a badge on its tab. */
     private fun newArtifact() {
@@ -868,6 +891,111 @@ class MainActivity : AppCompatActivity() {
 
     private fun displayName(item: Uri) =
         contentResolver.query(item, arrayOf(MediaStore.Downloads.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
+
+    // ---- sessions ---------------------------------------------------------------------------------------
+
+    internal val sessions by lazy { Sessions(File(filesDir, "sessions")) }
+    private val saver = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "save-session") }
+    /** The open edit's session, from its first mark on; and its last saved text, so that nothing is written twice. */
+    internal var sessionId: String? = null
+        private set
+    private var sessionText: String? = null
+    private var videoName = ""
+    /** A restored timeline's white line and zoom, until its first showing. */
+    private var restoring: SavedSession.Edit? = null
+    /** The session waiting for its video to be picked again. */
+    private var relink: SavedSession? = null
+
+    /** The edit as it is now, or null while there is nothing to keep. */
+    private fun sessionNow(): SavedSession? {
+        val u = uri ?: return null; val p = probe ?: return null
+        if (session.clips.isEmpty() && session.pendingIn == null) return null
+        val id = sessionId ?: (stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)).also { sessionId = it }
+        return SavedSession(id, 0, u.toString(), videoName, contextPath.text.toString(), p.pts.size, p.pts.last(),
+            session.clips.toList(), session.selection.toList(), session.multi, session.pendingIn, session.nextId,
+            currentFrame(), timeline.zoom, tab == R.id.tab_studio,
+            studio?.let { s -> restoring?.copy(rows = s.blocks) ?: SavedSession.Edit(s.blocks, s.edited, studioTimeline.position, studioZoom, arranging) })
+    }
+
+    /** Write the open edit to its file if it changed: after every edit, and when the app leaves the screen ([wait]: before going on). */
+    private fun keepSession(why: String, wait: Boolean = false) {
+        val s = sessionNow()
+        if (s == null) { // its last clip was removed
+            if (probe != null) sessionId?.let { id -> sessionId = null; sessionText = null; saver.execute { sessions.delete(id) }; Log.i(TAG, "session $id: empty now, removed") }
+            return
+        }
+        val text = s.encode()
+        if (text != sessionText) {
+            sessionText = text
+            saver.execute {
+                runCatching { val t = now(); val n = sessions.save(s.copy(savedMs = System.currentTimeMillis())); Log.i(TAG, "session ${s.id} saved ($why): ${s.clips.size} clips, $n bytes in ${now() - t} ms") }
+                    .onFailure { Log.e(TAG, "session ${s.id} not saved", it) }
+            }
+        }
+        if (wait) runCatching { saver.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
+    }
+
+    /** Sessions: every edit left behind, last used first. Tap goes on with it, hold removes it. */
+    internal fun showSessions() {
+        val all = runCatching { saver.submit<List<SavedSession>> { sessions.list() }.get() }.onFailure { Log.e(TAG, "sessions", it) }.getOrDefault(emptyList())
+        fun key(id: String) = Uri.parse("session:$id")
+        rows.rows = all.map { s ->
+            val what = listOfNotNull(resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size), getString(R.string.session_timeline).takeIf { s.studio != null },
+                DateUtils.formatDateTime(this, s.savedMs, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)).joinToString(" · ")
+            Library.Row(s.name, what, video = Uri.parse(s.video), key = key(s.id), onHold = { removeSession(s) }) { restoreSession(s) }
+        }.ifEmpty { listOf(Library.Row(getString(R.string.no_sessions), getString(R.string.no_sessions_details))) }
+        rows.active = sessionId?.let(::key)
+        status.text = getString(R.string.sessions_hint)
+        Log.i(TAG, "sessions: ${all.size}")
+    }
+
+    private fun removeSession(s: SavedSession) {
+        com.google.android.material.dialog.MaterialAlertDialogBuilder(this).setTitle(getString(R.string.session_remove, s.name)).setMessage(R.string.session_remove_details)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.remove) { _, _ ->
+                Log.i(TAG, "session ${s.id} removed")
+                saver.execute { sessions.delete(s.id) }
+                if (s.id == sessionId) { sessionId = null; sessionText = null } // the open edit goes on; its next change starts a new session
+                if (tab == R.id.tab_sessions) showSessions()
+            }.show()
+    }
+
+    /** Go on with [s]: its video, clips and timeline, on the tab it was left on. */
+    internal fun restoreSession(s: SavedSession) {
+        if (exporting || compressing != null) { Toast.makeText(this, R.string.busy, Toast.LENGTH_SHORT).show(); return }
+        val there = if (s.studioTab) R.id.tab_studio else R.id.tab_crops
+        if (s.id == sessionId) { tabs.selectedItemId = there; return }
+        val u = Uri.parse(s.video)
+        val readable = runCatching { contentResolver.openFileDescriptor(u, "r")!!.close() }.onFailure { Log.w(TAG, "session ${s.id}: can't read $u: $it") }.isSuccess
+        if (!readable) { // deleted, moved, or shared to Crops only for that one time: the user can point to it
+            Toast.makeText(this, getString(R.string.session_find_video, s.name), Toast.LENGTH_LONG).show()
+            relink = s
+            pick.launch(arrayOf("video/*"))
+            return
+        }
+        Log.i(TAG, "session ${s.id}: restoring ${s.clips.size} clips of ${s.name}")
+        open(u, s)
+        tabs.selectedItemId = there
+    }
+
+    /** The video is read: put the edit back, unless it is another video. */
+    private fun resumeSession(s: SavedSession, p: Export.Probe) {
+        if (!s.matches(p)) {
+            Log.w(TAG, "session ${s.id}: another video: ${p.pts.size} frames to ${p.pts.last()} us, saved ${s.frames} to ${s.lastUs}")
+            Toast.makeText(this, getString(R.string.session_other_video, s.name), Toast.LENGTH_LONG).show()
+            return
+        }
+        sessionId = s.id
+        session.restore(s)
+        zoomTo(s.zoom); wheel.show(s.zoom)
+        player.seekTo(Export.ms(pts, s.frame)); centerOn(s.frame)
+        s.studio?.let { e -> studio = Studio(p.pts, e.rows, e.edited); restoring = e }
+        tabs.selectedItemId = if (s.studioTab) R.id.tab_studio else R.id.tab_crops
+        val timelineToo = s.studioTab && s.studio?.open == true
+        if (timelineToo) arrange()
+        refresh()
+        Log.i(TAG, "session ${s.id}: restored ${s.clips.size} clips${if (s.pendingIn != null) " and an IN" else ""}, f${s.frame}${s.studio?.let { ", timeline of ${it.rows.size} rows" } ?: ""}, ${sinceOpen()}")
+    }
 
     // ---- snapshot ---------------------------------------------------------------------------------------
 
@@ -1025,6 +1153,7 @@ class MainActivity : AppCompatActivity() {
         val cuts = studioPlayer!!.load(src, s, studioTimeline.position)
         mixStudio(src, s, probe?.hasAudio == true)
         showStudioPosition()
+        keepSession("timeline edited")
         Log.i(TAG, "studio edit: ${if (cuts) "new cuts loaded in ${now() - started} ms" else "same picture, not touched; new sound to come"}")
     }
 
@@ -1069,11 +1198,13 @@ class MainActivity : AppCompatActivity() {
             Log.i(TAG, "studio: ${clips.joinToString { "#${it.id} f${it.a}..f${it.b}" }}, ${s.length / 1000} ms, ${s.runs().size} runs")
             if (studioPlayer == null) studioPlayer = StudioPlayer(this, ::onStudioPlaying)
             if (kept != null) Log.i(TAG, "studio: edits kept, rows ${s.blocks.joinToString { "#${it.id}" }}")
-            studioTimeline.studio = s; studioTimeline.loudness = loudness; studioTimeline.show(0)
+            val back = restoring; restoring = null
+            val at = back?.at?.coerceIn(0, s.length) ?: 0
+            studioTimeline.studio = s; studioTimeline.loudness = loudness; studioTimeline.show(at)
             // The finest zoom that still shows the whole new video at once.
             val span = (resources.displayMetrics.widthPixels / 2).toDouble()
-            zoomStudio(Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
-            studioPlayer!!.load(src, s, 0)
+            zoomStudio(back?.zoom ?: Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
+            studioPlayer!!.load(src, s, at)
             mixStudio(src, s, p.hasAudio)
             if (p.hasAudio) loadLane(src, "loudness") // the rows' sound curves
         }
@@ -1081,6 +1212,7 @@ class MainActivity : AppCompatActivity() {
         showStudioStep()
         studioWheel.show(studioZoom)
         showStudioPosition()
+        keepSession("on the timeline")
     }
 
     private var studioOrder = emptyList<Int>()
@@ -1504,6 +1636,8 @@ const val LANE_KEY = "audio_lane"
 /** Snapshots' folder under Download. */
 const val SNAPSHOTS = "crops/snapshots"
 const val STUDIO_FOLDER = "crops/studio"
+/** The open session's id, in what Android keeps when it ends the app. */
+private const val SESSION = "session"
 const val LANE_LINE = "line"
 const val LANE_AREA = "area"
 const val LANE_BARS = "bars"
