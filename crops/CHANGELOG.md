@@ -4,6 +4,14 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.21.1] - 2026-12-22
+
+### Fixed
+- **Pause stepped back** one or two frames. The player gives the screen frames up to 50 ms ahead of its clock, and Crops then went to the clock's frame. It now stays on the frame you see, and a clip made by holding the shutter ends on that frame too.
+- **The result, paused,** stood one or two frames behind its own picture, so a photo from there was not quite what you saw.
+- The result's preview could skip a clip's first frame, or show the frame after the one asked for: FFmpeg and ExoPlayer differ by a millionth of a second about when a frame begins. Exports were always right.
+- Paused in the very moment of a cut, the result kept showing the old clip's last frame.
+
 ## [0.21.0] - 2026-12-22
 
 ### Added

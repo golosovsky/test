@@ -96,6 +96,18 @@ object Export {
     /** Frame shown when the player sits at [posMs]: the last frame whose floor(ms) <= posMs. */
     fun frameAt(pts: LongArray, posMs: Long) = (countBelow(pts, (posMs + 1) * 1000) - 1).coerceAtLeast(0)
 
+    /** How far ahead of its clock ExoPlayer gives the screen a frame: 50 ms (its early scheduling threshold), and room for the clock's own error. */
+    const val AHEAD_US = 100_000L
+
+    /**
+     * The frame a player rests on when it is paused at [posMs]. It hands frames to the screen ahead of its clock ([AHEAD_US]),
+     * and those still appear after the pause: the last one, [handedUs], is a frame or two later than the clock says.
+     */
+    fun restingFrame(pts: LongArray, posMs: Long, handedUs: Long): Int {
+        val byClock = frameAt(pts, posMs)
+        return if (handedUs - posMs * 1000 in 0..AHEAD_US) maxOf(byClock, countBelow(pts, handedUs + 500) - 1) else byClock
+    }
+
     /** First frame at or after [timeMs]: where a timeline tile starting at that time lands. */
     fun firstFrameFrom(pts: LongArray, timeMs: Long) = countBelow(pts, timeMs * 1000).coerceAtMost(pts.size - 1)
 

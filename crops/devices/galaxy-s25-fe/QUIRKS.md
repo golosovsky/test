@@ -22,6 +22,12 @@ Long clips average 29.84 fps, not 30.
 
 ## Playing
 
+### The picture is ahead of the player's clock
+- **Seen:** every pause went back one or two frames (owner's recording and log, 0.21.0: paused at 11845 ms, Crops went to 11822 ms, f324, while f326 was on screen).
+- **Why:** ExoPlayer gives the screen each frame up to 50 ms before its time, and what was given still appears after a pause. Its position says nothing about that.
+- **Now:** the last frame given (`setVideoFrameMetadataListener`) is where a pause rests. Asked for behind the playback thread, which may give one more before it hears of the pause.
+- **Tests:** `PauseTest`, with Robolectric's pretend decoder; it runs ahead of the clock just the same.
+
 ### One decoder freezes at cuts
 - **Seen:** Studio's preview (0.12.0) stood still for 1250 ms at one cut and 150 ms at another: the HEVC decoder first had to catch up from the previous keyframe.
 - **Now:** a second decoder warms up ahead of the cut (ExoPlayer's pre-warming). Later log: longest wait 42 ms, nothing dropped, and the owner finds cuts smooth.

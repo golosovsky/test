@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.21.0, branch `claude/jolly-tesla-w0ezei`._
+_Last updated: 2026-12-22, version 0.21.1, branch `claude/jolly-tesla-w0ezei`._
 
 ## In short
 
@@ -19,6 +19,7 @@ _Last updated: 2026-12-22, version 0.21.0, branch `claude/jolly-tesla-w0ezei`._
 |---|---|---|
 | confirmed on the phone | Cuts play smoothly (second decoder) | `StudioPlayer.kt` |
 | confirmed on the phone (0.20.0: the owner's recording, and their word that all of it works "perfectly well") | The one screen: shutter, trim grips on the strip, result row. **Only add to it; don't change how it works or looks unasked** | `Shutter.kt`, `ResultView.kt`, `UiTest`, `ResultUiTest` |
+| tested here with a pretend decoder, **not yet on the phone** | Pause rests on the frame on screen, on both timelines (0.21.1) | `MainActivity.rest`, `StudioPlayer.rest`, `Export.restingFrame`, `PauseTest` |
 | tested here, **not yet on the phone** | The strip follows the result, with a jump at each cut (0.21.0) | `MainActivity.followStrip`, `ResultUiTest` |
 | tested here, on every saved file | Everything made is dated when it was filmed. An upload to Google Photos is untried | `Taken.kt`, `Dates.kt` |
 | tested here, **not yet on the phone** | Muting never touches the picture | `MixSound.kt`, `ResultUiTest` |

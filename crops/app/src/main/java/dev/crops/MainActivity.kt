@@ -30,6 +30,7 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.isVisible
 import androidx.core.view.updateLayoutParams
 import androidx.core.view.updatePadding
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -192,6 +193,7 @@ class MainActivity : AppCompatActivity() {
         }
         player = ExoPlayer.Builder(this).build()
         player.addAnalyticsListener(playerLog)
+        player.setVideoFrameMetadataListener { us, _, _, _ -> handed = us }
         playerView = findViewById(R.id.player)
         playerView.player = player
         player.addListener(object : Player.Listener {
@@ -200,10 +202,11 @@ class MainActivity : AppCompatActivity() {
                 if (isPlaying && heldAt > 0) { Log.i(TAG, "shutter: playing ${now() - heldAt} ms after the clip began, ${now() - pressedAt} ms after the press"); heldAt = 0 }
                 if (onResult) return
                 showPlaying(isPlaying)
-                if (isPlaying) strip.postOnAnimation(followPlayback) else if (!trimming) snapToFrame()
+                if (isPlaying) strip.postOnAnimation(followPlayback) else if (!trimming) rest()
             }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED && began != null && !onResult) endClip() }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
+                if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++
                 if (onResult || trimming) return
                 if (reason == Player.DISCONTINUITY_REASON_SEEK && !userScrubbing && !player.isPlaying) {
                     snapToFrame(); centerOn(currentFrame())
@@ -479,6 +482,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The time of the last frame [player] handed to the screen; written on its playback thread. */
+    @Volatile internal var handed = C.TIME_UNSET
+        private set
+    private var jumps = 0
+
+    /**
+     * Paused: park on the frame the picture stops at, which is a little ahead of the clock ([Export.restingFrame]); going to the
+     * clock's frame was a visible step back. The playback thread may hand over one more before it hears of the pause: ask behind it.
+     */
+    private fun rest() {
+        if (player.playWhenReady) return snapToFrame() // not paused: at the end, or waiting for data after a jump
+        val jump = jumps
+        player.settled {
+            if (isDestroyed || pts.isEmpty() || player.isPlaying || onResult || trimming || userScrubbing || jump != jumps) return@settled
+            val f = Export.restingFrame(pts, player.currentPosition, handed); val target = Export.ms(pts, f)
+            Log.i(TAG, "paused at ${player.currentPosition} ms, f${currentFrame()} by the clock, f$f on screen")
+            if (target != player.currentPosition) player.seekTo(target)
+        }
+    }
+
     /** Park exactly on the frame on screen, so the frame you see is the frame you mark. */
     private fun snapToFrame() {
         if (pts.isEmpty() || onResult) return
@@ -749,7 +772,7 @@ class MainActivity : AppCompatActivity() {
     /** The clip ends at the frame on screen; that may as well lie before the one it began at. */
     internal fun endClip() {
         val from = began ?: return
-        val to = currentFrame()
+        val to = if (player.isPlaying) Export.restingFrame(pts, player.currentPosition, handed) else currentFrame()
         began = null; result.growing = null; shutter.state = Shutter.State.READY
         player.pause()
         if (to == from) {
@@ -1311,7 +1334,11 @@ class MainActivity : AppCompatActivity() {
         if (!onResult) return
         showPlaying(playing)
         if (playing) result.postOnAnimation(followResult)
-        else if (!resultScrubbing) { result.show(if (resultPlayer!!.ended) studio.length else resultPlayer!!.position); showPosition(); requestThumbs() }
+        else if (!resultScrubbing) {
+            val p = resultPlayer!!
+            result.show(if (p.ended) studio.length else p.position); showPosition(); requestThumbs()
+            p.rest { if (!isDestroyed && onResult && !resultScrubbing) { result.show(it); showPosition() } }
+        }
     }
 
     private val followResult = object : Runnable {

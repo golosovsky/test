@@ -2,7 +2,9 @@ package dev.crops
 
 import android.content.Context
 import android.net.Uri
+import android.os.Handler
 import android.util.Log
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -20,6 +22,9 @@ import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
 import androidx.media3.exoplayer.util.EventLogger
 import java.nio.ByteBuffer
+
+/** Do [then] on the main thread once the playback thread has done all it was told so far; after a pause, it gives the screen no more frames. */
+internal fun ExoPlayer.settled(then: () -> Unit) { val main = Handler(applicationLooper); Handler(playbackLooper).post { main.post(then) } }
 
 /**
  * Plays a [Studio] timeline: an ExoPlayer playlist with one item per run. Each item is the run's stretch of
@@ -51,6 +56,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
             override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pace.cut(exo.currentMediaItemIndex)
             }
+            override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++ }
             override fun onPlayerError(error: PlaybackException) { Log.e(TAG, "studio player: ${error.errorCodeName}", error) }
         })
         exo.addAnalyticsListener(EventLogger("StudioEvents")) // decoders, seeks, dropped frames, sound under-runs
@@ -58,7 +64,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
             override fun onVideoEnabled(t: AnalyticsListener.EventTime, c: DecoderCounters) = pace.decoder()
             override fun onDroppedVideoFrames(t: AnalyticsListener.EventTime, count: Int, elapsedMs: Long) = pace.dropped(count)
         })
-        exo.setVideoFrameMetadataListener { _, releaseNs, _, _ -> pace.frame(releaseNs) }
+        exo.setVideoFrameMetadataListener { us, releaseNs, _, _ -> handed = us; pace.frame(releaseNs) }
     }
 
     /** The picture's cuts: what each item shows and when. Muting a clip or trimming only its sound leaves them alone. */
@@ -80,8 +86,9 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
             val from = Studio.sample(r.from); val to = Studio.sample(r.to)
             val audio: MediaSource = ProgressiveMediaSource.Factory { MixSound.Ruler(from, to) }.createMediaSource(MediaItem.fromUri("timeline:$from-$to.wav"))
             val b = r.block ?: return@map audio
+            // 1 µs early: FFmpeg rounds a frame's time, ExoPlayer cuts it off, and would then take the first frame for one before the cut.
             MergingMediaSource(true, audio, ClippingMediaSource.Builder(sources.createMediaSource(item))
-                .setStartPositionUs(r.from - b.offset).setEndPositionUs(r.to - b.offset).build())
+                .setStartPositionUs((r.from - b.offset - 1).coerceAtLeast(0)).setEndPositionUs(r.to - b.offset - 1).build())
         }
         // While playing, go on from exactly here: a frame can last a second (a paused camera), and going back to its start is a jump.
         val (i, ms) = if (exo.playWhenReady) s.runIndexAt(at).let { it to (at - s.runs()[it].from) / 1000 } else target(at)
@@ -95,9 +102,10 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
         sound.pcm = mix
         if (exo.playWhenReady || exo.playbackState != Player.STATE_READY) return
         // Paused, that buffer holds the old sound: flush it by seeking away and back (ExoPlayer ignores a seek to where it is).
-        val i = exo.currentMediaItemIndex; val ms = exo.currentPosition
-        exo.seekTo(i, ms + 1); exo.seekTo(i, ms)
+        redraw()
     }
+
+    private fun redraw() { val i = exo.currentMediaItemIndex; val ms = exo.currentPosition; exo.seekTo(i, ms + 1); exo.seekTo(i, ms) }
 
     /** Playlist item and position that show the frame on screen at [us]: ExoPlayer shows the first frame at or after a seek. */
     private fun target(us: Long): Pair<Int, Long> {
@@ -118,6 +126,34 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
     val position: Long get() {
         val r = studio?.runs()?.getOrNull(exo.currentMediaItemIndex) ?: return 0
         return (r.from + exo.currentPosition * 1000).coerceAtMost(r.to)
+    }
+
+    /** The time in its run of the last frame given to the screen; written on the playback thread. */
+    @Volatile internal var handed = C.TIME_UNSET
+        private set
+    private var jumps = 0
+
+    /**
+     * Paused: go to the frame the picture stopped at, a little ahead of the clock ([Export.AHEAD_US]) and perhaps already past
+     * the next cut, and tell [then]; not if it is the clock's frame, or if anything else happened meanwhile. Paused in the very
+     * moment of a cut, it is the other way round: the player doesn't draw the new clip's first frame any more, so ask for it.
+     */
+    fun rest(then: (Long) -> Unit) {
+        val jump = jumps
+        exo.settled {
+            val s = studio
+            if (s == null || jump != jumps || exo.playWhenReady) return@settled
+            val now = position; val i = exo.currentMediaItemIndex
+            val at = listOfNotNull(s.runs().getOrNull(i), s.runs().getOrNull(i + 1)).map { it.from + handed }.firstOrNull { it - now in 0..Export.AHEAD_US }
+            if (at == null) {
+                val (f, from) = s.frameAt(now) ?: return@settled
+                if (handed - (from - s.runs()[s.runIndexAt(now)].from) !in -1L..1L) { Log.i(TAG, "result paused at ${now / 1000} ms, f$f not drawn yet"); if (!seekTo(now)) redraw() }
+                return@settled
+            }
+            val (f, from) = s.frameAt(at + 500) ?: return@settled // ExoPlayer's times are up to 1 µs off FFmpeg's
+            Log.i(TAG, "result paused at ${now / 1000} ms, f${s.frameAt(now)?.first} by the clock, f$f on screen")
+            if (from > now) { seekTo(from); then(from) }
+        }
     }
 
     val ended get() = exo.playbackState == Player.STATE_ENDED

@@ -25,19 +25,24 @@ import org.robolectric.shadows.ShadowMediaCodecList
 import java.io.File
 import java.time.Duration
 
-/** Studio's preview with a pretend HEVC decoder (Robolectric's, which hands its input back as output). */
+/** Robolectric's pretend HEVC decoder, which hands its input back as output: frames without a picture, but on time. */
+fun pretendDecoder(buffer: Int = 2_000_000) {
+    val format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
+    ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("c2.test.hevc.decoder").setCapabilities(
+        MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder().setMediaFormat(format)
+            .setProfileLevels(arrayOf(CodecProfileLevel().apply { profile = CodecProfileLevel.HEVCProfileMain; level = CodecProfileLevel.HEVCHighTierLevel62 }))
+            .setColorFormats(intArrayOf(0x7F420888)).build()).build())
+    ShadowMediaCodec.addDecoder("c2.test.hevc.decoder", ShadowMediaCodec.CodecConfig(buffer, buffer) { i, o -> o.put(i) })
+}
+
+/** Studio's preview with a [pretendDecoder]. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [36])
 class StudioPlayerTest {
     @Test fun theNextClipsDecoderIsReadyBeforeTheCut() {
         assumeTrue(DesktopEngine.available)
         ShadowLog.stream = System.out
-        val format = MediaFormat.createVideoFormat("video/hevc", 1920, 1080)
-        ShadowMediaCodecList.addCodec(MediaCodecInfoBuilder.newBuilder().setName("c2.test.hevc.decoder").setCapabilities(
-            MediaCodecInfoBuilder.CodecCapabilitiesBuilder.newBuilder().setMediaFormat(format)
-                .setProfileLevels(arrayOf(CodecProfileLevel().apply { profile = CodecProfileLevel.HEVCProfileMain; level = CodecProfileLevel.HEVCHighTierLevel62 }))
-                .setColorFormats(intArrayOf(0x7F420888)).build()).build())
-        ShadowMediaCodec.addDecoder("c2.test.hevc.decoder", ShadowMediaCodec.CodecConfig(2_000_000, 2_000_000) { i, o -> o.put(i) })
+        pretendDecoder()
         val e = DesktopEngine(DesktopEngine.ffDir); val v = DesktopEngine.video
         val probe = Export.parseProbe(e.ffprobe(Export.probeStreamsArgs(v)), e.ffprobe(Export.probeFramesArgs(v)))!!
         val s = Studio(probe.pts, listOf(Clip(1, 10, 40), Clip(2, 95, 125), Clip(3, 50, 80)))
