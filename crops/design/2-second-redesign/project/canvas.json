@@ -1,81 +1,127 @@
 {
- "v": 3,
- "createdOnFiles": {
-  "v": 1,
-  "at": "2026-12-22T09:20:00Z"
- },
- "title": "Crops second redesign",
- "launch": {
-  "view": "canvas"
- },
- "pages": [],
- "boards": {
-  "Main.dc.html": {
-   "x": 0,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Try it: start here",
-   "is_interactive": true
+  "v": 3,
+  "attachments": {},
+  "boards": {
+    "Failed.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Compressing failed: the export is safe",
+      "w": 412,
+      "x": 4920,
+      "y": 0
+    },
+    "Hold.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Cutting: locked, scrub to the end",
+      "w": 412,
+      "x": 431,
+      "y": -16
+    },
+    "Layers.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Layers: overlay, hide, mute",
+      "w": 412,
+      "x": 1968,
+      "y": 0
+    },
+    "Main.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Try it: start here",
+      "w": 412,
+      "x": 0,
+      "y": 0
+    },
+    "One.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "One clip picked: trim, remove, save",
+      "w": 412,
+      "x": 1476,
+      "y": 0
+    },
+    "Press.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Holding: slide up to the lock",
+      "w": 412,
+      "x": 3444,
+      "y": 0
+    },
+    "Projects.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Projects: everything kept",
+      "w": 412,
+      "x": 5412,
+      "y": 0
+    },
+    "Reel.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Strip above, result below",
+      "w": 412,
+      "x": 984,
+      "y": 0
+    },
+    "Save.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Save: press, slide, release",
+      "w": 412,
+      "x": 2460,
+      "y": 0
+    },
+    "Settings.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Settings: which presets Save offers",
+      "w": 412,
+      "x": 3936,
+      "y": 0
+    },
+    "Shelf.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Made in Crops",
+      "w": 412,
+      "x": 2952,
+      "y": 0
+    },
+    "Stages.dc.html": {
+      "h": 891,
+      "is_interactive": true,
+      "title": "Export first, then compress",
+      "w": 412,
+      "x": 4428,
+      "y": 0
+    }
   },
-  "Hold.dc.html": {
-   "x": 492,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Cutting: locked, scrub to the end",
-   "is_interactive": true
+  "createdOnFiles": {
+    "at": "2026-12-22T09:20:00Z",
+    "v": 1
   },
-  "Reel.dc.html": {
-   "x": 984,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Strip above, result below",
-   "is_interactive": true
+  "designSystems": [],
+  "launch": {
+    "view": "canvas"
   },
-  "One.dc.html": {
-   "x": 1476,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "One clip picked: trim, remove, save",
-   "is_interactive": true
-  },
-  "Layers.dc.html": {
-   "x": 1968,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Layers: overlay, hide, mute",
-   "is_interactive": true
-  },
-  "Save.dc.html": {
-   "x": 2460,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Save: press, slide, release",
-   "is_interactive": true
-  },
-  "Shelf.dc.html": {
-   "x": 2952,
-   "y": 0,
-   "w": 412,
-   "h": 891,
-   "title": "Made in Crops",
-   "is_interactive": true
-  }
- },
- "order": [
-  "Main.dc.html",
-  "Hold.dc.html",
-  "Reel.dc.html",
-  "One.dc.html",
-  "Layers.dc.html",
-  "Save.dc.html",
-  "Shelf.dc.html"
- ],
- "notes": {},
- "designSystems": []
+  "notes": {},
+  "order": [
+    "Main.dc.html",
+    "Hold.dc.html",
+    "Reel.dc.html",
+    "One.dc.html",
+    "Layers.dc.html",
+    "Save.dc.html",
+    "Shelf.dc.html",
+    "Press.dc.html",
+    "Settings.dc.html",
+    "Stages.dc.html",
+    "Failed.dc.html",
+    "Projects.dc.html"
+  ],
+  "pages": [],
+  "title": "Crops second redesign"
 }

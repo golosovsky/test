@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.15.0, branch `claude/youthful-hopper-5ntwfs`._
+_Last updated: 2026-12-22, version 0.15.0, branch `claude/sharp-davinci-4y4aeo`._
 
 ## In short
 
@@ -21,7 +21,7 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/youthful-hopper-5ntwfs
 | tested here, **not yet on the phone** | Muting never touches the picture | `MixSound.kt`, `StudioUiTest` |
 | tested here, **not yet on the phone** | Sessions: save as you go, restore | [SESSIONS.md](SESSIONS.md), `SessionsTest` |
 | tested here, **not yet on the phone** | Studio export, and exporting while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
-| concept, nothing built | A redesign of the whole interface. The owner chose the direction: the second one (shutter, result row, one Save), with clips never split into picture and sound | [design/2-second-redesign](design/2-second-redesign/README.md) |
+| concept, nothing built | A redesign of the whole interface. The owner chose the direction: the second one (shutter, result row, one Save), with clips never split into picture and sound, export and compress as two stages, and every project kept | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
 | not started | "Export N joined" in the Crops tab takes 1.4 GB for about 20 clips; Studio's batches would fix it | `Export.exportJob`, `Studio.exportJob` |
 
 ## Open questions, for a log from the phone
@@ -37,7 +37,7 @@ _Last updated: 2026-12-22, version 0.15.0, branch `claude/youthful-hopper-5ntwfs
 
 ## Next move
 
-Ask the owner for the 0.15.0 log after an export in Studio, then settle the open questions above.
+Build the second redesign: [HANDOFF](design/2-second-redesign/HANDOFF.md) has the order of work. Also ask the owner for the 0.15.0 log after an export in Studio, then settle the open questions above.
 
 ## Map
 
