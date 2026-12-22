@@ -57,7 +57,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
                 if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) pace.cut(exo.currentMediaItemIndex)
             }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) { if (reason == Player.DISCONTINUITY_REASON_SEEK) jumps++ }
-            override fun onPlayerError(error: PlaybackException) { Log.e(TAG, "studio player: ${error.errorCodeName}", error) }
+            override fun onPlayerError(error: PlaybackException) { Log.e(TAG, "player: result, ${error.errorCodeName}", error) }
         })
         exo.addAnalyticsListener(EventLogger("StudioEvents")) // decoders, seeks, dropped frames, sound under-runs
         exo.addAnalyticsListener(object : AnalyticsListener {
@@ -147,11 +147,11 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
             val at = listOfNotNull(s.runs().getOrNull(i), s.runs().getOrNull(i + 1)).map { it.from + handed }.firstOrNull { it - now in 0..Export.AHEAD_US }
             if (at == null) {
                 val (f, from) = s.frameAt(now) ?: return@settled
-                if (handed - (from - s.runs()[s.runIndexAt(now)].from) !in -1L..1L) { Log.i(TAG, "result paused at ${now / 1000} ms, f$f not drawn yet"); if (!seekTo(now)) redraw() }
+                if (handed - (from - s.runs()[s.runIndexAt(now)].from) !in -1L..1L) { Log.i(TAG, "pause: result ${now / 1000} ms, f$f not drawn yet"); if (!seekTo(now)) redraw() }
                 return@settled
             }
             val (f, from) = s.frameAt(at + 500) ?: return@settled // ExoPlayer's times are up to 1 µs off FFmpeg's
-            Log.i(TAG, "result paused at ${now / 1000} ms, f${s.frameAt(now)?.first} by the clock, f$f on screen")
+            Log.i(TAG, "pause: result ${now / 1000} ms, f${s.frameAt(now)?.first} by the clock, f$f on screen")
             if (from > now) { seekTo(from); then(from) }
         }
     }
@@ -178,7 +178,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
             if (at.size < 2) return@synchronized
             val gaps = at.zipWithNext { a, b -> a to b - a }
             fun ms(ns: Long) = "%.0f".format(ns / 1e6)
-            Log.i(TAG, "studio play: ${at.size} frames, ${cuts.size} cuts, frame gaps median ${ms(gaps.map { it.second }.sorted()[gaps.size / 2])} ms, worst ${ms(gaps.maxOf { it.second })} ms, $dropped dropped" +
+            Log.i(TAG, "cuts: ${at.size} frames, ${cuts.size} cuts, frame gaps median ${ms(gaps.map { it.second }.sorted()[gaps.size / 2])} ms, worst ${ms(gaps.maxOf { it.second })} ms, $dropped dropped" +
                 cuts.joinToString("") { (i, t) ->
                     val near = gaps.filter { (a, g) -> a + g > t - 500_000_000 && a < t + 500_000_000 }.maxOfOrNull { it.second }
                     val r = s.runs().getOrNull(i)

@@ -41,7 +41,7 @@ class CompressUiTest {
         assertEquals("same creation time as the original", ExportTest.probe.creationUs, Export.parseProbe(ExportTest.engine.ffprobe(Export.probeStreamsArgs(small.path)), "0\n")?.creationUs)
         assertEquals(ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[small])
         val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-        listOf("compress hevc (Small)", "work: trying MediaCodec", "work: cancelled", "work: compress CANCELLED", "work: compress SAVED").forEach { assertTrue("log has '$it'", clog.contains(it)) }
+        listOf("compress: hevc (Small)", "work: trying MediaCodec", "work: cancelled", "work: compress CANCELLED", "work: compress SAVED").forEach { assertTrue("log has '$it'", clog.contains(it)) }
 
         // Open it: the whole app now works on the compressed video, and a photo there comes from the original, frame for frame.
         open(small)
@@ -50,7 +50,7 @@ class CompressUiTest {
         settle(); assertAllTilesExact(); at(63)
         tap(a.shutter); waitUntil { !a.snapshotting }
         assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), 63); assertEquals("Photo saved from the original", text(R.id.note_text))
-        assertTrue(ShadowLog.getLogsForTag(TAG).any { it.msg.startsWith("snapshot saved") && it.msg.contains("of the original") })
+        assertTrue(ShadowLog.getLogsForTag(TAG).any { it.msg.startsWith("snapshot: saved") && it.msg.contains("of the original") })
     }
 
     @Test fun settings() {

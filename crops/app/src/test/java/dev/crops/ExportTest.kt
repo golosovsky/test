@@ -61,8 +61,9 @@ class ExportTest {
         fun identify(frames: List<ByteArray>, among: List<ByteArray>): Pair<List<Int>, Double> {
             var margin = Double.MAX_VALUE
             val ids = frames.map { f ->
-                val ranked = among.indices.sortedBy { sad(f, among[it]) }
-                margin = minOf(margin, sad(f, among[ranked[1]]) - sad(f, among[ranked[0]]))
+                val far = DoubleArray(among.size) { sad(f, among[it]) } // once each: a sort asks again for every comparison
+                val ranked = among.indices.sortedBy { far[it] }
+                margin = minOf(margin, far[ranked[1]] - far[ranked[0]])
                 ranked[0]
             }
             return ids to margin

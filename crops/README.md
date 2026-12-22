@@ -135,14 +135,47 @@ A snapshot of an artifact follows the record back: frame *j* of the artifact is 
 
 ## Logs
 
-Everything goes to Logcat, which an app can read for itself with `logcat -d -v threadtime` (millisecond timestamp, process and thread on every line):
-- Tag `crops`: device, SoC, Android and FFmpeg versions; the phone's H.264/HEVC codecs; the opened file; ffprobe results and how long each took; first frame on screen (ms since open); every zoom, scrub (frames covered, time, seeks), clip begun and ended (with how long the preview took to start after the press: `shutter: playing N ms after the clip began`), every edit of the result; each thumbnail batch (frames, size, time to first and last frame, hardware or software); each export attempt with its timing and result, and the copy to Downloads; the audio lane's meter (`lane loudness: N points in … ms, events in … ms`); each compression (preset, source, decoder used, `saved …: A -> B bytes (N%) after … ms`, FFmpeg's last frame, fps and speed, or CANCELLED / FAILED).
-- Tag `ffmpeg-kit`: FFmpeg's complete output for every run, plus the command line, return code and duration. Every run has `-benchmark`, so FFmpeg also reports its own user/system/real time and peak memory.
-- Tag `EventLogger`: Media3's player log (decoder chosen, video size, dropped frames), off while scrubbing so it doesn't flood.
+Everything goes to Logcat, which an app can read for itself with `logcat -d -v threadtime` (millisecond timestamp, process and thread on every line). Every line of the app has the tag `crops` and begins with its topic, so one grep finds all there is about it; `LogCopyTest` checks this list against the code.
 
-- `frames [...]` lines (AndroidX JankStats): for each scrub, wheel turn, playback, export and compression, the frame count, janky frames, and median / 95th percentile / worst frame time. Plus `startup: first frame drawn N ms after process start`.
+- `app:` version, phone, SoC, Android, FFmpeg; launched, minimized, notifications. Then the phone in detail (`system:`, `cpu:`, `memory:`, `screen:`, `vibrator:`, `codec:`).
+- `startup:` first frame drawn, ms after the process started.
+- `video:` what was opened, and its streams.
+- `access:` lasting read access to it.
+- `probe:` frames, rate, rotation, first and last time.
+- `info:` the details asked for by holding the name.
+- `project:` one project: saved, restored, tried again, removed.
+- `projects:` the list, and how long reading it took.
+- `play:` from where, on the strip or the result.
+- `pause:` where it stopped: the clock's frame and the one on screen (a frame or two ahead).
+- `player:` first picture, errors.
+- `cuts:` how each cut of the result played: gaps between frames, the longest wait, when its decoder started.
+- `scrub:` from, to, time, seeks.
+- `zoom:` the scale, and what the ring played.
+- `view:` the strip or the result is looked at.
+- `shutter:` locked; how long after the press the video played.
+- `clip:` begun, picked, dropped.
+- `result:` every edit, and the whole result after it.
+- `sound:` the result's mix.
+- `lane:` the loudness meter and the peaks under the strip.
+- `thumbs:` each batch: frames, size, time to the first and to the last.
+- `snapshot:` a photo: frame, source, size.
+- `work:` each stage of saving: attempt, result, bytes, cancel.
+- `export:` the shots and each FFmpeg run.
+- `compress:` preset, source, target.
+- `background:` whether Android protects the work while minimized.
+- `made:` the list of files.
+- `says:` every message shown on the screen.
+- `frames:` AndroidX JankStats, for each scrub, wheel turn, playback and save: frames, janky ones, median, 95th percentile and worst time.
+- `ffmpeg:` one line per run: return code, time, CPU time (user + system), the app's peak memory, then `|` and the command.
+- `ffprobe:` the same for reading a file's facts.
+- `storage:` where the bytes are, on every visit to Settings.
+- `log:` copied or saved.
 
-Settings › Log copies all of that, plus any crash, or saves it as a new file.
+FFmpeg's own output has the tag `ffmpeg`, in whole lines: always while a file is made, otherwise (thumbnails, the lane, the mix) only when the run fails. Media3's player log has the tags `EventLogger` (the strip; off while scrubbing) and `StudioEvents` (the result).
+
+`tools/log.sh saved.log` shows the app's lines and every error with their time only; `tools/log.sh saved.log pause clip` shows those topics.
+
+Settings › Log copies all of that, plus any crash, or saves it as a new file. A log too long for the clipboard loses Android's lines first, then its middle.
 
 ## Frame-exact by construction
 

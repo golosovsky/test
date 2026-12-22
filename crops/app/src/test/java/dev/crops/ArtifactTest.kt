@@ -32,7 +32,7 @@ class ArtifactTest {
         val meta = Export.metadataArgs(Taken.ofExport(probe, clips), Origin.of(Origin.EXPORT, "file://${DesktopEngine.video}", DesktopEngine.video, probe, clips))
         val job = ExportTest.studio(probe, clips).exportJob({ engine.once(DesktopEngine.video) }, probe, hardware = false, scratchDir = scratch.path, meta = meta)
         job.texts.forEach { (path, text) -> File(path).writeText(text) }
-        job.commands.forEach { assertTrue(engine.ffmpeg(it) {}) }
+        job.commands.forEach { engine.make(it) }
         return File(dir, "$name.mp4").also { File(job.result).copyTo(it, overwrite = true) }
     }
 
@@ -65,7 +65,7 @@ class ArtifactTest {
     @Test fun compressedKeepsTheOriginalTimeAndKnowsItsOrigin() {
         val out = File(dir, "compressed.mp4")
         val meta = Export.metadataArgs(probe.creationUs, Origin.of(Origin.COMPRESS, "file://${DesktopEngine.video}", DesktopEngine.video, probe, listOf(0..probe.pts.lastIndex)))
-        assertTrue(engine.ffmpeg(Compress.args(engine.once(DesktopEngine.video), probe, Compress.preset("h264q"), hwDecode = false, out = out.path, meta = meta)) {})
+        engine.make(Compress.args(engine.once(DesktopEngine.video), probe, Compress.preset("h264q"), hwDecode = false, out = out.path, meta = meta))
         assertEquals(Taken.iso(probe.creationUs!!), creationIso(out.path))
         val p = tags(out.path)
         assertEquals(probe.pts.size, p.pts.size)
@@ -83,7 +83,7 @@ class ArtifactTest {
         for (f in listOf(0, 1, 47, 75, probe.pts.lastIndex)) {
             val png = File(dir, "snap$f.png")
             val t0 = System.nanoTime()
-            assertTrue(engine.ffmpeg(Export.snapshotArgs(engine.once(DesktopEngine.video), probe, f, png.path)) {})
+            engine.make(Export.snapshotArgs(engine.once(DesktopEngine.video), probe, f, png.path))
             val ms = (System.nanoTime() - t0) / 1_000_000
             val info = String(engine.run("ffprobe", listOf("-v", "error", "-show_entries", "stream=codec_name,width,height,pix_fmt", "-of", "csv=p=0", png.path))).trim()
             println("snapshot f$f: $info, ${png.length()} bytes, $ms ms")
@@ -101,11 +101,11 @@ class ArtifactTest {
         assertEquals(14, pick.frame) // artifact frame 15 = 5th frame of the second clip: f14
         assertEquals("file://${DesktopEngine.video}", pick.uri)
         val png = File(dir, "from-original.png")
-        assertTrue(engine.ffmpeg(Export.snapshotArgs(engine.once(DesktopEngine.video), pick.probe, pick.frame, png.path)) {})
+        engine.make(Export.snapshotArgs(engine.once(DesktopEngine.video), pick.probe, pick.frame, png.path))
         assertEquals(md5(reference(14)), md5(pixels(png.path)))
         // The fallback, from the export itself, is the same moment (after one more generation of encoding).
         val fallback = File(dir, "from-export.png")
-        assertTrue(engine.ffmpeg(Export.snapshotArgs(engine.once(out.path), exportProbe, 15, fallback.path)) {})
+        engine.make(Export.snapshotArgs(engine.once(out.path), exportProbe, 15, fallback.path))
         assertEquals(md5(reference(15, out.path)), md5(pixels(fallback.path)))
         // Identified from the export's own decoded frames: an RGB PNG turned back to gray is too close to call between
         // neighbours (f13/f14 differ by ~1 grey level here).

@@ -152,20 +152,20 @@ class MainActivity : AppCompatActivity() {
 
     /** Ask Android to let Crops read [u] for good, and stay under the number of such permissions it allows. */
     private fun keepAccess(u: Uri) {
-        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Log.w(TAG, "no lasting access to $u: $it") }
+        runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Log.w(TAG, "access: none that lasts to $u: $it") }
         Sessions.io.execute {
             val held = contentResolver.persistedUriPermissions
             if (held.size <= Access.MOST) return@execute
             val used = HashMap<String, Long>()
             sessions.list().forEach { used.merge(it.video, it.savedMs, ::maxOf) }
             Access.surplus(held.map { it.uri.toString() to it.persistedTime }, used, u.toString()).forEach {
-                Log.i(TAG, "access to $it given up: ${held.size} held, ${if (it in used) "its project wasn't used for longest" else "no project uses it"}")
+                Log.i(TAG, "access: to $it given up: ${held.size} held, ${if (it in used) "its project wasn't used for longest" else "no project uses it"}")
                 runCatching { contentResolver.releasePersistableUriPermission(Uri.parse(it), Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             }
         }
     }
 
-    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Log.i(TAG, "notifications ${if (it) "allowed" else "refused: exports still run, without their progress in the shade"}") }
+    private val askToNotify = registerForActivityResult(ActivityResultContracts.RequestPermission()) { Log.i(TAG, "app: notifications ${if (it) "allowed" else "refused: exports still run, without their progress in the shade"}") }
 
     override fun onStart() { super.onStart(); Work.watched = true }
 
@@ -174,13 +174,13 @@ class MainActivity : AppCompatActivity() {
         Work.watched = false
         // The last moment Android promises: after this it may end the app without another word.
         keepSession("app minimized", wait = true)
-        Work.running?.let { Log.i(TAG, "app minimized while working: ${it.stage.name}") }
+        Work.running?.let { Log.i(TAG, "app: minimized while working: ${it.stage.name}") }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(SystemBarStyle.dark(android.graphics.Color.TRANSPARENT), SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         super.onCreate(savedInstanceState)
-        runCatching { Device.log(this, engine) }.onFailure { Log.e(TAG, "device", it) }
+        runCatching { Device.log(this, engine) }.onFailure { Log.e(TAG, "app: device", it) }
         setContentView(R.layout.activity_main)
         frameLog = FrameLog(this)
         frameLog.set("on", "strip")
@@ -202,7 +202,7 @@ class MainActivity : AppCompatActivity() {
                 if (isPlaying && heldAt > 0) { Log.i(TAG, "shutter: playing ${now() - heldAt} ms after the clip began, ${now() - pressedAt} ms after the press"); heldAt = 0 }
                 if (onResult) return
                 showPlaying(isPlaying)
-                if (isPlaying) strip.postOnAnimation(followPlayback) else if (!trimming) rest()
+                if (isPlaying) { Log.i(TAG, "play: strip from ${player.currentPosition} ms, f${currentFrame()}"); strip.postOnAnimation(followPlayback) } else if (!trimming) rest()
             }
             override fun onPlaybackStateChanged(state: Int) { if (state == Player.STATE_ENDED && began != null && !onResult) endClip() }
             override fun onPositionDiscontinuity(o: Player.PositionInfo, n: Player.PositionInfo, reason: Int) {
@@ -230,7 +230,7 @@ class MainActivity : AppCompatActivity() {
             override fun onScrollStateChanged(rv: RecyclerView, state: Int) {
                 if (state == RecyclerView.SCROLL_STATE_DRAGGING) frameLog.set("wheel", "turning")
                 else if (state == RecyclerView.SCROLL_STATE_IDLE) {
-                    Log.i(TAG, "zoom at %.2f, haptics so far %s".format(Locale.US, wheel.zoom, wheel.felt))
+                    Log.i(TAG, "zoom: at %.2f, haptics so far %s".format(Locale.US, wheel.zoom, wheel.felt))
                     frameLog.clear("wheel"); frameLog.flush()
                 }
             }
@@ -256,11 +256,11 @@ class MainActivity : AppCompatActivity() {
         Work.listener = showWork
         Work.running?.let(showWork)
 
-        Log.i(TAG, "launch ${intent?.action} ${intent?.data}")
+        Log.i(TAG, "app: launch ${intent?.action} ${intent?.data}")
         val incoming = intent?.data ?: IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
         // Android ended the app in the background and the user came back to it: go on where they were.
         val left = savedInstanceState?.getString(SESSION)?.let(sessions::load)
-        if (left != null) { Log.i(TAG, "session ${left.id}: Android had ended the app"); restoreSession(left) }
+        if (left != null) { Log.i(TAG, "project: ${left.id} Android had ended the app"); restoreSession(left) }
         else if (incoming != null) {
             if (intent.flags and Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION != 0) keepAccess(incoming)
             open(incoming)
@@ -270,7 +270,7 @@ class MainActivity : AppCompatActivity() {
         Sessions.io.execute { // did the app end in the middle of an export?
             if (Work.running == null) Work.clean(this)
             sessions.cutShort()?.let { s -> runOnUiThread {
-                Log.w(TAG, "project ${s.id}: work on ${s.name} was cut short")
+                Log.w(TAG, "project: ${s.id} work on ${s.name} was cut short")
                 say(getString(R.string.cut_short, s.name))
             } }
         }
@@ -324,7 +324,7 @@ class MainActivity : AppCompatActivity() {
         projectName.text = baseName; projectName.requestLayout() // its width follows the name
         videoPath = null; videoBytes = 0
         openedAt = now()
-        Log.i(TAG, "open $u as '$baseName' (${contentResolver.getType(u)})")
+        Log.i(TAG, "video: open $u as '$baseName' (${contentResolver.getType(u)})")
         player.setMediaItem(MediaItem.fromUri(u))
         player.prepare()
         refresh()
@@ -332,9 +332,9 @@ class MainActivity : AppCompatActivity() {
             // A fresh input URL for each run: FFmpegKit's SAF ids are single-use.
             val p = runCatching {
                 val streams = engine.ffprobe(Export.probeStreamsArgs(engine.input(this, u)))
-                Log.i(TAG, "streams:\n$streams")
+                Log.i(TAG, "video: streams\n$streams")
                 Export.parseProbe(streams, engine.ffprobe(Export.probeFramesArgs(engine.input(this, u))))
-            }.onFailure { Log.e(TAG, "probe", it) }.getOrNull()
+            }.onFailure { Log.e(TAG, "probe: failed", it) }.getOrNull()
             Log.i(TAG, (p?.run { "probe: ${pts.size} frames %.3f fps, short side $shortSide, $hwDecoder, audio=$hasAudio, rotation $rotation, %d..%d us".format(fps, pts.first(), pts.last()) +
                 ", created ${creationUs?.let(Taken::iso) ?: "?"}${if (androidRecorder) " (camera stamp = stop; started ${Taken.start(this)?.let(Taken::iso)})" else ""} (UTC${utcOffsetMinutes?.let { "%+d min".format(it) } ?: " offset ?"})" +
                 (origin?.let { o -> ", artifact: ${o.kind} of ${o.path ?: o.source}, clips ${o.clips.joinToString { "f${it.first}..f${it.last}" }}" } ?: "") } ?: "probe FAILED") + ", ${sinceOpen()}")
@@ -408,7 +408,7 @@ class MainActivity : AppCompatActivity() {
                     player.isScrubbingModeEnabled = false
                     frameUnderPlayhead()?.let { scrubTo(it); centerOn(it) }
                     player.addAnalyticsListener(playerLog)
-                    Log.i(TAG, "scrub f$scrubFrom -> f${currentFrame()} in ${now() - scrubAt} ms, $scrubSeeks seeks")
+                    Log.i(TAG, "scrub: strip f$scrubFrom -> f${currentFrame()} in ${now() - scrubAt} ms, $scrubSeeks seeks")
                     frameLog.clear("scrub"); frameLog.flush()
                 }
             }
@@ -497,7 +497,7 @@ class MainActivity : AppCompatActivity() {
         player.settled {
             if (isDestroyed || pts.isEmpty() || player.isPlaying || onResult || trimming || userScrubbing || jump != jumps) return@settled
             val f = Export.restingFrame(pts, player.currentPosition, handed); val target = Export.ms(pts, f)
-            Log.i(TAG, "paused at ${player.currentPosition} ms, f${currentFrame()} by the clock, f$f on screen")
+            Log.i(TAG, "pause: strip ${player.currentPosition} ms, f${currentFrame()} by the clock, f$f on screen")
             if (target != player.currentPosition) player.seekTo(target)
         }
     }
@@ -533,7 +533,7 @@ class MainActivity : AppCompatActivity() {
         val from = timeline.level
         result.scale = pxPerUs(z)
         if (timeline.zoomTo(z)) {
-            Log.i(TAG, "zoom ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
+            Log.i(TAG, "zoom: ${if (timeline.level > from) "in" else "out"}: 1 tile = ${timeline.levelLabel()} at f$f")
             strip.adapter?.notifyDataSetChanged()
             strip.post { requestThumbs() }
         }
@@ -564,7 +564,7 @@ class MainActivity : AppCompatActivity() {
                 // FFmpeg decodes the audio to PCM straight into memory; the peaks of every millisecond are kept.
                 var w: Wave? = null
                 val ok = engine.stream(Export.waveArgs(engine.input(this, u))) { w = Wave.read(it) }
-                Log.i(TAG, "lane peaks: ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+                Log.i(TAG, "lane: peaks, ${w?.lengthMs ?: 0} ms of audio in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
                 runOnUiThread { laneLoading.remove(data); if (uri == u && w != null) { wave = w; strip.invalidate() } }
             } else {
                 // FFmpeg's EBU R128 meter: momentary loudness every 100 ms, as text through memory.
@@ -572,7 +572,7 @@ class MainActivity : AppCompatActivity() {
                 val ok = engine.stream(Export.loudnessArgs(engine.input(this, u))) { l = Loudness.parse(it.bufferedReader().readText()) }
                 val meter = now() - started
                 l?.events // the events lane's baseline and scaling, here rather than on the UI thread
-                Log.i(TAG, "lane loudness: ${l?.ms?.size ?: 0} points in $meter ms, events in ${now() - started - meter} ms" + if (!ok) " (FFmpeg failed)" else "")
+                Log.i(TAG, "lane: loudness, ${l?.ms?.size ?: 0} points in $meter ms, events in ${now() - started - meter} ms" + if (!ok) " (FFmpeg failed)" else "")
                 runOnUiThread { laneLoading.remove(data); if (uri == u && l != null) { loudness = l; strip.invalidate(); result.loudness = l } }
             }
         }
@@ -698,7 +698,7 @@ class MainActivity : AppCompatActivity() {
             rows += getString(R.string.path) to (fullPath(u) ?: u.toString())
             runCatching { contentResolver.query(u, arrayOf(OpenableColumns.SIZE), null, null, null)?.use { if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null } }
                 .getOrNull()?.let { rows += getString(R.string.file_size) to android.text.format.Formatter.formatFileSize(this, it) + " ($it bytes)" }
-            runCatching { rows += Export.info(engine.ffprobe(Export.infoArgs(engine.input(this, u)))) }.onFailure { Log.e(TAG, "info", it) }
+            runCatching { rows += Export.info(engine.ffprobe(Export.infoArgs(engine.input(this, u)))) }.onFailure { Log.e(TAG, "info: failed", it) }
             val text = rows.joinToString("\n\n") { (k, v) -> "$k\n$v" }
             Log.i(TAG, "info: ${rows.size} rows for $u")
             runOnUiThread {
@@ -724,7 +724,7 @@ class MainActivity : AppCompatActivity() {
                 contentResolver.query(media!!, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null }
             }
         }
-    }.onFailure { Log.w(TAG, "path of $u: $it") }.getOrNull()
+    }.onFailure { Log.w(TAG, "video: path of $u: $it") }.getOrNull()
 
     // ---- the shutter, clips -------------------------------------------------------------------
 
@@ -764,7 +764,7 @@ class MainActivity : AppCompatActivity() {
         focus(false)
         picked = null; result.picked = null
         began = pressed
-        Log.i(TAG, "clip #${studio.nextId} begun at f$pressed")
+        Log.i(TAG, "clip: #${studio.nextId} begun at f$pressed")
         if (!player.isPlaying) player.play() else heldAt = 0
         refresh()
     }
@@ -777,7 +777,7 @@ class MainActivity : AppCompatActivity() {
         player.pause()
         if (to == from) {
             haptics.play(Feel.STOP); say(getString(R.string.too_short))
-            Log.i(TAG, "clip dropped: f$from only")
+            Log.i(TAG, "clip: dropped, f$from only")
             refresh()
             return
         }
@@ -793,7 +793,7 @@ class MainActivity : AppCompatActivity() {
         if (id == picked || began != null) return
         haptics.play(Feel.RIDGE)
         picked = id; result.picked = id
-        Log.i(TAG, "picked ${id?.let { "#$it" } ?: "nothing"}")
+        Log.i(TAG, "clip: picked ${id?.let { "#$it" } ?: "nothing"}")
         refresh()
     }
 
@@ -824,7 +824,7 @@ class MainActivity : AppCompatActivity() {
         override fun handleOnBackPressed() {
             if (ways.isVisible) { ways.close(); return }
             if (began == null) { pick(null); return }
-            Log.i(TAG, "clip dropped: back")
+            Log.i(TAG, "clip: dropped, back")
             began = null; result.growing = null; shutter.state = Shutter.State.READY; player.pause()
             refresh()
         }
@@ -1199,7 +1199,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun listMade() {
         val all = folders.flatMap { folder ->
-            runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "list $folder", it) }.getOrDefault(emptyList()).map { f -> Made(f, tag(folder, f), folder == SNAPSHOTS) }
+            runCatching { Library.files(this, folder) }.onFailure { Log.e(TAG, "made: list $folder", it) }.getOrDefault(emptyList()).map { f -> Made(f, tag(folder, f), folder == SNAPSHOTS) }
         }.sortedWith(compareByDescending<Made> { it.file.addedMs }.thenByDescending { android.content.ContentUris.parseId(it.file.uri) })
         tiles.rows = all
         listed(all.isEmpty(), R.string.nothing_made)
@@ -1265,7 +1265,7 @@ class MainActivity : AppCompatActivity() {
         result.onScrubEnd = {
             if (onResult) { resultScrubbing = false; resultPlayer?.run { exo.isScrubbingModeEnabled = false; seekTo(result.position) }; requestThumbs() }
             else { userScrubbing = false; player.isScrubbingModeEnabled = false; centerOn(currentFrame()) }
-            Log.i(TAG, "result scrub to ${result.position / 1000} ms")
+            Log.i(TAG, "scrub: result to ${result.position / 1000} ms")
             frameLog.clear("result"); frameLog.flush()
         }
     }
@@ -1284,7 +1284,7 @@ class MainActivity : AppCompatActivity() {
             loadResult()
             playerView.player = p.exo
         } else { parkPlayer(); playerView.player = player; requestThumbs() }
-        Log.i(TAG, "looking at the ${if (toResult) "result" else "strip"}")
+        Log.i(TAG, "view: the ${if (toResult) "result" else "strip"}")
         showPosition()
     }
 
@@ -1333,7 +1333,7 @@ class MainActivity : AppCompatActivity() {
         if (playing) frameLog.set("playback", "result, ${studio.blocks.size} clips") else { frameLog.clear("playback"); frameLog.flush() }
         if (!onResult) return
         showPlaying(playing)
-        if (playing) result.postOnAnimation(followResult)
+        if (playing) { Log.i(TAG, "play: result from ${resultPlayer!!.position / 1000} ms"); result.postOnAnimation(followResult) }
         else if (!resultScrubbing) {
             val p = resultPlayer!!
             result.show(if (p.ended) studio.length else p.position); showPosition(); requestThumbs()
@@ -1362,14 +1362,14 @@ class MainActivity : AppCompatActivity() {
         val args = s.mixArgs { engine.input(this, src) } // of the result as it is now, before any further edit
         val length = s.length; val count = s.blocks.count { it.heard }
         mixer.execute {
-            if (run != mixRun) { Log.i(TAG, "studio mix $run skipped: edited again"); return@execute }
+            if (run != mixRun) { Log.i(TAG, "sound: mix $run skipped: edited again"); return@execute }
             val started = now()
             val file = File(cacheDir, "studio/$run.pcm").apply { parentFile!!.mkdirs() }
             var pcm: java.nio.ByteBuffer? = null
             val ok = runCatching { engine.stream(args) { pcm = Studio.saveMix(length, it, file) } }
-                .onFailure { Log.e(TAG, "studio mix", it) }.getOrDefault(false)
+                .onFailure { Log.e(TAG, "sound: mix", it) }.getOrDefault(false)
             val sound = pcm.takeIf { ok }
-            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: $count sounds, ${length / 1000} ms in ${now() - started} ms")
+            Log.i(TAG, "sound: mix $run ${if (sound != null) "ready" else "FAILED"}: $count sounds, ${length / 1000} ms in ${now() - started} ms")
             runOnUiThread {
                 if (run != mixRun || isDestroyed) { file.delete(); return@runOnUiThread }
                 if (sound == null) say(getString(R.string.studio_no_sound))
@@ -1420,8 +1420,8 @@ class MainActivity : AppCompatActivity() {
         if (text != sessionText) {
             sessionText = text
             Sessions.io.execute {
-                runCatching { val t = now(); val n = sessions.save(s.copy(savedMs = System.currentTimeMillis())); Log.i(TAG, "session ${s.id} saved ($why): ${s.clips.size} clips, $n bytes in ${now() - t} ms") }
-                    .onFailure { Log.e(TAG, "session ${s.id} not saved", it) }
+                runCatching { val t = now(); val n = sessions.save(s.copy(savedMs = System.currentTimeMillis())); Log.i(TAG, "project: ${s.id} saved ($why): ${s.clips.size} clips, $n bytes in ${now() - t} ms") }
+                    .onFailure { Log.e(TAG, "project: ${s.id} not saved", it) }
             }
         }
         if (wait) runCatching { Sessions.io.submit {}.get(2, java.util.concurrent.TimeUnit.SECONDS) }
@@ -1436,9 +1436,9 @@ class MainActivity : AppCompatActivity() {
     private fun listProjects() {
         Sessions.io.execute { // after everything still being written
             val t = now()
-            val all = runCatching { sessions.all() }.onFailure { Log.e(TAG, "projects", it) }.getOrNull() ?: return@execute
+            val all = runCatching { sessions.all() }.onFailure { Log.e(TAG, "projects: failed", it) }.getOrNull() ?: return@execute
             Log.i(TAG, "projects: ${all.sessions.size}, ${all.unreadable.size} unreadable, read in ${now() - t} ms")
-            all.unreadable.forEach { Log.w(TAG, "project ${it.id} can't be read: ${it.why}") }
+            all.unreadable.forEach { Log.w(TAG, "project: ${it.id} can't be read: ${it.why}") }
             runOnUiThread { if (sheetOf == R.string.tab_sessions) listSessions(all) }
         }
     }
@@ -1478,7 +1478,7 @@ class MainActivity : AppCompatActivity() {
         val export = j.stages.firstOrNull { it.what == SavedSession.EXPORT && it.state == SavedSession.State.SAVED }
             ?.takeIf { e -> runCatching { contentResolver.openFileDescriptor(Uri.parse(e.file), "r")!!.close() }.isSuccess }
         val fresh = j.copy(atMs = System.currentTimeMillis(), stages = j.stages.map { if (it === export) it else SavedSession.Stage(it.what) })
-        Log.i(TAG, "project $id: trying again ${j.id}${if (export != null) ", from its export" else ""}")
+        Log.i(TAG, "project: $id trying again ${j.id}${if (export != null) ", from its export" else ""}")
         if (export != null) startWork(id, fresh, null) else if (id == sessionId) doJob(fresh)
         else sessions.load(id)?.let { again = id to fresh; restoreSession(it) }
     }
@@ -1486,14 +1486,14 @@ class MainActivity : AppCompatActivity() {
     /** Take a project off the list, at once: Undo brings it back. */
     private fun removeSession(id: String, name: String) {
         if (Sessions.live != null && id == sessionId) { say(getString(R.string.busy)); return }
-        Log.i(TAG, "project $id removed")
+        Log.i(TAG, "project: $id removed")
         Sessions.io.execute { sessions.remove(id) }
         val open = id == sessionId
         if (open) { sessionId = null; sessionText = null; removed = work() } // the open edit goes on; its next change starts a new project
         listProjects()
         Snackbar.make(sheet?.findViewById(R.id.sheet) ?: strip, getString(R.string.session_removed, name), Snackbar.LENGTH_LONG)
             .setAction(R.string.undo) {
-                Log.i(TAG, "project $id back")
+                Log.i(TAG, "project: $id back")
                 Sessions.io.execute { sessions.undo(id) }
                 if (open && sessionId == null) { sessionId = id; removed = null }
                 if (sheetOf == R.string.tab_sessions) listProjects()
@@ -1506,21 +1506,21 @@ class MainActivity : AppCompatActivity() {
         closeSheet()
         if (s.id == sessionId) return
         val u = Uri.parse(s.video)
-        val readable = runCatching { contentResolver.openFileDescriptor(u, "r")!!.close() }.onFailure { Log.w(TAG, "session ${s.id}: can't read $u: $it") }.isSuccess
+        val readable = runCatching { contentResolver.openFileDescriptor(u, "r")!!.close() }.onFailure { Log.w(TAG, "project: ${s.id} can't read $u: $it") }.isSuccess
         if (!readable) { // deleted, moved, or shared to Crops only for that one time: the user can point to it
             say(getString(R.string.session_find_video, s.name))
             relink = s
             pick.launch(arrayOf("video/*"))
             return
         }
-        Log.i(TAG, "session ${s.id}: restoring ${s.clips.size} clips of ${s.name}")
+        Log.i(TAG, "project: ${s.id} restoring ${s.clips.size} clips of ${s.name}")
         open(u, s)
     }
 
     /** The video is read: put the edit back, unless it is another video. */
     private fun resumeSession(s: SavedSession, p: Export.Probe) {
         if (!s.matches(p)) {
-            Log.w(TAG, "session ${s.id}: another video: ${p.pts.size} frames to ${p.pts.last()} us, saved ${s.frames} to ${s.lastUs}")
+            Log.w(TAG, "project: ${s.id} another video: ${p.pts.size} frames to ${p.pts.last()} us, saved ${s.frames} to ${s.lastUs}")
             say(getString(R.string.session_other_video, s.name))
             return
         }
@@ -1534,7 +1534,7 @@ class MainActivity : AppCompatActivity() {
         mixResult()
         if (s.onResult) focus(true)
         refresh()
-        Log.i(TAG, "session ${s.id}: restored ${s.clips.size} clips${if (s.pendingIn != null) " and one begun" else ""}, f${s.frame}${if (studio.edited) ", placed by hand" else ""}, ${sinceOpen()}")
+        Log.i(TAG, "project: ${s.id} restored ${s.clips.size} clips${if (s.pendingIn != null) " and one begun" else ""}, f${s.frame}${if (studio.edited) ", placed by hand" else ""}, ${sinceOpen()}")
     }
 
     // ---- snapshot ---------------------------------------------------------------------------------------
@@ -1561,7 +1561,7 @@ class MainActivity : AppCompatActivity() {
         if (snapshotting) return
         snapshotting = true
         val name = "${baseName}_snapshot_${stamp()}_f$f.png"
-        Log.i(TAG, "snapshot f$f (${fmt(Export.ms(pts, f))}) of $baseName as $name")
+        Log.i(TAG, "snapshot: f$f (${fmt(Export.ms(pts, f))}) of $baseName as $name")
         thread(name = "snapshot") {
             val started = now()
             val scratch = File(cacheDir, "snapshot").apply { deleteRecursively(); mkdirs() }
@@ -1579,10 +1579,10 @@ class MainActivity : AppCompatActivity() {
                 check(ok && png.length() > 0) { "FFmpeg made no picture" }
                 taken?.let { writeExif(png, it, pick.probe, "Frame ${pick.frame} of ${fullPath(pick.uri) ?: pick.uri} at ${fmt(Export.ms(pick.probe.pts, pick.frame))}") }
                 Library.save(this, SNAPSHOTS, name, "image/png", taken) { java.nio.file.Files.copy(png.toPath(), it) } to png.length()
-            }.onFailure { Log.e(TAG, "snapshot", it) }.getOrNull()
+            }.onFailure { Log.e(TAG, "snapshot: failed", it) }.getOrNull()
             scratch.deleteRecursively()
             val fromOriginal = pick.uri != u
-            Log.i(TAG, "snapshot " + (saved?.let { (s, bytes) -> "saved $s: $bytes bytes, frame ${pick.frame} of ${if (fromOriginal) "the original ${pick.uri}" else "the open video"}" } ?: "FAILED") +
+            Log.i(TAG, "snapshot: " + (saved?.let { (s, bytes) -> "saved $s: $bytes bytes, frame ${pick.frame} of ${if (fromOriginal) "the original ${pick.uri}" else "the open video"}" } ?: "FAILED") +
                 ", taken ${taken?.let(Taken::iso) ?: "unknown"}, in ${now() - started} ms")
             runOnUiThread {
                 snapshotting = false
@@ -1632,7 +1632,7 @@ class MainActivity : AppCompatActivity() {
                 // Until FFmpeg's exact frame is in memory: the nearest keyframe, which Android decodes instantly.
                 videoFrameMicros(pts[first])
                 videoFrameOption(OPTION_CLOSEST_SYNC)
-                listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbnail at ${pts[first]} us", r.throwable) })
+                listener(onError = { _, r -> if (thumbErrors++ < 5) Log.e(TAG, "thumbs: keyframe at ${pts[first]} us", r.throwable) })
             } }
             h.itemView.setOnClickListener { player.seekTo(Export.ms(pts, first)) }
         }

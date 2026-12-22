@@ -36,10 +36,9 @@ class CompressTest {
 
         /** Mean SSIM (luma) of [file] against the source, frame N to frame N (timestamps put aside). */
         fun ssim(file: String): Double {
-            val stats = File(work, File(file).nameWithoutExtension + ".ssim")
-            engine.run("ffmpeg", listOf("-v", "error", "-noautorotate", "-i", file, "-noautorotate", "-i", DesktopEngine.video, "-lavfi",
-                "[0:v]setpts=N/(30*TB),format=yuv420p[a];[1:v]setpts=N/(30*TB)[b];[a][b]ssim=stats_file=${stats.path}", "-f", "null", "-"))
-            return stats.readLines().map { Regex("Y:([0-9.]+)").find(it)!!.groupValues[1].toDouble() }.average()
+            val said = engine.run("ffmpeg", listOf("-v", "error", "-noautorotate", "-i", file, "-noautorotate", "-i", DesktopEngine.video, "-lavfi",
+                "[0:v]setpts=N/(30*TB),format=yuv420p[a];[1:v]setpts=N/(30*TB)[b];[a][b]ssim=stats_file=-", "-f", "null", "-"))
+            return String(said).trim().lines().map { Regex("Y:([0-9.]+)").find(it)!!.groupValues[1].toDouble() }.average()
         }
     }
 
@@ -48,9 +47,7 @@ class CompressTest {
         val results = Compress.PRESETS.filter { !it.hardwareEncoder }.parallelStream().map { preset ->
             val out = File(work, "${preset.id}.mp4")
             val stats = mutableListOf<Stats>()
-            val t0 = System.nanoTime()
-            assertTrue(preset.id, engine.ffmpegStats(Compress.args(engine.once(DesktopEngine.video), probe, preset, hwDecode = false, out = out.path)) { stats += it })
-            val secs = (System.nanoTime() - t0) / 1e9
+            engine.make(Compress.args(engine.once(DesktopEngine.video), probe, preset, hwDecode = false, out = out.path)) { stats += it }
 
             // FFmpeg's own progress: its frame count (what the app's bar follows) only goes up and ends at the whole
             // video. Its output time does not always: FFmpeg 9.1 steps it back when audio is re-encoded (yt1080).
@@ -75,7 +72,7 @@ class CompressTest {
 
             val pct = out.length() * 100.0 / source
             val q = ssim(out.path)
-            "%-7s %5.1f%% of the original  SSIM-Y %.4f  %5.1f s  %5.1f fps".format(preset.id, pct, q, secs, probe.pts.size / secs).also { line ->
+            "%-7s %5.1f%% of the original  SSIM-Y %.4f  %5.1f fps".format(preset.id, pct, q, stats.last().fps).also { line ->
                 assertTrue("${preset.id}: smaller ($line)", pct < 70)
                 assertTrue("${preset.id}: visually equal ($line)", q > 0.975)
             }

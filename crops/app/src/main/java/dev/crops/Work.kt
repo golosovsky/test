@@ -77,7 +77,7 @@ object Work {
         private var encoding = false
         private var over = false
 
-        private fun write(what: () -> Unit) { if (project != null) Sessions.io.execute { runCatching(what).onFailure { Log.e(TAG, "project $project: work not written down", it) } } }
+        private fun write(what: () -> Unit) { if (project != null) Sessions.io.execute { runCatching(what).onFailure { Log.e(TAG, "project: $project work not written down", it) } } }
 
         /** The next stage is under way. */
         private fun begin(stage: SavedSession.Stage) {
@@ -186,7 +186,7 @@ object Work {
                 val bytes = file.length(); val folder = folder(job, stage)
                 val uri = timed("work: copy $bytes bytes to Download/$folder") { Library.save(c, folder, stage.name!!, "video/mp4", taken) { java.nio.file.Files.copy(file.toPath(), it) } }
                 stage.copy(state = SavedSession.State.SAVED, file = uri.toString(), name = Library.name(c, uri) ?: stage.name, bytes = bytes)
-            }.onFailure { Log.e(TAG, "work", it) }
+            }.onFailure { Log.e(TAG, "work: failed", it) }
             synchronized(this) { encoding = false }
             scratch.deleteRecursively()
             return made.getOrNull() ?: stage.copy(state = SavedSession.State.FAILED, error = made.exceptionOrNull()?.toString() ?: engine.failure())
@@ -237,7 +237,7 @@ object Work {
             val origin = p.origin.takeIf { export != null } ?: Origin.of(Origin.COMPRESS, from.toString(), source?.path.takeIf { export == null }, p, listOf(0..p.pts.lastIndex))
             val meta = Export.metadataArgs(p.creationUs, origin)
             lengthMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
-            Log.i(TAG, "compress ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> ${job.at.name}".format(Locale.US, p.fps))
+            Log.i(TAG, "compress: ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> ${job.at.name}".format(Locale.US, p.fps))
             val encoded = File(scratch, "encoded.mp4")
             // Counted in frames, not time: FFmpeg 9.1's time follows whichever stream muxed last, so it can run ahead and step back.
             val made = either { hw -> encoded.takeIf { ffmpeg(Compress.args(engine.input(c, from), p, preset, hw, encoded.path, meta), { s -> s.frame * 100 / p.pts.size }, p.pts.size) } } ?: return null to null

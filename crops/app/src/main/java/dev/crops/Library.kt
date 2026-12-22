@@ -73,20 +73,22 @@ object Library {
     /** This run's log (Logcat lets an app read its own lines). Tests swap in Robolectric's log. */
     var liveLog: () -> String = { Runtime.getRuntime().exec(arrayOf("logcat", "-d", "-v", "threadtime")).inputStream.bufferedReader().readText() }
 
-    /** Android's clipboard travels over Binder (~1 MB); keep the newest part of a longer log. */
+    /** Android's clipboard travels over Binder (~1 MB). Of a longer log keep the beginning, which says what the phone is, and the newest part. */
     const val CLIP_MAX = 400_000
+    private const val CLIP_HEAD = 20_000
 
     /** Lines worth keeping when a log is too long: the app's, both players', FFmpeg's, and any error. */
-    private val OURS = Regex("""^\S+ \S+ +\d+ +\d+ (?:[EF] .*|[VDIW] (?:crops|EventLogger|StudioEvents|ffmpeg-kit|AndroidRuntime) *:.*)$""")
+    private val OURS = Regex("""^\S+ \S+ +\d+ +\d+ (?:[EF] .*|[VDIW] (?:crops|EventLogger|StudioEvents|ffmpeg|ffmpeg-kit|AndroidRuntime) *:.*)$""")
 
     /**
      * Copy [text] to the clipboard; returns how many characters were left out. A log that doesn't fit loses Android's
-     * own chatter first (one play writes a megabyte of codec lines), and only then its oldest lines.
+     * own chatter first (one play writes a megabyte of codec lines), and only then lines from its middle.
      */
     fun copy(context: Context, label: String, text: String): Int {
         val kept = if (text.length <= CLIP_MAX) text else text.lineSequence().filter { OURS.matches(it) }.joinToString("\n").ifEmpty { text }
         val cut = text.length - minOf(kept.length, CLIP_MAX)
-        val clip = if (cut == 0) text else "[… $cut characters left out, mostly Android's own lines; the full log is in the saved file]\n" + kept.takeLast(CLIP_MAX)
+        val body = if (kept.length <= CLIP_MAX) kept else kept.take(CLIP_HEAD).substringBeforeLast('\n') + "\n[…]\n" + kept.takeLast(CLIP_MAX - CLIP_HEAD).substringAfter('\n')
+        val clip = if (cut == 0) text else "[… $cut characters left out, mostly Android's own lines; the full log is in the saved file]\n$body"
         context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label, clip))
         return cut
     }

@@ -54,7 +54,7 @@ class SaveUiTest {
         assertTrue("new file ${again.name}", again != out); assertEquals(one.toList(), ExportTest.identify(again.path).first)
         assertEquals(firstBytes, out.readBytes().contentHashCode())
         val log = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
-        listOf("Crops ", "startup: first frame drawn", "open ", "streams:", "probe: 142 frames", "work: trying MediaCodec", "work: trying software", "work: export SAVED")
+        listOf("app: Crops ", "startup: first frame drawn", "video: open ", "video: streams", "probe: 142 frames", "work: trying MediaCodec", "work: trying software", "work: export SAVED")
             .forEach { assertTrue("log has '$it'", log.contains(it)) }
 
         // Hold the name: full path and ffprobe's details of the source video.

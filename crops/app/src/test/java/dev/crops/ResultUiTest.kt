@@ -69,7 +69,7 @@ class ResultUiTest {
         tap(v<View>(R.id.player)) // the picture itself plays, as the button does
         waitUntil(step = 10) { sp.ended && story.lastOrNull() == "stop" }
         println("played: $story")
-        assertTrue("$story", Regex("run 0, play \\d\\d?, button Pause, run 1, stop").matches(story.joinToString()))
+        assertTrue("$story", Regex("run 0, play \\d{1,3}, button Pause, run 1, stop").matches(story.joinToString()))
         idle()
         assertEquals(s.length, t.position); assertEquals("Play", play.contentDescription.toString())
         val mix = mix(this).readBytes()

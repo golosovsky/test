@@ -68,7 +68,7 @@ class StorageFragment : PreferenceFragmentCompat() {
             key = name; setTitle(title); setSummary(details); isIconSpaceReserved = false
             setOnPreferenceClickListener { p ->
                 thread(name = name) { // reading it takes a moment
-                    val told = runCatching { what(Library.liveLog()) }.getOrElse { Log.e(TAG, name, it); "$it" }
+                    val told = runCatching { what(Library.liveLog()) }.getOrElse { Log.e(TAG, "log: $name", it); "$it" }
                     activity?.runOnUiThread { p.summary = told }
                 }
                 true

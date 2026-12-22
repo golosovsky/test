@@ -45,7 +45,7 @@ class FrameLog(activity: Activity) {
             d.sort()
             fun ms(ns: Long) = "%.1f".format(ns / 1e6)
             val j = janky[k] ?: 0
-            Log.i(TAG, "frames [$k]: ${d.size} frames, $j janky (%.1f%%), median ${ms(d[d.size / 2])} ms, p95 ${ms(d[(d.size * 95 / 100).coerceAtMost(d.lastIndex)])} ms, worst ${ms(d.last())} ms"
+            Log.i(TAG, "frames: [$k] ${d.size} frames, $j janky (%.1f%%), median ${ms(d[d.size / 2])} ms, p95 ${ms(d[(d.size * 95 / 100).coerceAtMost(d.lastIndex)])} ms, worst ${ms(d.last())} ms"
                 .format(j * 100.0 / d.size))
         }
         frames.clear(); janky.clear()

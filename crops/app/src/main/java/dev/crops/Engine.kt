@@ -7,6 +7,7 @@ import android.util.Log
 import com.antonkarpenko.ffmpegkit.FFmpegSession
 import com.antonkarpenko.ffmpegkit.FFmpegKitConfig
 import com.antonkarpenko.ffmpegkit.FFprobeSession
+import com.antonkarpenko.ffmpegkit.LogCallback
 import com.antonkarpenko.ffmpegkit.LogRedirectionStrategy
 import com.antonkarpenko.ffmpegkit.ReturnCode
 import java.io.InputStream
@@ -46,8 +47,10 @@ interface Engine {
 }
 
 /**
- * Logging is FFmpegKit's own: every ffmpeg run's full output goes to Logcat (tag "ffmpeg-kit").
- * ffprobe's output is the data itself (one line per frame), so it is kept out of Logcat.
+ * Every run leaves one line in the log: result, time, CPU time, peak memory, command. FFmpeg's own words come after it in whole
+ * lines (tag "ffmpeg"; FFmpegKit would print every fragment as a line of its own), always for a file being made. A run that
+ * only reads ([stream]: thumbnails, the lane, the mix) tells them when it fails: they were 84% of the owner's log, and
+ * pushed its beginning out. ffprobe's output is the data itself.
  */
 object FFmpegKitEngine : Engine {
     override fun input(context: Context, uri: Uri): String = FFmpegKitConfig.getSafParameterForRead(context, uri)
@@ -57,20 +60,29 @@ object FFmpegKitEngine : Engine {
     override fun ffprobe(args: List<String>): String {
         val s = FFprobeSession.create(args.toTypedArray(), null, null, LogRedirectionStrategy.NEVER_PRINT_LOGS)
         FFmpegKitConfig.ffprobeExecute(s)
-        Log.i(TAG, "ffprobe ${s.command}: rc=${s.returnCode} in ${s.duration} ms")
-        if (!ReturnCode.isSuccess(s.returnCode)) Log.w(TAG, "ffprobe failed:\n${s.output.take(4000)}\n${s.failStackTrace ?: ""}")
+        Log.i(TAG, "ffprobe: rc=${s.returnCode} ${s.duration} ms | ${s.command}")
+        if (!ReturnCode.isSuccess(s.returnCode)) Log.w(TAG, "ffprobe: failed\n${s.output.take(4000)}\n${s.failStackTrace ?: ""}")
         return s.output ?: ""
     }
 
-    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit): Boolean {
-        val s = FFmpegSession.create(args.toTypedArray(), null, null, {
+    override fun ffmpegStats(args: List<String>, onStats: (Stats) -> Unit) = run(args, true, onStats)
+
+    private fun run(args: List<String>, tell: Boolean, onStats: (Stats) -> Unit): Boolean {
+        val lines = FfmpegLines { Log.i(FFMPEG, it) }
+        val s = FFmpegSession.create(args.toTypedArray(), null, if (tell) LogCallback { lines.add(it.message.orEmpty()) } else null, {
             onStats(Stats(it.videoFrameNumber.toLong(), it.videoFps.toDouble(), it.time.toLong(), it.size, it.bitrate, it.speed))
-        }, LogRedirectionStrategy.ALWAYS_PRINT_LOGS)
+        }, LogRedirectionStrategy.NEVER_PRINT_LOGS)
         running[Thread.currentThread()] = s.sessionId
         try { FFmpegKitConfig.ffmpegExecute(s) } finally { running.remove(Thread.currentThread()) }
-        Log.i(TAG, "ffmpeg ${s.command}: rc=${s.returnCode} in ${s.duration} ms ${s.failStackTrace ?: ""}")
-        if (!ReturnCode.isSuccess(s.returnCode)) Engine.failed(s.allLogsAsString.orEmpty() + (s.failStackTrace ?: ""))
-        return ReturnCode.isSuccess(s.returnCode)
+        val said = s.allLogsAsString.orEmpty(); val ok = ReturnCode.isSuccess(s.returnCode)
+        Log.i(TAG, "ffmpeg: rc=${s.returnCode} ${s.duration} ms${FfmpegLines.cost(said)} | ${s.command}")
+        if (!tell && !ok) lines.add(said)
+        lines.add("\n") // what FFmpeg ended without a new line
+        if (!ok) {
+            s.failStackTrace?.let { Log.e(TAG, "ffmpeg: $it") }
+            Engine.failed(said + (s.failStackTrace ?: ""))
+        }
+        return ok
     }
 
     /**
@@ -84,7 +96,7 @@ object FFmpegKitEngine : Engine {
             ParcelFileDescriptor.AutoCloseInputStream(r).use { runCatching { read(it) }; it.copyTo(OutputStream.nullOutputStream()) }
         }
         val ok = w.use { pipe ->
-            ffmpegStats(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it.replace(Export.PIPE_IN_FILTER, "pipe\\\\:${pipe.fd}") }) {}
+            run(args.map { if (it == Export.PIPE) "pipe:${pipe.fd}" else it.replace(Export.PIPE_IN_FILTER, "pipe\\\\:${pipe.fd}") }, false) {}
         }
         reader.join()
         return ok
@@ -101,6 +113,29 @@ object FFmpegKitEngine : Engine {
 data class Stats(val frame: Long, val fps: Double, val timeMs: Long, val sizeBytes: Long, val kbps: Double, val speed: Double)
 
 const val TAG = "crops"
+const val FFMPEG = "ffmpeg"
+
+/** FFmpeg's output comes in fragments: [say] it by the line. Its running progress is left out, but for the last ("Lsize"). */
+class FfmpegLines(private val say: (String) -> Unit) {
+    private val rest = StringBuilder()
+    @Synchronized fun add(text: String) {
+        rest.append(text)
+        while (true) {
+            val end = rest.indexOfAny(charArrayOf('\n', '\r')).takeIf { it >= 0 } ?: return
+            val line = rest.substring(0, end); rest.delete(0, end + 1)
+            if (line.isNotBlank() && !(line.startsWith("frame=") && "Lsize=" !in line)) say(line)
+        }
+    }
+
+    companion object {
+        /** What the run took, from FFmpeg's -benchmark: ", cpu 0.13 + 0.19 s, 492 MB"; empty if it doesn't say. */
+        fun cost(said: String): String {
+            fun find(what: String) = Regex("bench: .*$what=([0-9.]+)").find(said)?.groupValues?.get(1)?.toDoubleOrNull()
+            val user = find("utime") ?: return ""
+            return ", cpu %.2f + %.2f s, %.0f MB".format(java.util.Locale.US, user, find("stime") ?: 0.0, (find("maxrss") ?: 0.0) / 1024)
+        }
+    }
+}
 
 /** Run [block] and log how long it took: "what: N ms". */
 inline fun <T> timed(what: String, block: () -> T): T {

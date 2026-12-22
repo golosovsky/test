@@ -78,7 +78,7 @@ class Thumbs(
             if (ok && next > range.last) break
             if (hw && next == range.first) hardware = false // no hardware decoder for this file: software from now on
         }
-        Log.i(TAG, "thumbs f${range.first}..f${range.last}: ${next - range.first} frames ${width}x$height, first after $firstAt ms, all in ${System.currentTimeMillis() - started} ms" +
+        Log.i(TAG, "thumbs: f${range.first}..f${range.last}: ${next - range.first} frames ${width}x$height, first after $firstAt ms, all in ${System.currentTimeMillis() - started} ms" +
             (if (hardware) "" else " (software decode)"))
     }
 }

@@ -30,12 +30,12 @@ class WorkService : Service() {
             startForeground(RUNNING, running(this), if (Build.VERSION.SDK_INT >= 35) ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING else 0)
             if (awake == null) awake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "crops:work").apply { acquire(LIMIT_MS) } // FFmpeg would sleep with the screen
-        }.onSuccess { Log.i(TAG, "background work: protected") }.onFailure { Log.w(TAG, "background work: not protected, Android refused", it) }
+        }.onSuccess { Log.i(TAG, "background: protected") }.onFailure { Log.w(TAG, "background: not protected, Android refused", it) }
         return START_NOT_STICKY
     }
 
     /** Android's limit for this kind of service (6 hours a day): the service must go, the work may go on. */
-    override fun onTimeout(startId: Int, fgsType: Int) { Log.w(TAG, "background work: Android's time limit reached"); stopSelf() }
+    override fun onTimeout(startId: Int, fgsType: Int) { Log.w(TAG, "background: Android's time limit reached"); stopSelf() }
 
     override fun onDestroy() { awake?.takeIf { it.isHeld }?.release(); awake = null; super.onDestroy() }
 
@@ -57,7 +57,7 @@ class WorkService : Service() {
             val m = context.getSystemService(NotificationManager::class.java)
             m.createNotificationChannel(NotificationChannel(CHANNEL, context.getString(R.string.work_channel), NotificationManager.IMPORTANCE_LOW))
             m.cancel(DONE)
-            runCatching { context.startService(Intent(context, WorkService::class.java)) }.onFailure { Log.w(TAG, "background work: not protected", it) }
+            runCatching { context.startService(Intent(context, WorkService::class.java)) }.onFailure { Log.w(TAG, "background: not protected", it) }
         }
 
         /** The next stage of the same work: the service stays, its notification starts over. */

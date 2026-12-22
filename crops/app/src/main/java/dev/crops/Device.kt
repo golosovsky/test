@@ -14,7 +14,7 @@ import kotlin.concurrent.thread
 /** What this phone is and can do, for the log: a shared log is how anyone building Crops gets to know it (devices/). */
 object Device {
     fun log(c: Context, engine: Engine) {
-        Log.i(TAG, "Crops ${c.packageManager.getPackageInfo(c.packageName, 0).versionName} on ${Build.MANUFACTURER} ${Build.MODEL} " +
+        Log.i(TAG, "app: Crops ${c.packageManager.getPackageInfo(c.packageName, 0).versionName} on ${Build.MANUFACTURER} ${Build.MODEL} " +
             "(${Build.DEVICE}, SoC ${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}), Android ${Build.VERSION.RELEASE} / SDK ${Build.VERSION.SDK_INT}, ${engine.version()}")
         // The rest asks other processes: not while the first frame is being drawn.
         val app = c.applicationContext; val display = runCatching { c.display }.getOrNull()
