@@ -13,6 +13,7 @@ import androidx.core.view.drawToBitmap
 import androidx.recyclerview.widget.RecyclerView
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
@@ -115,6 +116,44 @@ class Phone(val a: MainActivity) {
         File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { root.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }
     /** The open sheet, by itself: a screenshot shows one window. */
     fun shotSheet(name: String) = shot(name, a.sheet!!.window!!.decorView)
+
+    /** A snapshot: lossless PNG of the exact frame, full size and upright, dated (EXIF and MediaStore) when it was filmed. */
+    fun assertSnapshot(png: File, frame: Int) {
+        val p = ExportTest.probe
+        val info = String(ExportTest.engine.run("ffprobe", listOf("-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0", png.path))).trim()
+        assertEquals("png,1080,1920", info)
+        // Bit for bit: the camera stood still, so neighbours look the same.
+        fun pixels(vararg of: String) = ExportTest.engine.run("ffmpeg", listOf("-v", "error", *of, "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"))
+        assertArrayEquals("frame $frame", pixels("-i", DesktopEngine.video, "-vf", "select=eq(n\\,$frame),scale=flags=accurate_rnd+full_chroma_int+full_chroma_inp,format=rgb24"), pixels("-i", png.path))
+        // The camera stamps when recording stopped (20:05:49 UTC): it started one duration earlier, 20:05:44.267.
+        val taken = p.creationUs!! - (p.pts.last() - p.pts.first() + Export.frameUs(p.pts)) + p.pts[frame]
+        val exif = android.media.ExifInterface(png.path)
+        val e = Taken.exif(taken, 60) // the camera's own UTC+1
+        assertEquals(e.dateTime, exif.getAttribute(android.media.ExifInterface.TAG_DATETIME_ORIGINAL))
+        assertEquals(e.subSec, exif.getAttribute(android.media.ExifInterface.TAG_SUBSEC_TIME_ORIGINAL))
+        assertEquals("+01:00", exif.getAttribute(android.media.ExifInterface.TAG_OFFSET_TIME_ORIGINAL))
+        assertEquals(taken / 1000, exif.dateTimeOriginal) // Android's own reading of it, back in UTC ms
+        assertEquals(taken / 1000, FakeMediaStore.taken[png])
+        println("snapshot ${png.name}: frame $frame, EXIF ${e.dateTime}.${e.subSec} ${e.offset}, ${png.length()} bytes")
+    }
+
+    /** Every tile on screen shows FFmpeg's exact frame for it, straight from memory. */
+    fun assertAllTilesExact() {
+        for (i in 0 until a.strip.childCount) {
+            val v = a.strip.getChildAt(i)
+            val frame = a.timeline.firstFrame(a.strip.getChildAdapterPosition(v))
+            val shown = (v.findViewById<android.widget.ImageView>(R.id.thumb).drawable as? android.graphics.drawable.BitmapDrawable)?.bitmap
+            assertTrue("tile for frame $frame shows its exact thumbnail (cached: ${a.thumbs!![frame] != null}, shown: $shown)",
+                shown != null && shown === a.thumbs!![frame])
+        }
+    }
+
+    /** Turn the zoom wheel by [detents] with a finger: positive = finer (finger moves left). */
+    fun turnWheel(detents: Int) { // the ring stays where it is let go: add what Android's touch slop swallows
+        val slop = 18 * d * Integer.signum(detents); val v = v<View>(R.id.zoom_wheel)
+        finger(v, v.width / 2f, v.height / 2f, v.width / 2f - detents * a.resources.getDimensionPixelSize(R.dimen.wheel_step) - slop)
+        pass(400) // the magnet, when it stopped next to a detent
+    }
 
     companion object {
         val context get() = ApplicationProvider.getApplicationContext<android.app.Application>()
