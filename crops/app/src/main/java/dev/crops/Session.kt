@@ -15,7 +15,9 @@ class Session {
         private set
     var pendingIn: Int? = null
         private set
-    private var nextId = 1
+    /** The next clip's number, and so its colour. */
+    var nextId = 1
+        private set
 
     /** First press sets IN at [frame]; the second sets OUT and creates the clip (either order works). */
     fun mark(frame: Int): Clip? {

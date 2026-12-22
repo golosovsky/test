@@ -599,6 +599,8 @@ class MainActivity : AppCompatActivity() {
         // A felt click: a light tick for IN, a firmer confirm when OUT closes a clip.
         markButton.performHapticFeedback(if (session.pendingIn == null) android.view.HapticFeedbackConstants.CLOCK_TICK else android.view.HapticFeedbackConstants.CONFIRM)
         Log.i(TAG, session.mark(f)?.let { "OUT f$f: clip #${it.id} f${it.a}..f${it.b} (${it.b - it.a + 1} frames)" } ?: "IN f$f")
+        val lasts = (if (f < pts.lastIndex) pts[f + 1] - pts[f] else 0) / 1000
+        if (lasts > 3 * Export.frameUs(pts) / 1000) Log.i(TAG, "f$f stands still for $lasts ms in the original (the camera paused there)")
         refresh()
     }
 
@@ -1418,11 +1420,11 @@ class MainActivity : AppCompatActivity() {
      * Clips and the pending IN, drawn over the strip at their exact frames (RecyclerView's own overlay
      * hook). All tiles are equally wide, so any visible tile gives the x of any strip position.
      */
+    internal var inDrawn: Pair<Float, Float>? = null // where the pending IN was last drawn, for tests
     private inner class Marks : RecyclerView.ItemDecoration() {
         /** Each clip in its own colour; selected ones are stronger, with a white frame. */
         private val clipFill = android.graphics.Paint()
         private val frame = android.graphics.Paint().apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 2 * resources.displayMetrics.density; color = android.graphics.Color.WHITE }
-        private val inMark = getDrawable(R.drawable.mark_in)!!
         private val minWidth = 2 * resources.displayMetrics.density
         private val label = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
             color = android.graphics.Color.WHITE
@@ -1448,7 +1450,17 @@ class MainActivity : AppCompatActivity() {
                     if (selected) { val e = frame.strokeWidth / 2; c.drawRect(l + e, e, maxOf(r - e, l + e), rv.height - e, frame) }
                 }
             }
-            session.pendingIn?.let { draw(it, it, "IN") { l, r -> inMark.setBounds(l.toInt(), 0, r.toInt(), rv.height); inMark.draw(c) } }
+            // The IN is a moment, in the colour its clip will get. Never wider than a normal frame: where the camera paused,
+            // one frame can stay on screen for a second, and its whole span looked like a clip of its own.
+            session.pendingIn?.let { f ->
+                val usual = (if (timeline.perFrame) tilePx else Export.frameUs(pts) / 1000.0 / timeline.stepMs * tilePx).toFloat()
+                draw(f, f, "IN") { l, r ->
+                    clipFill.color = Studio.color(session.nextId)
+                    val to = l + maxOf(minOf(r - l, usual), 1.5f * minWidth)
+                    c.drawRect(l, 0f, to, rv.height.toFloat(), clipFill)
+                    inDrawn = l to to
+                }
+            }
         }
     }
 

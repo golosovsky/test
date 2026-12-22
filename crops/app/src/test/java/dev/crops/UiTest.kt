@@ -50,6 +50,32 @@ class UiTest {
         Robolectric.setupContentProvider(FakeMediaStore::class.java, MediaStore.AUTHORITY)
     }
 
+    /** Where the camera paused, one frame lasts a second: the IN mark there is still a line, in its clip's colour. */
+    @Test fun theInMarkIsThinOnAFrameThatLastsASecond() {
+        val intent = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(DesktopEngine.video)), ApplicationProvider.getApplicationContext(), MainActivity::class.java)
+        ActivityScenario.launch<MainActivity>(intent).onActivity { a ->
+            waitUntil { a.probe != null }
+            val p = a.probe!!
+            a.probe = Export.Probe(LongArray(p.pts.size) { if (it <= 30) p.pts[it] else p.pts[it] + 1_020_000 }, p.shortSide, p.hwDecoder, p.hasAudio)
+            a.timeline = Timeline(a.probe!!.pts); a.strip.adapter!!.notifyDataSetChanged()
+            fun markAt(f: Int): Float {
+                a.player.seekTo(Export.ms(a.probe!!.pts, f)); settle(a); a.mark()
+                a.centerOn(f); settle(a); a.strip.drawToBitmap()
+                assertEquals(f, a.session.pendingIn)
+                return a.inDrawn!!.let { (l, r) ->
+                    val b = a.strip.drawToBitmap()
+                    assertEquals("the clip's own colour", Studio.color(a.session.nextId), b.getPixel(((l + r) / 2).toInt(), b.height / 3))
+                    r - l
+                }
+            }
+            val normal = markAt(10); a.mark()
+            val held = markAt(30)
+            shot(a, "05_in_on_held_frame")
+            assertEquals("as thin as any other", normal, held, 0.01f)
+            assertTrue("$held px", held <= 3 * a.resources.displayMetrics.density + 0.01f)
+        }
+    }
+
     @Test fun scrubMarkSelectExport() {
         val intent = Intent(Intent.ACTION_VIEW, Uri.fromFile(File(DesktopEngine.video)),
             ApplicationProvider.getApplicationContext(), MainActivity::class.java)

@@ -1,5 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<!-- The pending IN frame on the scrub strip: drawn exactly over that frame's span. -->
-<shape xmlns:android="http://schemas.android.com/apk/res/android">
-    <solid android:color="#DDFF5252" />
-</shape>
