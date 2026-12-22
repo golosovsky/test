@@ -284,25 +284,16 @@ class Studio(val pts: LongArray, clips: List<Session.Clip>) {
         fun sample(us: Long) = Math.round(us * RATE / 1e6)
 
         /**
-         * Cut the mix into one WAV per run, sample-exact, so each run plays with its own complete sound file. (Clipping one
-         * long file at every cut would not be: ExoPlayer clips PCM only to whole buffers of up to 100 ms.)
+         * FFmpeg's [pcm] of a timeline [length] µs long, through a [file] (the page cache holds it, not the app's heap). [MixSound] plays it.
          */
-        fun splitMix(runs: List<Run>, pcm: InputStream, dir: File): List<File> = runs.mapIndexed { i, r ->
-            val bytes = (sample(r.to) - sample(r.from)) * FRAME_BYTES
-            File(dir, "$i.wav").apply {
-                outputStream().buffered(1 shl 16).use { out ->
-                    out.write(wavHeader(bytes))
-                    val buf = ByteArray(1 shl 16); var left = bytes
-                    while (left > 0) {
-                        val n = pcm.read(buf, 0, minOf(left, buf.size.toLong()).toInt())
-                        check(n > 0) { "the mix ended $left bytes early in run $i" }
-                        out.write(buf, 0, n); left -= n
-                    }
-                }
-            }
+        fun saveMix(length: Long, pcm: InputStream, file: File): ByteBuffer {
+            file.outputStream().use { pcm.copyTo(it, 1 shl 16) }
+            val want = sample(length) * FRAME_BYTES
+            check(file.length() == want) { "the mix is ${file.length()} bytes, not $want" }
+            return java.io.RandomAccessFile(file, "r").use { it.channel.map(java.nio.channels.FileChannel.MapMode.READ_ONLY, 0, want) }.order(ByteOrder.LITTLE_ENDIAN)
         }
 
-        private fun wavHeader(bytes: Long): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        fun wavHeader(bytes: Long): ByteArray = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
             .put("RIFF".toByteArray()).putInt((36 + bytes).toInt()).put("WAVEfmt ".toByteArray()).putInt(16)
             .putShort(1).putShort(2).putInt(RATE).putInt(RATE * FRAME_BYTES).putShort(FRAME_BYTES.toShort()).putShort(16)
             .put("data".toByteArray()).putInt(bytes.toInt()).array()

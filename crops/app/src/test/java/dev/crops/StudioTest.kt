@@ -162,16 +162,14 @@ class StudioTest {
             val src = Studio.sample(b.audioFrom).toInt(); val dst = Studio.sample(s.audioFrom(b)).toInt(); val n = Studio.sample(b.audioTo - b.audioFrom).toInt()
             for (k in 0 until n * 2) if (dst * 2 + k < want.size) want[dst * 2 + k] += whole.getOrElse(src * 2 + k) { 0 }.toInt()
         }
-        val dir = File(System.getProperty("java.io.tmpdir"), "crops-studio-mix").apply { deleteRecursively(); mkdirs() }
-        var files = emptyList<File>()
-        assertTrue(e.stream(s.mixArgs { e.once(v) }) { files = Studio.splitMix(s.runs(), it, dir) })
-        assertEquals(s.runs().size, files.size)
-        val got = shorts(files.map { it.readBytes().drop(44).toByteArray() }.reduce { a, b -> a + b })
+        val file = File.createTempFile("crops-studio-mix", ".pcm")
+        assertTrue(e.stream(s.mixArgs { e.once(v) }) { Studio.saveMix(s.length, it, file) })
+        val got = shorts(file.readBytes())
         assertEquals(want.size, got.size)
         var err = 0.0; var power = 0.0
         for (i in want.indices) { err += (want[i] - got[i]).toDouble().let { it * it }; power += want[i].toDouble().let { it * it } }
-        println("mix: ${files.size} runs, ${got.size / 2} samples, error/signal %.6f".format(err / power))
+        println("mix: ${got.size / 2} samples, error/signal %.6f".format(err / power))
         assertTrue("sound is there", power > 0); assertTrue("error/signal ${err / power}", err / power < 0.01)
-        dir.deleteRecursively()
+        file.delete()
     }
 }

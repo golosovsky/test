@@ -100,7 +100,7 @@ class StudioUiTest {
         assertTrue("$story", Regex("run 0, play \\d\\d?, button Pause, run 1, stop").matches(story.joinToString()))
         idle()
         assertEquals(s.length, t.position); assertEquals("Play", play.contentDescription.toString())
-        val mix = File(a.cacheDir, "studio").listFiles()!!.single().let { d -> s.runs().indices.map { File(d, "$it.wav").readBytes().drop(44).toByteArray() }.reduce { x, y -> x + y } }
+        val mix = File(a.cacheDir, "studio").listFiles()!!.single().readBytes()
         val queued = heard.size() - mix.size
         println("queued $queued, then heard ${mix.size} bytes")
         val fade = Studio.RATE / 50 * Studio.FRAME_BYTES // ExoPlayer fades in the first 20 ms, so starting doesn't click
@@ -194,9 +194,7 @@ class StudioUiTest {
         waitUntil { a.mixed }
         val s = a.studio!!
         assertEquals(s.runs().size, a.studioPlayer!!.exo.mediaItemCount)
-        val wavs = File(a.cacheDir, "studio").listFiles()!!.single().listFiles()!!
-        assertEquals(s.runs().size, wavs.size)
-        assertEquals(Studio.sample(s.length) * Studio.FRAME_BYTES, wavs.sumOf { it.length() - 44 })
+        assertEquals(Studio.sample(s.length) * Studio.FRAME_BYTES, File(a.cacheDir, "studio").listFiles()!!.single().length())
     }
 
     @Test fun tapSelectsAndLongPressMoves() = launch { a ->
@@ -328,6 +326,48 @@ class StudioUiTest {
         assertPlaysTheTimeline(a)
     }
 
+    /** Muting while it plays changes what is heard and nothing else: no reload, no jump, no black. */
+    @Test fun mutingWhilePlayingNeverTouchesThePicture() = launch { a ->
+        val s = twoClips(a); val sp = a.studioPlayer!!
+        val events = mutableListOf<String>()
+        waitUntil(step = 10) { sp.exo.playbackState == androidx.media3.common.Player.STATE_READY }
+        sp.exo.addListener(object : androidx.media3.common.Player.Listener {
+            override fun onTimelineChanged(t: androidx.media3.common.Timeline, reason: Int) { if (reason == androidx.media3.common.Player.TIMELINE_CHANGE_REASON_PLAYLIST_CHANGED) events += "reload" }
+            override fun onPositionDiscontinuity(o: androidx.media3.common.Player.PositionInfo, n: androidx.media3.common.Player.PositionInfo, reason: Int) { if (reason != androidx.media3.common.Player.DISCONTINUITY_REASON_AUTO_TRANSITION) events += "jump ${o.positionMs} to ${n.positionMs}" }
+            override fun onPlayWhenReadyChanged(on: Boolean, reason: Int) { events += "play $on" }
+        })
+        fun heard(during: () -> Unit): ByteArray { // everything the speaker gets, from the start to the end
+            val out = ByteArrayOutputStream()
+            val l = ShadowAudioTrack.OnAudioDataWrittenListener { _, bytes, _ -> synchronized(out) { out.write(bytes) } }
+            ShadowAudioTrack.addAudioDataListener(l)
+            during(); ShadowAudioTrack.removeAudioDataListener(l)
+            return synchronized(out) { out.toByteArray() }
+        }
+        fun file() = File(a.cacheDir, "studio").listFiles()!!.single().readBytes()
+        val before = file()
+        a.findViewById<View>(R.id.studio_play).performClick()
+        s.toggleAudio(2); a.studioTimeline.onEdited("#2 sound muted")
+        assertTrue("the old sound until the new one is there", !a.mixed); assertEquals(listOf("play true"), events)
+        waitUntil(step = 10) { a.mixed }
+        assertEquals("only the sound was swapped", listOf("play true"), events)
+        assertTrue(!before.contentEquals(file()))
+
+        // The other way, paused: the speaker's buffer is refilled, so ▶ starts with the new sound at once.
+        waitUntil(step = 10) { sp.ended }; sp.exo.pause(); sp.seekTo(0); waitUntil(step = 10) { sp.exo.playbackState == androidx.media3.common.Player.STATE_READY }
+        events.clear()
+        val out = heard {
+            s.toggleAudio(1); s.toggleAudio(2); a.studioTimeline.onEdited("#1 muted, #2 on"); waitUntil { a.mixed }
+            assertTrue("$events", "reload" !in events); assertEquals(0L, sp.exo.currentPosition)
+            sp.exo.play(); waitUntil(step = 10) { sp.ended }
+        }
+        val mix = file(); val fade = Studio.RATE / 50 * Studio.FRAME_BYTES
+        assertArrayEquals("played what was mixed", mix.drop(fade).toByteArray(), out.takeLast(mix.size - fade).toByteArray())
+
+        // An eye does change the picture: new cuts, going on from the very moment, and the last picture stays up meanwhile.
+        s.toggleVideo(1); a.studioTimeline.onEdited("#1 hidden"); assertTrue("reload" in events)
+        assertTrue(a.findViewById<androidx.media3.ui.PlayerView>(R.id.player).let { v -> v.javaClass.getDeclaredField("keepContentOnPlayerReset").apply { isAccessible = true }.getBoolean(v) })
+    }
+
     @Test fun eyeHidesThePictureAndSpeakerMutes() = launch { a ->
         val s = twoClips(a); val t = a.studioTimeline; val length = s.length
         val eye = t.gutter * 0.25f; val speaker = t.gutter * 0.75f
@@ -336,9 +376,9 @@ class StudioUiTest {
         assertEquals(listOf(null, 2), s.runs().map { it.block?.id }); assertPlaysTheTimeline(a)
         tap(a, speaker, rowY(a, 2))
         assertTrue(s.block(2).seen && !s.block(2).heard); assertPlaysTheTimeline(a)
-        val wavs = File(a.cacheDir, "studio").listFiles()!!.single()
-        assertTrue("clip 1 still heard", File(wavs, "0.wav").readBytes().drop(44).any { it.toInt() != 0 })
-        assertTrue("clip 2 silent", File(wavs, "1.wav").readBytes().drop(44 + 4800).all { it.toInt() == 0 })
+        val mix = File(a.cacheDir, "studio").listFiles()!!.single().readBytes(); val cut = (Studio.sample(s.start(s.block(2))) * Studio.FRAME_BYTES).toInt()
+        assertTrue("clip 1 still heard", mix.take(cut).any { it.toInt() != 0 })
+        assertTrue("clip 2 silent", mix.drop(cut + 4800).all { it.toInt() == 0 })
         settle(); shot(a, "20_studio_hidden_muted")
         tap(a, speaker, rowY(a, 1)); assertTrue("all muted needs no mix", a.mixed)
         tap(a, eye, rowY(a, 1)); tap(a, speaker, rowY(a, 1)); tap(a, speaker, rowY(a, 2))

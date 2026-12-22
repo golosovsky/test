@@ -1022,10 +1022,10 @@ class MainActivity : AppCompatActivity() {
         Log.i(TAG, "studio edit: $what; now ${s.length / 1000} ms, ${s.runs().size} runs: " +
             s.runs().joinToString { r -> (r.block?.let { "#${it.id}" } ?: "black") + " ${r.from / 1000}..${r.to / 1000}" })
         val started = now()
-        studioPlayer!!.load(src, s, null, studioTimeline.position)
+        val cuts = studioPlayer!!.load(src, s, studioTimeline.position)
         mixStudio(src, s, probe?.hasAudio == true)
         showStudioPosition()
-        Log.i(TAG, "studio edit: preview reloaded in ${now() - started} ms")
+        Log.i(TAG, "studio edit: ${if (cuts) "new cuts loaded in ${now() - started} ms" else "same picture, not touched; new sound to come"}")
     }
 
     /** While a handle is dragged the preview shows the source's own frame there, from the Crops player; then Studio's again. */
@@ -1073,7 +1073,7 @@ class MainActivity : AppCompatActivity() {
             // The finest zoom that still shows the whole new video at once.
             val span = (resources.displayMetrics.widthPixels / 2).toDouble()
             zoomStudio(Timeline.zoomFor(s.length / span * tileWidth, Export.frameUs(p.pts)))
-            studioPlayer!!.load(src, s, null, 0)
+            studioPlayer!!.load(src, s, 0)
             mixStudio(src, s, p.hasAudio)
             if (p.hasAudio) loadLane(src, "loudness") // the rows' sound curves
         }
@@ -1111,36 +1111,35 @@ class MainActivity : AppCompatActivity() {
         studioPanel.visibility = if (timelineOn) View.VISIBLE else View.GONE
         editor.visibility = if (editing) View.VISIBLE else View.INVISIBLE // keeps its height: no jump
         val wanted = if (timelineOn) studioPlayer!!.exo else player
+        playerView.setKeepContentOnPlayerReset(timelineOn) // an edit reloads the cuts: keep the last picture until the new one, not black
         if (playerView.player !== wanted) { playerView.player = wanted; playerView.useController = !timelineOn }
     }
 
-    /** FFmpeg mixes every clip's sound through memory into one WAV per run; until then the picture plays silently. */
+    /** FFmpeg mixes every clip's sound through memory into one file; until then new cuts play silently, and a picture that didn't change plays on with its old sound. */
     private val mixer = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "studio-mix") }
 
     private fun mixStudio(src: Uri, s: Studio, hasAudio: Boolean) {
         val run = ++mixRun
         mixed = !hasAudio
         if (!hasAudio) return
-        if (s.blocks.none { it.heard }) { mixed = true; Log.i(TAG, "studio mix: everything is muted"); return }
+        if (s.blocks.none { it.heard }) { mixed = true; studioPlayer!!.hear(null); Log.i(TAG, "studio mix: everything is muted"); return }
         val args = s.mixArgs { engine.input(this, src) } // of the timeline as it is now, before any further edit
-        val runs = s.runs()
+        val length = s.length; val count = s.blocks.count { it.heard }
         mixer.execute {
             if (run != mixRun) { Log.i(TAG, "studio mix $run skipped: edited again"); return@execute }
             val started = now()
-            val dir = File(cacheDir, "studio/$run").apply { mkdirs() }
-            var files: List<File>? = null
-            val ok = runCatching { engine.stream(args) { files = Studio.splitMix(runs, it, dir) } }
+            val file = File(cacheDir, "studio/$run.pcm").apply { parentFile!!.mkdirs() }
+            var pcm: java.nio.ByteBuffer? = null
+            val ok = runCatching { engine.stream(args) { pcm = Studio.saveMix(length, it, file) } }
                 .onFailure { Log.e(TAG, "studio mix", it) }.getOrDefault(false)
-            val sound = files.takeIf { ok }
-            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: ${s.blocks.count { it.heard }} sounds, ${runs.size} runs in ${now() - started} ms")
+            val sound = pcm.takeIf { ok }
+            Log.i(TAG, "studio mix $run ${if (sound != null) "ready" else "FAILED"}: $count sounds, ${length / 1000} ms in ${now() - started} ms")
             runOnUiThread {
-                if (run != mixRun || isDestroyed) { dir.deleteRecursively(); return@runOnUiThread }
+                if (run != mixRun || isDestroyed) { file.delete(); return@runOnUiThread }
                 mixed = true
-                if (sound == null) { Toast.makeText(this, R.string.studio_no_sound, Toast.LENGTH_LONG).show() }
-                else {
-                    studioPlayer!!.load(src, s, sound, if (studioPlayer!!.exo.isPlaying) studioPlayer!!.position else studioTimeline.position)
-                    dir.parentFile!!.listFiles()?.filter { it != dir }?.forEach { it.deleteRecursively() } // earlier mixes
-                }
+                if (sound == null) Toast.makeText(this, R.string.studio_no_sound, Toast.LENGTH_LONG).show()
+                studioPlayer!!.hear(sound)
+                file.parentFile!!.listFiles()?.filter { it != file }?.forEach { it.delete() } // earlier mixes
                 showStudioPosition()
             }
         }

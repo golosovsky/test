@@ -49,7 +49,7 @@ class StudioPlayerTest {
             override fun onMediaItemTransition(t: AnalyticsListener.EventTime, item: MediaItem?, reason: Int) { story += "run ${sp.exo.currentMediaItemIndex}" }
         })
         sp.exo.setVideoSurface(Surface(SurfaceTexture(0)))
-        sp.load(Uri.fromFile(File(DesktopEngine.video)), s, null, 0)
+        sp.load(Uri.fromFile(File(DesktopEngine.video)), s, 0)
         sp.exo.play()
         val end = System.currentTimeMillis() + 20_000
         while (sp.exo.playbackState != Player.STATE_ENDED) {
