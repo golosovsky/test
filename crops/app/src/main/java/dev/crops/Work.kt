@@ -192,9 +192,14 @@ object Work {
             return made.getOrNull() ?: stage.copy(state = SavedSession.State.FAILED, error = made.exceptionOrNull()?.toString() ?: engine.failure())
         }
 
-        /** MediaCodec first; if the phone refuses, FFmpeg's own decoder and encoder. */
-        private fun either(run: (hardware: Boolean) -> File?): File? = listOf(true, false).firstNotNullOfOrNull { hw ->
-            if (cancelled) null else { Log.i(TAG, "work: trying ${if (hw) "MediaCodec" else "software"}"); run(hw) }
+        /** MediaCodec first; if the phone refuses, or loses any of the [frames] there must be, FFmpeg's own decoder and encoder. */
+        private fun either(frames: Int?, run: (hardware: Boolean) -> File?): File? = listOf(true, false).firstNotNullOfOrNull { hw ->
+            if (cancelled) return@firstNotNullOfOrNull null
+            Log.i(TAG, "work: trying ${if (hw) "MediaCodec" else "software"}")
+            val made = run(hw)
+            if (made == null || !hw || frames == null) return@firstNotNullOfOrNull made
+            val n = engine.ffprobe(Export.countArgs(made.path)).trim().trimEnd(',').toIntOrNull()
+            made.takeIf { n == null || n == frames } ?: null.also { Log.w(TAG, "work: $n of $frames frames came through MediaCodec") }
         }
 
         private fun ffmpeg(args: List<String>, percent: (Stats) -> Long, frames: Int) = !cancelled && engine.ffmpegStats(args) { s ->
@@ -209,14 +214,14 @@ object Work {
         /** The clips joined, or Studio's timeline, as one new video, and when it was filmed. */
         private fun export(): Pair<File?, Long?> {
             val src = source!!; val p = src.probe; val studio = job.rows.isNotEmpty()
-            val timeline = if (studio) Studio(p.pts, job.rows, true) else Studio(p.pts, job.clips)
+            val timeline = if (studio) Studio(p.pts, job.rows, true, music = job.music) else Studio(p.pts, job.clips)
             val shots = timeline.shots(); lengthMs = (timeline.length / 1000).coerceAtLeast(1)
             Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots as ${job.at.name}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
             // With no black in it, every frame is one of the source's: photos of it can then go back to the original.
             val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
             val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
             val meta = Export.metadataArgs(taken, clips?.let { Origin.of(if (studio) Origin.STUDIO else Origin.EXPORT, src.uri.toString(), src.path, p, it) })
-            return either { hw ->
+            return either(clips?.sumOf { it.count() }) { hw ->
                 val j = timeline.exportJob({ engine.input(c, src.uri) }, p, hw, scratch.path, meta)
                 j.texts.forEach { (path, text) -> File(path).writeText(text) }
                 File(j.result).takeIf {
@@ -240,7 +245,7 @@ object Work {
             Log.i(TAG, "compress: ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> ${job.at.name}".format(Locale.US, p.fps))
             val encoded = File(scratch, "encoded.mp4")
             // Counted in frames, not time: FFmpeg 9.1's time follows whichever stream muxed last, so it can run ahead and step back.
-            val made = either { hw -> encoded.takeIf { ffmpeg(Compress.args(engine.input(c, from), p, preset, hw, encoded.path, meta), { s -> s.frame * 100 / p.pts.size }, p.pts.size) } } ?: return null to null
+            val made = either(p.pts.size) { hw -> encoded.takeIf { ffmpeg(Compress.args(engine.input(c, from), p, preset, hw, encoded.path, meta), { s -> s.frame * 100 / p.pts.size }, p.pts.size) } } ?: return null to null
             val kept = if (p.rotation == 0) 0 else Compress.rotationOf(engine.ffprobe(Export.probeStreamsArgs(made.path)))
             if (kept == p.rotation) return made to p.creationUs // a single-input encode keeps the camera's rotation flag; else put it back
             Log.w(TAG, "compress: rotation $kept after encoding, restoring ${p.rotation} (stream copy)")

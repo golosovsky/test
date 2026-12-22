@@ -13,7 +13,8 @@ data class Clip(val id: Int, val a: Int, val b: Int) {
 /**
  * Android-free model of the result: a new video made of clips of one source video. Each clip is a [Block], picture and
  * sound together; [blocks] lists the rows, top first. Clips stand back to back in that order until one is placed by hand
- * ([edited]). Where pictures overlap the top row is seen; sound is always mixed. Every change can be undone. Times are µs.
+ * ([edited]). Where pictures overlap the top row is seen; sound is always mixed, and a song may lie under it ([music]). With
+ * nothing cut, the result is the whole video ([base]). Every change can be undone. Times are µs.
  * [pts] are the source's frame times ([Export.Probe.pts]).
  */
 class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
@@ -22,9 +23,16 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
      * Source frames [video] and source audio [audioFrom]..<[audioTo], placed so that the source's time 0 falls on
      * timeline time [offset]. Picture and sound share that one offset, so they can't go out of sync: moving a block
      * only changes [offset], trimming only changes the ranges. A hidden picture ([seen]) or muted sound ([heard]) keeps
-     * its place, so switching it never moves anything or changes the new video's length.
+     * its place, so switching it never moves anything or changes the new video's length. [volume] is in percent of what was recorded.
      */
-    data class Block(val id: Int, val video: IntRange, val audioFrom: Long, val audioTo: Long, val offset: Long, val seen: Boolean = true, val heard: Boolean = true)
+    data class Block(val id: Int, val video: IntRange, val audioFrom: Long, val audioTo: Long, val offset: Long, val seen: Boolean = true, val heard: Boolean = true, val volume: Int = FULL)
+
+    /**
+     * A song: the sound [file], [length] long, of which [from]..<[to] is wanted, placed so that its own time 0 falls on timeline
+     * time [offset]. It never makes the result longer: only what lies within it is heard ([songFrom], [songTo]), so dragged
+     * left past the start it skips its intro, and more clips uncover more of it.
+     */
+    data class Music(val id: Int, val file: String, val name: String, val length: Long, val offset: Long = 0, val from: Long = 0, val to: Long = length, val heard: Boolean = true, val volume: Int = FULL)
 
     /** A stretch of the finished picture: [block]'s frames, or black when null. */
     data class Run(val block: Block?, val from: Long, val to: Long)
@@ -40,13 +48,25 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     var nextId = (clips.maxOfOrNull { it.id } ?: 0) + 1
         private set
 
+    /** The whole video as one block, number [WHOLE]: the result while nothing is cut. Its sound can be turned down or off. */
+    private val untouched = if (pts.isEmpty()) null else Block(WHOLE, pts.indices, 0, endOf(pts.lastIndex), 0)
+    var base = untouched
+        private set
+    var music: Music? = null
+        private set
+
     init { blocks = layOut(clips, 0) }
 
+    /** What the result is made of: the clips, or the whole video if only its sound was changed; nothing while there is nothing to save. */
+    val rows get() = blocks.ifEmpty { listOfNotNull(base.takeIf { music != null || it != untouched }) }
+
     /** The result as it was saved. Clips the rows don't hold (0.17.0 let you pick) join at the end, so that none is lost. */
-    constructor(pts: LongArray, rows: List<Block>, edited: Boolean, clips: List<Clip> = emptyList(), nextId: Int = 1) : this(pts) {
-        blocks = rows; this.edited = edited; settle()
-        blocks = blocks + layOut(clips.filter { c -> rows.none { it.id == c.id } }, length)
-        this.nextId = maxOf(nextId, (blocks.maxOfOrNull { it.id } ?: 0) + 1)
+    constructor(pts: LongArray, rows: List<Block>, edited: Boolean, clips: List<Clip> = emptyList(), nextId: Int = 1, music: Music? = null) : this(pts) {
+        blocks = rows.filter { it.id != WHOLE }; this.edited = edited; settle()
+        rows.find { it.id == WHOLE }?.let { base = it }
+        blocks = blocks + layOut(clips.filter { c -> rows.none { it.id == c.id } }, clipsEnd)
+        this.music = music
+        this.nextId = maxOf(nextId, (blocks.maxOfOrNull { it.id } ?: 0) + 1, (music?.id ?: 0) + 1)
     }
 
     /** [clips] back to back from [at], in the order given. */
@@ -70,13 +90,13 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     /** Picture and sound start and end together, as every clip does since 0.18.0; older ones could be trimmed apart. */
     fun whole(b: Block) = videoFrom(b) == audioFrom(b) && videoTo(b) == audioTo(b)
     /** Nothing but clips joined in this order. */
-    val plain get() = !edited && blocks.all { it.seen && it.heard && whole(it) }
+    val plain get() = !edited && music == null && blocks.all { it.seen && it.heard && it.volume == FULL && whole(it) }
 
     // ---- undo ---------------------------------------------------------------------------------------
 
-    private data class Was(val blocks: List<Block>, val edited: Boolean, val nextId: Int)
+    private data class Was(val blocks: List<Block>, val edited: Boolean, val nextId: Int, val base: Block?, val music: Music?)
     private val past = ArrayDeque<Was>()
-    private fun now() = Was(blocks, edited, nextId)
+    private fun now() = Was(blocks, edited, nextId, base, music)
     val canUndo get() = past.isNotEmpty()
 
     /** What comes next can be undone to here. A drag says so once, when it begins, and [forget]s it if nothing came of it. */
@@ -85,7 +105,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
 
     fun undo(): Boolean {
         val was = past.removeLastOrNull() ?: return false
-        blocks = was.blocks; edited = was.edited; nextId = was.nextId; runCache = null
+        blocks = was.blocks; edited = was.edited; nextId = was.nextId; base = was.base; music = was.music; runCache = null
         return true
     }
 
@@ -99,11 +119,12 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     /** The earliest and latest moment of either bar. */
     fun start(b: Block) = minOf(videoFrom(b), audioFrom(b))
     fun end(b: Block) = maxOf(videoTo(b), audioTo(b))
-    val length get() = blocks.maxOfOrNull(::end) ?: 0L
+    private val clipsEnd get() = blocks.maxOfOrNull(::end) ?: 0L
+    val length get() = rows.maxOfOrNull(::end) ?: 0L
 
-    fun block(id: Int) = blocks.first { it.id == id }
+    fun block(id: Int) = if (id == WHOLE) base!! else blocks.first { it.id == id }
 
-    private fun replace(b: Block) { blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null }
+    private fun replace(b: Block) { if (b.id == WHOLE) base = b else blocks = blocks.map { if (it.id == b.id) b else it }; runCache = null }
 
     // ---- edits --------------------------------------------------------------------------------------
 
@@ -111,7 +132,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     fun add(a: Int, b: Int): Int {
         remember()
         val id = nextId++
-        val new = layOut(listOf(Clip(id, minOf(a, b), maxOf(a, b))), length)
+        val new = layOut(listOf(Clip(id, minOf(a, b), maxOf(a, b))), clipsEnd)
         blocks = if (edited) new + blocks else blocks + new
         runCache = null
         return id
@@ -162,12 +183,52 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
 
     /** What edges catch on: the start, the white [line] and the other clips' edges. */
     private fun targets(id: Int, line: Long) =
-        listOf(0L, line) + blocks.filter { it.id != id }.flatMap { listOf(videoFrom(it), videoTo(it), audioFrom(it), audioTo(it)) }.distinct()
+        listOf(0L, line) + rows.filter { it.id != id }.flatMap { listOf(videoFrom(it), videoTo(it), audioFrom(it), audioTo(it)) }.distinct()
 
     /** Show or hide a block's picture; what lies under it shows instead. */
     fun toggleVideo(id: Int) = block(id).let { remember(); replace(it.copy(seen = !it.seen)) }
-    /** Mute or unmute a block's sound. */
-    fun toggleAudio(id: Int) = block(id).let { remember(); replace(it.copy(heard = !it.heard)) }
+    /** Mute or unmute a block's sound, or the song. */
+    fun toggleAudio(id: Int) { remember(); sound(id).let { (heard, volume) -> sound(id, !heard, volume) } }
+
+    /** Whether row [id], a block or the song, is heard, and how loud. */
+    fun sound(id: Int): Pair<Boolean, Int> = music?.takeIf { it.id == id }?.let { it.heard to it.volume } ?: block(id).let { it.heard to it.volume }
+    private fun sound(id: Int, heard: Boolean, volume: Int) {
+        val m = music
+        if (m?.id == id) music = m.copy(heard = heard, volume = volume) else replace(block(id).copy(heard = heard, volume = volume))
+    }
+    /** How loud row [id] is, 0 to [LOUDEST] percent; one that was muted is heard again. */
+    fun setVolume(id: Int, percent: Int) = sound(id, true, percent.coerceIn(0, LOUDEST))
+
+    // ---- the song ------------------------------------------------------------------------------------
+
+    /** Put the sound [file] under everything, from the start, instead of the song that was there. */
+    fun addMusic(file: String, name: String, length: Long) { remember(); music = Music(nextId++, file, name, length); runCache = null }
+    fun removeMusic() { remember(); music = null; runCache = null }
+
+    /** When the song is heard: only while there is a picture. */
+    fun songFrom(m: Music) = maxOf(0, m.offset + m.from)
+    fun songTo(m: Music) = minOf(length, m.offset + m.to)
+
+    /** Put the song at [offset], catching like [place]; a little of it is always heard. Returns the time it caught on, or null. */
+    fun placeMusic(offset: Long, line: Long, within: Long): Long? {
+        val m = music ?: return null
+        val (by, to) = targets(m.id, line).flatMap { t -> listOf(m.from, m.to).map { (t - offset - it) to t } }.minBy { Math.abs(it.first) }
+        val caught = Math.abs(by) <= within
+        val least = minOf(LEAST_US, m.to - m.from, length)
+        val at = (offset + if (caught) by else 0).coerceIn(least - m.to, length - least - m.from)
+        music = m.copy(offset = at)
+        return to.takeIf { caught && at == offset + by }
+    }
+
+    /** The song's first ([left]) or last moment comes to timeline time [to], catching like [place]. Its end at the result's end is no end: it goes on with more clips. */
+    fun trimMusic(left: Boolean, to: Long, line: Long, within: Long): Long? {
+        val m = music ?: return null
+        val target = targets(m.id, line).minBy { Math.abs(it - to) }.takeIf { Math.abs(it - to) <= within }
+        val at = (target ?: to).coerceIn(0, length); val least = minOf(LEAST_US, songTo(m) - songFrom(m)).coerceAtLeast(0)
+        music = if (left) m.copy(from = (minOf(at, songTo(m) - least) - m.offset).coerceIn(0, m.to))
+            else m.copy(to = if (at >= length) m.length else (maxOf(at, songFrom(m) + least) - m.offset).coerceIn(m.from, m.length))
+        return target
+    }
 
     /** Drag a block up or down to [row]; higher rows cover lower ones. */
     fun toRow(id: Int, row: Int) {
@@ -179,7 +240,10 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     /** After a trim: if anything now starts before 0, everything shifts right to make room. Returns by how much. */
     fun settle(): Long {
         val early = minOf(0, blocks.minOfOrNull(::start) ?: 0)
-        if (early < 0) { blocks = blocks.map { it.copy(offset = it.offset - early) }; runCache = null }
+        if (early < 0) {
+            blocks = blocks.map { it.copy(offset = it.offset - early) }; runCache = null
+            music = music?.let { if (it.offset + it.from > 0) it.copy(offset = it.offset - early) else it } // one that begins with the picture still does
+        }
         return -early
     }
 
@@ -190,10 +254,10 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
      * else black. Preview and export are both made from it.
      */
     fun runs(): List<Run> = runCache ?: run {
-        val edges = (listOf(0L, length) + blocks.flatMap { listOf(videoFrom(it), videoTo(it)) }).filter { it in 0..length }.distinct().sorted()
+        val edges = (listOf(0L, length) + rows.flatMap { listOf(videoFrom(it), videoTo(it)) }).filter { it in 0..length }.distinct().sorted()
         val out = mutableListOf<Run>()
         for ((from, to) in edges.zipWithNext()) {
-            val top = blocks.firstOrNull { it.seen && videoFrom(it) <= from && to <= videoTo(it) }
+            val top = rows.firstOrNull { it.seen && videoFrom(it) <= from && to <= videoTo(it) }
             val last = out.lastOrNull()
             if (last != null && last.block == top) out[out.lastIndex] = last.copy(to = to) else out += Run(top, from, to)
         }
@@ -213,24 +277,32 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     // ---- what is heard ----------------------------------------------------------------------------------
 
     /**
-     * Every unmuted block's audio at its place, summed at full level and limited below clipping, exactly [length] long: 48 kHz
-     * stereo 16-bit into [Export.PIPE]. [input] gives a fresh URL per FFmpeg input ([Engine.input]).
+     * Every unmuted block's audio at its place, and the song, summed and limited below clipping, exactly [length] long: 48 kHz
+     * stereo 16-bit into [Export.PIPE]. [input] gives a fresh URL per FFmpeg input ([Engine.input]). [filmed]: the video has sound.
      */
-    fun mixArgs(input: () -> String): List<String> = listOf("-hide_banner", "-benchmark", "-v", "info") + soundInputs(input) +
-        listOf("-filter_complex", soundGraph(0), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
+    fun mixArgs(filmed: Boolean = true, input: () -> String): List<String> = listOf("-hide_banner", "-benchmark", "-v", "info") + soundInputs(filmed, input) +
+        listOf("-filter_complex", soundGraph(filmed, 0), "-map", "[a]", "-f", "s16le", "-ar", "$RATE", "-ac", "2", Export.PIPE)
 
-    private val heard get() = blocks.filter { it.heard }
+    /** [from]..<[to] of the source, or of the song [file], heard from timeline time [at] on. */
+    private class Sound(val file: String?, val from: Long, val to: Long, val at: Long, val volume: Int)
 
-    private fun soundInputs(input: () -> String) = heard.flatMap { listOf("-ss", Export.sec(it.audioFrom), "-t", Export.sec(it.audioTo - it.audioFrom), "-vn", "-i", input()) }
+    private fun sounds(filmed: Boolean): List<Sound> =
+        (if (filmed) rows.filter { it.heard && it.volume > 0 }.map { Sound(null, it.audioFrom, it.audioTo, audioFrom(it), it.volume) } else emptyList()) +
+            listOfNotNull(music?.takeIf { it.heard && it.volume > 0 && songTo(it) > songFrom(it) }?.let { Sound(it.file, songFrom(it) - it.offset, songTo(it) - it.offset, songFrom(it), it.volume) })
+
+    /** How many sounds the mix has; with none there is nothing to mix. */
+    fun soundCount(filmed: Boolean) = sounds(filmed).size
+
+    private fun soundInputs(filmed: Boolean, input: () -> String) = sounds(filmed).flatMap { listOf("-ss", Export.sec(it.from), "-t", Export.sec(it.to - it.from), "-vn", "-i", it.file ?: input()) }
 
     /** The mix as a filtergraph ending in [a], its sounds being FFmpeg's inputs from number [first] on. */
-    private fun soundGraph(first: Int): String {
-        val heard = heard
+    private fun soundGraph(filmed: Boolean, first: Int): String {
+        val heard = sounds(filmed)
         require(heard.isNotEmpty()) { "everything is muted: nothing to mix" }
-        // One sound at a time can't clip: it stays exactly as the camera recorded it.
-        val overlaps = heard.sortedBy(::audioFrom).zipWithNext().any { (a, b) -> audioTo(a) > audioFrom(b) }
+        // One sound at a time, not turned up, can't clip: it stays exactly as the camera recorded it.
+        val overlaps = heard.any { it.volume > FULL } || heard.sortedBy { it.at }.zipWithNext().any { (a, b) -> a.at + a.to - a.from > b.at }
         return heard.withIndex().joinToString("") { (i, b) ->
-            "[${first + i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,adelay=${sample(audioFrom(b))}S:all=1[a$i];"
+            "[${first + i}:a:0]aresample=48000:async=1:first_pts=0,aformat=channel_layouts=stereo,${if (b.volume == FULL) "" else "volume=${b.volume / 100.0},"}adelay=${sample(b.at)}S:all=1[a$i];"
         } + heard.indices.joinToString("") { "[a$it]" } +
             "amix=inputs=${heard.size}:normalize=0:dropout_transition=0,${if (overlaps) "alimiter=limit=0.95:level=0:latency=1," else ""}apad,atrim=end_sample=${sample(length)}[a]"
     }
@@ -264,6 +336,12 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
      */
     fun exportJob(input: () -> String, probe: Export.Probe, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList(), batch: Int = BATCH): Export.Job {
         val quiet = listOf("-y", "-hide_banner", "-benchmark", "-v", "info")
+        val sound = soundCount(probe.hasAudio) > 0
+        fun mix(first: Int) = if (sound) soundInputs(probe.hasAudio, input) + listOf("-filter_complex", soundGraph(probe.hasAudio, first)) else emptyList()
+        val mixed = if (sound) listOf("-map", "[a]") + Export.AUDIO_ENCODER else emptyList()
+        // Nothing cut: the camera's own picture, bit for bit, with its rotation flag.
+        if (blocks.isEmpty()) return Export.Job(listOf(quiet + listOf("-i", input()) + mix(1) + listOf("-map", "0:v:0", "-c:v", "copy") + mixed + meta +
+            listOf("-movflags", "+faststart", "$scratchDir/final.mp4")), "$scratchDir/final.mp4")
         val format = if (hardware) "nv12" else "yuv420p"
         val batches = shots().chunked(batch)
         val pictures = batches.mapIndexed { n, shots ->
@@ -276,7 +354,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
                         "format=$format,setsar=1,${if (probe.color.isEmpty()) "" else "setparams=${probe.color},"}settb=1/$TICKS,setpts=PTS+$at[s$i];"
                 } else {
                     val (from, duration) = Export.window(pts, shot.frames.first, shot.frames.last)
-                    if (hardware) inputs += listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1")
+                    if (hardware) inputs += probe.decoder
                     inputs += listOf("-noautorotate", "-ss", Export.sec(from), "-t", Export.sec(duration), "-an", "-i", input())
                     "[${k++}:v:0]format=$format,setsar=1,settb=1/$TICKS,setpts='if(eq(N,0),$at,PTS-STARTPTS+(${tick(shot.offset + pts[shot.frames.first]) - start}))'[s$i];"
                 }
@@ -288,10 +366,9 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
         val list = "ffconcat version 1.0\n" + batches.withIndex().joinToString("") { (n, s) ->
             "file part$n.mp4\nduration ${Export.sec(Math.round((tick(s.last().to) - tick(s.first().from)) * 1e6 / TICKS))}\n"
         }
-        val sound = probe.hasAudio && heard.isNotEmpty()
         val join = quiet + (if (probe.rotation != 0) listOf("-display_rotation:v:0", "${probe.rotation}") else emptyList()) +
-            listOf("-f", "concat", "-i", "$scratchDir/parts.txt") + (if (sound) soundInputs(input) + listOf("-filter_complex", soundGraph(1)) else emptyList()) +
-            listOf("-map", "0:v:0", "-c:v", "copy", "-video_track_timescale", "$TICKS") + (if (sound) listOf("-map", "[a]") + Export.AUDIO_ENCODER else emptyList()) +
+            listOf("-f", "concat", "-i", "$scratchDir/parts.txt") + mix(1) +
+            listOf("-map", "0:v:0", "-c:v", "copy", "-video_track_timescale", "$TICKS") + mixed +
             meta + listOf("-movflags", "+faststart", "$scratchDir/final.mp4")
         return Export.Job(pictures + listOf(join), "$scratchDir/final.mp4", batches.map { it.first().from / 1000 } + (length / 1000), mapOf("$scratchDir/parts.txt" to list))
     }
@@ -302,6 +379,12 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
         const val TICKS = 90_000 // the exported picture's clock, per second: the camera's own
         const val SLIVER_US = 1000L
         const val BATCH = 4
+        /** The number of the whole video's block; clips count from 1. */
+        const val WHOLE = 0
+        /** As recorded, and the most a sound can be turned up, in percent. */
+        const val FULL = 100
+        const val LOUDEST = 200
+        private const val LEAST_US = 200_000L
         private const val UNDOS = 50
 
         private fun tick(us: Long) = Math.round(us * TICKS / 1e6)

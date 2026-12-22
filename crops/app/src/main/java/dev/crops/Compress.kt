@@ -26,7 +26,12 @@ object Compress {
         val video: (Export.Probe) -> List<String>,
         /** Null: this preset can take this source; else why not. */
         val unavailable: (Export.Probe) -> String? = { null },
+        /** Its settings are the export's own: made from one, it would only cost time and quality, and can come out bigger. */
+        private val likeExport: Boolean = false,
     ) {
+        /** Why Save can't offer it now, or null. [export]: it would be made from an export. */
+        fun refused(p: Export.Probe, export: Boolean) = unavailable(p) ?: if (!likeExport) null else if (export) "Original is made for it" else if (p.export) "This file is made for it" else null
+
         /** Its size as a percentage of the camera's file, for Settings. */
         val percent get() = if (share > 0) Math.round(share * 100) else 50
         /** About how big the file gets, made from a whole video of [bytes], [us] long; or, with [export], from an export of that size. */
@@ -46,8 +51,8 @@ object Compress {
             "-x265-params", "log-level=warning" + extra)
     }
 
-    /** Constant bit rate: the phone's encoder has no constant quality that all phones take. */
-    private fun hardwareRate(p: Export.Probe) = if (p.fps > 31) 10_500_000 else 7_000_000
+    /** Constant bit rate, never more than the video has: the phone's encoder has no constant quality that all phones take. */
+    private fun hardwareRate(p: Export.Probe) = minOf(if (p.fps > 31) 10_500_000 else 7_000_000, p.bitRate ?: Int.MAX_VALUE)
 
     private val sdrOnly = { p: Export.Probe -> if (p.hdr) "Not for HDR video" else null }
 
@@ -72,7 +77,7 @@ object Compress {
             val cap = if (p.fps > 31) 12_000_000 else 8_000_000
             listOf("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
                 "-maxrate", "$cap", "-bufsize", "${cap * 2}", "-bf", "2", "-g", "${(Math.round(p.fps).toInt() + 1) / 2}")
-        }, sdrOnly),
+        }, sdrOnly, likeExport = true),
     )
 
     fun preset(id: String) = PRESETS.first { it.id == id }
@@ -90,7 +95,7 @@ object Compress {
      */
     fun args(input: String, probe: Export.Probe, preset: Preset, hwDecode: Boolean, out: String, meta: List<String> = emptyList()): List<String> {
         val args = mutableListOf("-y", "-hide_banner", "-benchmark", "-v", "info")
-        if (hwDecode) args += listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1")
+        if (hwDecode) args += probe.decoder
         args += listOf("-noautorotate", "-i", input, "-map", "0:v:0")
         if (probe.hasAudio) args += listOf("-map", "0:a:0")
         args += listOf("-vf", Export.FIT_1080 + if (preset.hardwareEncoder) ",format=nv12" else "", "-fps_mode", "passthrough")

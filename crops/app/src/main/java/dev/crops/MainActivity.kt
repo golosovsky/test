@@ -151,6 +151,8 @@ class MainActivity : AppCompatActivity() {
         open(u, s)
     }
 
+    private val pickSong = registerForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) addSong(u) }
+
     /** Ask Android to let Crops read [u] for good, and stay under the number of such permissions it allows. */
     private fun keepAccess(u: Uri) {
         runCatching { contentResolver.takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION) }.onFailure { Log.w(TAG, "access: none that lasts to $u: $it") }
@@ -279,6 +281,7 @@ class MainActivity : AppCompatActivity() {
                 Log.w(TAG, "project: ${s.id} work on ${s.name} was cut short")
                 say(getString(R.string.cut_short, s.name))
             } }
+            if (!songsTidied) { songsTidied = true; runCatching { sessions.tidySongs(songs) }.onFailure { Log.w(TAG, "song: not tidied: $it") } }
         }
     }
 
@@ -367,6 +370,7 @@ class MainActivity : AppCompatActivity() {
                 if (p != null && saved != null) resumeSession(saved, p)
                 opening = false; coming = null
                 keepSession("opened")
+                songToAdd?.let { songToAdd = null; if (p != null) addSong(it) }
                 again?.let { (id, job) -> again = null; if (id == sessionId) doJob(job) }
             }
         }
@@ -380,7 +384,8 @@ class MainActivity : AppCompatActivity() {
         mixRun++; mixed = false; mix = null
         resultPlayer?.clear()
         focus(false)
-        result.studio = s; result.picked = null; result.growing = null; result.layers = false; result.show(0)
+        result.studio = s; result.picked = null; result.growing = null; result.layers = false; result.adding = null; result.show(0)
+        showSong()
     }
 
     // ---- scrub strip --------------------------------------------------------------------------
@@ -808,17 +813,18 @@ class MainActivity : AppCompatActivity() {
 
     /** Its grips should be there to take: bring the strip to a clip of which neither end is in sight. */
     private fun bringToStrip(id: Int) {
+        if (studio.blocks.none { it.id == id }) return // the song isn't on it
         val v = studio.block(id).video; val x0 = stripOrigin(strip) ?: return
         if (edgeX(x0, v.first) in 0f..strip.width.toFloat() || edgeX(x0, v.last + 1) in 0f..strip.width.toFloat()) return
         player.seekTo(Export.ms(pts, v.first)); centerOn(v.first)
     }
 
     private fun removeClip() {
-        val id = picked ?: return
+        val id = picked ?: return; val song = id == studio.music?.id
         haptics.play(Feel.GONE)
-        studio.remove(id)
-        picked = null; result.picked = null; result.show(0)
-        edited("#$id removed")
+        if (song) studio.removeMusic() else studio.remove(id)
+        picked = null; result.picked = null; result.show(if (song) result.position else 0)
+        edited(if (song) "song removed" else "#$id removed")
     }
 
     private fun undo() {
@@ -832,6 +838,7 @@ class MainActivity : AppCompatActivity() {
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
             if (ways.isVisible) { ways.close(); return }
+            if (result.fold()) return
             if (began == null) { pick(null); return }
             Log.i(TAG, "clip: dropped, back")
             began = null; result.growing = null; shutter.state = Shutter.State.READY; player.pause()
@@ -951,10 +958,10 @@ class MainActivity : AppCompatActivity() {
 
     /** Everything around the preview, after any change. */
     private fun refresh() {
-        val one = studio.blocks.firstOrNull { it.id == picked }; val n = studio.blocks.size; val busy = Work.running != null
+        val one = studio.blocks.firstOrNull { it.id == picked }; val n = studio.blocks.size; val busy = Work.running != null; val asFilmed = studio.rows.isEmpty()
         undoButton.isVisible = studio.canUndo && began == null
-        binButton.isVisible = one != null; madeButton.isVisible = one == null
-        layersButton.isVisible = n > 0
+        binButton.isVisible = picked != null; madeButton.isVisible = picked == null
+        layersButton.isVisible = pts.isNotEmpty()
         shutter.isEnabled = pts.isNotEmpty(); shutter.colour = Studio.color(studio.nextId)
         lock.isVisible = shutter.state == Shutter.State.HELD
         hint.text = when {
@@ -964,18 +971,18 @@ class MainActivity : AppCompatActivity() {
             n == 0 -> getString(R.string.hint_start)
             else -> ""
         }
-        saveTitle.text = when { busy -> getString(R.string.saving); n == 0 -> getString(R.string.compress); one != null -> getString(R.string.save_one, one.id); else -> getString(R.string.save) }
+        saveTitle.text = when { busy -> getString(R.string.saving); asFilmed -> getString(R.string.compress); one != null -> getString(R.string.save_one, one.id); else -> getString(R.string.save) }
         fun seconds(us: Long) = getString(R.string.seconds, us / 1e6)
         saveSub.text = when {
             busy -> getString(R.string.tap_to_cancel)
-            n == 0 -> if (videoBytes > 0) Formatter.formatShortFileSize(this, videoBytes) else ""
+            asFilmed -> if (videoBytes > 0) Formatter.formatShortFileSize(this, videoBytes) else ""
             one != null -> seconds(studio.end(one) - studio.start(one))
-            n == 1 -> seconds(studio.length)
+            n <= 1 -> seconds(studio.length)
             else -> getString(R.string.clips_seconds, n, studio.length / 1e6)
         }
         saveButton.isEnabled = busy || (pts.isNotEmpty() && began == null)
         saveButton.alpha = if (saveButton.isEnabled) 1f else 0.4f
-        back.isEnabled = picked != null || began != null || ways.isVisible
+        back.isEnabled = picked != null || began != null || ways.isVisible || result.level != null
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         result.invalidate()
         showPosition()
@@ -1015,30 +1022,37 @@ class MainActivity : AppCompatActivity() {
         note.postDelayed(quiet, if (file != null || text.length > 40) 5000 else 2000)
     }
 
+    /** Look at a file in another app, picked in Android's own list; Crops, which has its own button, isn't in it. The address leads that app to the file, its name and its full path. */
+    private fun openElsewhere(f: Library.Item, type: String) {
+        Log.i(TAG, "made: ${f.name} to another app")
+        startActivity(Intent.createChooser(Intent(Intent.ACTION_VIEW).setDataAndType(f.uri, type).putExtra(Intent.EXTRA_TITLE, f.name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null)
+            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(componentName)))
+    }
+
     private fun share(file: Uri, type: String) = startActivity(Intent.createChooser(
         Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, file).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), null))
 
     // ---- save ---------------------------------------------------------------------------------
 
     /**
-     * Save the picked clip, else the whole result; with nothing cut, a smaller copy of the video. With [preset], an export is
+     * Save the picked clip without the song, else the whole result; with nothing cut and no song, a smaller copy of the video. With [preset], an export is
      * followed by a smaller file made from it. Editing can go on meanwhile.
      */
     internal fun save(preset: Compress.Preset? = null) {
         val one = studio.blocks.firstOrNull { it.id == picked }
         doJob(when {
-            one != null && studio.whole(one) && one.heard -> newJob(preset, clips = studio.clips.filter { it.id == one.id })
+            one != null && studio.whole(one) && one.heard && one.volume == Studio.FULL -> newJob(preset, clips = studio.clips.filter { it.id == one.id })
             one != null -> newJob(preset, rows = listOf(one.copy(offset = one.offset - studio.start(one), seen = true)))
-            studio.blocks.isEmpty() -> newJob(preset ?: return)
-            studio.plain -> newJob(preset, clips = studio.clips)
-            else -> newJob(preset, rows = studio.blocks)
+            studio.rows.isEmpty() -> newJob(preset ?: return)
+            studio.plain && studio.blocks.isNotEmpty() -> newJob(preset, clips = studio.clips)
+            else -> newJob(preset, rows = studio.rows, music = studio.music)
         })
     }
 
     /** A new piece of work, with a copy of what it is about: an export of [clips] or [rows], then [preset]; with neither, the whole video with [preset]. */
-    private fun newJob(preset: Compress.Preset?, clips: List<Clip> = emptyList(), rows: List<Studio.Block> = emptyList()) =
+    private fun newJob(preset: Compress.Preset?, clips: List<Clip> = emptyList(), rows: List<Studio.Block> = emptyList(), music: Studio.Music? = null) =
         SavedSession.Job(newId(), System.currentTimeMillis(), preset?.id, clips, rows,
-            listOfNotNull(SavedSession.EXPORT.takeIf { clips.isNotEmpty() || rows.isNotEmpty() }, SavedSession.COMPRESS.takeIf { preset != null }).map { SavedSession.Stage(it) })
+            listOfNotNull(SavedSession.EXPORT.takeIf { clips.isNotEmpty() || rows.isNotEmpty() }, SavedSession.COMPRESS.takeIf { preset != null }).map { SavedSession.Stage(it) }, music)
 
     /** Do [job] on the open video: a new one, or one of its project's that didn't end well. */
     private fun doJob(job: SavedSession.Job) {
@@ -1066,17 +1080,18 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * What Save offers: the original, and the presets switched on in Settings, biggest file first; with nothing cut only those, for the
-     * whole video. After a cut a preset is a second file, made from the export. One that can't take this video says why.
+     * whole video. After a cut a preset is a second file, made from the export. One that can't take this video, or adds nothing, says why.
      */
     private fun waysToSave(): List<SaveMenu.Way>? {
         val p = probe ?: return null
         if (Work.running != null) return null // then the button cancels
-        val one = studio.blocks.firstOrNull { it.id == picked }; val cut = studio.blocks.isNotEmpty()
-        val us = when { one != null -> studio.end(one) - studio.start(one); cut -> studio.length; else -> Taken.durationUs(p.pts) }
-        val export = Export.bytes(p, us)
-        val on = Compress.on(this).map { x -> x to (if (cut) export else videoBytes).takeIf { it > 0 }?.let { x.size(p, it, us, cut) } }.sortedByDescending { it.second }
-        return listOfNotNull(SaveMenu.Way(getString(R.string.original), getString(R.string.original_about), export) { save() }.takeIf { cut }) +
-            on.map { (x, bytes) -> SaveMenu.Way(x.name, x.about, bytes, x.unavailable(p)) { save(x) } }
+        val one = studio.blocks.firstOrNull { it.id == picked }; val changed = studio.rows.isNotEmpty(); val cut = studio.blocks.isNotEmpty()
+        val us = when { one != null -> studio.end(one) - studio.start(one); changed -> studio.length; else -> Taken.durationUs(p.pts) }
+        // Whole, with other sound, it keeps the camera's own picture.
+        val export = if (cut) Export.bytes(p, us) else videoBytes
+        val on = Compress.on(this).map { x -> x to export.takeIf { it > 0 }?.let { x.size(p, it, us, cut) } }.sortedByDescending { it.second }
+        return listOfNotNull(SaveMenu.Way(getString(R.string.original), getString(R.string.original_about), export) { save() }.takeIf { changed }) +
+            on.map { (x, bytes) -> SaveMenu.Way(x.name, x.about, bytes, x.refused(p, export = cut)) { save(x) } }
                 .ifEmpty { listOf(SaveMenu.Way(getString(R.string.pick_presets), getString(R.string.pick_presets_about), null) { openSettings() }) }
     }
 
@@ -1200,7 +1215,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** Everything Crops made, newest first. A tap picks one, to work on it or to share it. */
+    /** Everything Crops made, newest first. A tap picks one, to work on it, look at it in another app or share it. */
     internal fun showMade() {
         openSheet(R.string.made)
         listMade()
@@ -1231,7 +1246,10 @@ class MainActivity : AppCompatActivity() {
         s.findViewById<TextView>(R.id.sheet_about)!!.text = "${m.file.name}\n${Library.details(this, m.file)}"
         s.findViewById<View>(R.id.sheet_quiet)!!.isVisible = !m.photo
         s.button(R.id.sheet_quiet, R.string.open_in_crops) { openArtifact(m.file) }
-        s.button(R.id.sheet_loud, R.string.share) { share(m.file.uri, if (m.photo) "image/png" else "video/mp4") }
+        val type = if (m.photo) "image/png" else "video/mp4"
+        s.findViewById<View>(R.id.sheet_mid)!!.isVisible = true
+        s.button(R.id.sheet_mid, R.string.open_file) { openElsewhere(m.file, type) }
+        s.button(R.id.sheet_loud, R.string.share) { share(m.file.uri, type) }
     }
 
     /** Work on something Crops made, like opening any video. */
@@ -1259,6 +1277,8 @@ class MainActivity : AppCompatActivity() {
         File(cacheDir, "studio").deleteRecursively() // sound left by an earlier run
         result.onPinch = { factor -> pinchZoom(timeline.zoom, factor).let { zoomTo(it); wheel.follow(it) } }
         result.onEdited = ::edited
+        result.onLevel = { back.isEnabled = back.isEnabled || result.level != null }
+        result.onAddSong = { pickSong.launch(arrayOf("audio/*", "application/ogg")) }
         result.onPick = { id -> pick(id); if (id != null) bringToStrip(id) }
         result.onPickUp = { id -> pause(); picked = id; result.picked = id; refresh() }
         result.onScrubStart = {
@@ -1281,7 +1301,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Preview the result, or the strip. The strip dims and follows the result, so back on the strip the video goes on from the same moment. */
     internal fun focus(toResult: Boolean) {
-        if (toResult == onResult || (toResult && (studio.blocks.isEmpty() || began != null))) return
+        if (toResult == onResult || (toResult && (studio.rows.isEmpty() || began != null))) return
         pause()
         if (toResult) strip.stopScroll() // still gliding: it stops where it is, and then follows
         onResult = toResult
@@ -1308,7 +1328,8 @@ class MainActivity : AppCompatActivity() {
     /** The result was changed: play the new cuts at once if they are being looked at, and their sound as soon as FFmpeg has mixed it. */
     internal fun edited(what: String) {
         Log.i(TAG, "result: $what; now ${studio.length / 1000} ms, ${studio.runs().joinToString { r -> (r.block?.let { "#${it.id}" } ?: "black") + " ${r.from / 1000}..${r.to / 1000}" }}")
-        if (studio.blocks.isEmpty()) { focus(false); result.layers = false }
+        if (studio.rows.isEmpty()) focus(false)
+        showSong()
         val started = now()
         if (onResult) Log.i(TAG, "result: ${if (loadResult()) "new cuts loaded in ${now() - started} ms" else "same picture, not touched"}")
         mixResult()
@@ -1367,9 +1388,10 @@ class MainActivity : AppCompatActivity() {
         val run = ++mixRun
         fun done(sound: java.nio.ByteBuffer?) { mix = sound; mixed = true; resultPlayer?.hear(sound) }
         mixed = false
-        if (probe?.hasAudio != true || s.blocks.none { it.heard }) { done(null); return }
-        val args = s.mixArgs { engine.input(this, src) } // of the result as it is now, before any further edit
-        val length = s.length; val count = s.blocks.count { it.heard }
+        val filmed = probe?.hasAudio == true; val count = s.soundCount(filmed)
+        if (count == 0) { done(null); return }
+        val args = s.mixArgs(filmed) { engine.input(this, src) } // of the result as it is now, before any further edit
+        val length = s.length
         mixer.execute {
             if (run != mixRun) { Log.i(TAG, "sound: mix $run skipped: edited again"); return@execute }
             val started = now()
@@ -1385,6 +1407,62 @@ class MainActivity : AppCompatActivity() {
                 done(sound)
                 file.parentFile!!.listFiles()?.filter { it != file }?.forEach { it.delete() } // earlier mixes
             }
+        }
+    }
+
+    // ---- the song ---------------------------------------------------------------------------------------
+
+    /** Songs are copied here: the file picked may be gone, or not readable any more, the next time its project is opened. */
+    private val songs by lazy { File(filesDir, "music") }
+    /** One picked while its video was still being read: Android had ended the app behind the picker. */
+    private var songToAdd: Uri? = null
+    /** The curve of the song in this file; null while it is being read. */
+    private var songCurve: Pair<String, Loudness?>? = null
+
+    /** Put the sound file [u] under the result. It can be edited and heard as soon as it is copied; its curve comes a moment later. */
+    internal fun addSong(u: Uri) {
+        if (opening || probe == null) { songToAdd = u; return }
+        val run = openRun; val started = now()
+        result.adding = getString(R.string.adding_sound)
+        thread(name = "song") {
+            var called = "sound"; var file: File? = null
+            val song = runCatching {
+                contentResolver.query(u, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0)?.let { n -> called = n } }
+                val f = File(songs, newId() + called.substringAfterLast('.', "").filter { it.isLetterOrDigit() }.take(5).let { if (it.isEmpty()) "" else ".$it" })
+                file = f; songs.mkdirs()
+                contentResolver.openInputStream(u)!!.use { from -> f.outputStream().use { from.copyTo(it, 1 shl 16) } }
+                Export.parseSong(engine.ffprobe(Export.songArgs(f.path)))
+            }.onFailure { Log.e(TAG, "song: $u", it) }.getOrNull()
+            Log.i(TAG, "song: '$called' ${song?.let { "${it.second / 1000} ms, ${file!!.length()} bytes" } ?: "can't be used"}, in ${now() - started} ms")
+            runOnUiThread {
+                if (run == openRun) result.adding = null
+                if (run != openRun || isDestroyed || song == null) {
+                    file?.delete()
+                    if (run == openRun && !isDestroyed) { haptics.play(Feel.FAILED); say(getString(R.string.no_sound_in, called)) }
+                    return@runOnUiThread
+                }
+                studio.addMusic(file!!.path, song.first ?: called.substringBeforeLast('.'), song.second)
+                haptics.play(Feel.DETENT)
+                edited("song added")
+                focus(true) // the preview plays it now
+            }
+        }
+    }
+
+    /** The result has another song, or none: make room for it, and have FFmpeg's loudness meter read its curve. */
+    private fun showSong() {
+        result.sync()
+        val path = studio.music?.file
+        if (path == null) { result.song = null; return }
+        if (songCurve?.first == path) { result.song = songCurve!!.second; return }
+        songCurve = path to null; result.song = null
+        thread(name = "song-curve") {
+            val started = now()
+            var l: Loudness? = null
+            val ok = engine.stream(Export.loudnessArgs(path)) { l = Loudness.parse(it.bufferedReader().readText()) }
+            l?.song // reckoned here rather than while drawing
+            Log.i(TAG, "song: curve, ${l?.ms?.size ?: 0} points in ${now() - started} ms" + if (!ok) " (FFmpeg failed)" else "")
+            runOnUiThread { if (songCurve?.first == path) { songCurve = path to l; if (studio.music?.file == path) result.song = l } }
         }
     }
 
@@ -1408,7 +1486,7 @@ class MainActivity : AppCompatActivity() {
 
     /** What was cut and arranged when the open project was removed: only a change to it starts a new one. */
     private var removed: Any? = null
-    private fun work() = listOf(studio.blocks, began)
+    private fun work() = listOf(studio.rows, studio.music, began)
 
     /** The project as it is now, or null while there is none. */
     private fun sessionNow(): SavedSession? {
@@ -1417,7 +1495,7 @@ class MainActivity : AppCompatActivity() {
         val id = sessionId ?: newId().also { sessionId = it }
         return SavedSession(id, 0, u.toString(), videoName, videoPath, p.pts.size, p.pts.last(), studio.clips, listOfNotNull(picked), began, studio.nextId,
             stripFrame(), timeline.zoom, onResult,
-            if (studio.blocks.isEmpty()) null else SavedSession.Edit(studio.blocks, studio.edited, result.position, result.layers))
+            if (studio.rows.isEmpty()) null else SavedSession.Edit(studio.rows, studio.edited, result.position, result.layers, studio.music))
     }
 
     private fun newId() = stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)
@@ -1470,7 +1548,7 @@ class MainActivity : AppCompatActivity() {
     private fun whatIsIn(s: SavedSession): String {
         val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
         val clips = if (s.clips.isEmpty()) null else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size) + if (s.studio?.edited == true) getString(R.string.with_layers) else ""
-        return listOfNotNull(clips, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
+        return listOfNotNull(clips, s.studio?.music?.let { getString(R.string.with_music) }, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
     }
 
     /** "Small failed, export saved". */
@@ -1527,18 +1605,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** The video is read: put the edit back, unless it is another video. */
-    private fun resumeSession(s: SavedSession, p: Export.Probe) {
+    private fun resumeSession(saved: SavedSession, p: Export.Probe) {
+        var s = saved
         if (!s.matches(p)) {
             Log.w(TAG, "project: ${s.id} another video: ${p.pts.size} frames to ${p.pts.last()} us, saved ${s.frames} to ${s.lastUs}")
             say(getString(R.string.session_other_video, s.name))
             return
         }
         sessionId = s.id
+        s.studio?.music?.takeIf { !File(it.file).exists() }?.let { m -> // cleared by hand, or a project from another phone
+            s = s.copy(studio = s.studio!!.copy(music = null)); say(getString(R.string.song_gone, m.name))
+        }
         show(s.result(p.pts))
         zoomTo(s.zoom); wheel.show(s.zoom)
         player.seekTo(Export.ms(pts, s.frame)); centerOn(s.frame)
         s.studio?.let { result.layers = it.layers; result.show(it.at) }
-        s.picks.singleOrNull()?.let { id -> if (studio.blocks.any { it.id == id }) { picked = id; result.picked = id } }
+        s.picks.singleOrNull()?.let { id -> if (studio.blocks.any { it.id == id } || studio.music?.id == id) { picked = id; result.picked = id } }
         s.pendingIn?.let { began = it; shutter.colour = Studio.color(studio.nextId); shutter.state = Shutter.State.LOCKED }
         mixResult()
         if (s.onResult) focus(true)
@@ -1807,3 +1889,6 @@ const val LANE_BARS = "bars"
 const val LANE_EVENTS = "events"
 const val LANE_DEFAULT = LANE_EVENTS
 private const val AMBER = 0xFFFFD65A.toInt()
+
+/** Once per run of the app: throw away songs no project uses. */
+private var songsTidied = false

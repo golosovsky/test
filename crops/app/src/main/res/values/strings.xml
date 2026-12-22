@@ -111,6 +111,12 @@
     <string name="whole_video">Whole video</string>
     <string name="result">The result: drag to scrub, tap a clip to pick it, hold one to move it</string>
     <string name="layers">Layers</string>
+    <string name="add_sound">Add Sound</string>
+    <string name="adding_sound">Adding…</string>
+    <string name="no_sound_in">There is no sound in %1$s</string>
+    <string name="song_gone">The song %1$s is gone. Add it again.</string>
+    <string name="with_music">music</string>
+    <string name="open_file">Open</string>
     <string name="remove_clip">Remove this clip</string>
     <string name="share">Share</string>
     <string name="made">Made in Crops</string>

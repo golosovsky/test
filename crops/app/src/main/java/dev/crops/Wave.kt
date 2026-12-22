@@ -70,7 +70,11 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
     /** The "events" lane's heights, 0..1 per point ([Events]); computed once, on first use. */
     val events: FloatArray by lazy { Events.of(this) }
 
+    /** The same for a song, which is loud from end to end: no floor to rise above, so its top [SONG_RANGE_LU] fill the height. */
+    val song: FloatArray by lazy { FloatArray(lufs.size) { ((lufs[it] - loudest) / SONG_RANGE_LU + 1).coerceIn(0f, 1f) } }
+
     companion object {
+        const val SONG_RANGE_LU = 20f
         /** Quieter than this draws as silence (ebur128 reports -120.7 LUFS before its window fills). */
         const val FLOOR = -60f
 

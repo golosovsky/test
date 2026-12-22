@@ -25,13 +25,20 @@ object Export {
                 /** Written by Android's MP4 writer (tag com.android.version): creation_time is when recording stopped. */
                 val androidRecorder: Boolean = false,
                 /** The picture's size as stored (before the rotation flag), and its colour tags as setparams options. */
-                val width: Int = 1920, val height: Int = 1080, val color: String = "") {
+                val width: Int = 1920, val height: Int = 1080, val color: String = "",
+                /** The picture's bits per second, if the file says. */
+                val bitRate: Int? = null) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
+        private val h264 get() = hwDecoder == "h264_mediacodec"
+        /** The phone's own decoder as FFmpeg's input options. Not for H.264: there it lost 4 of 521 frames (QUIRKS.md), and FFmpeg's own is fast. */
+        val decoder get() = if (h264) emptyList() else listOf("-c:v", hwDecoder, "-ndk_codec", "1")
+        /** Crops' own export, already encoded with [videoEncoder]. */
+        val export get() = h264 && origin?.kind.let { it == Origin.EXPORT || it == Origin.STUDIO }
     }
 
     fun probeStreamsArgs(url: String) =
-        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,color_range,color_space,color_primaries,color_transfer,pix_fmt:stream_side_data=rotation:format_tags", "-of", "json", url)
+        listOf("-v", "error", "-show_entries", "stream=codec_type,codec_name,width,height,bit_rate,color_range,color_space,color_primaries,color_transfer,pix_fmt:stream_side_data=rotation:format_tags", "-of", "json", url)
 
     /**
      * [streams]: ffprobe's JSON, read with Android's built-in org.json. The hardware decoder is simply
@@ -55,8 +62,12 @@ object Export {
             Regex("p1[0-6]|p010|p016").containsMatchIn(pixFmt), Origin.decode(tags?.optString("comment")),
             tags?.has("com.android.version") == true, video.optInt("width", 1920), video.optInt("height", 1080),
             listOf("range" to "color_range", "colorspace" to "color_space", "color_primaries" to "color_primaries", "color_trc" to "color_transfer")
-                .mapNotNull { (option, key) -> video.optString(key).takeIf { it.isNotEmpty() && it != "unknown" }?.let { "$option=$it" } }.joinToString(":"))
+                .mapNotNull { (option, key) -> video.optString(key).takeIf { it.isNotEmpty() && it != "unknown" }?.let { "$option=$it" } }.joinToString(":"),
+            video.optString("bit_rate").toIntOrNull())
     }
+
+    /** ffprobe arguments for how many frames a finished file has, read from its index; its answer is just the number. */
+    fun countArgs(path: String) = listOf("-v", "error", "-select_streams", "v:0", "-show_entries", "stream=nb_frames", "-of", "csv=p=0", path)
 
     /**
      * Metadata for an artifact: its creation time ([Taken]) and where it came from ([Origin], in the comment tag).
@@ -188,7 +199,7 @@ object Export {
         val turn = when (probe.rotation) { -90, 270 -> "transpose=clock,"; 90, -270 -> "transpose=cclock,"; 180, -180 -> "hflip,vflip,"; else -> "" }
         val (sw, sh) = if (turn.startsWith("transpose")) h to w else w to h
         return listOf("-hide_banner", "-benchmark", "-v", "info") +
-            (if (hardware) listOf("-c:v", probe.hwDecoder, "-ndk_codec", "1") else emptyList()) +
+            (if (hardware) probe.decoder else emptyList()) +
             listOf("-skip_loop_filter", "all", "-noautorotate", "-ss", sec(start), "-t", sec(duration), "-i", input, "-an",
                 "-vf", "scale=$sw:$sh:force_original_aspect_ratio=increase:flags=fast_bilinear,${turn}crop=$w:$h",
                 "-fps_mode", "passthrough", "-f", "rawvideo", "-pix_fmt", "rgb565le", PIPE)
@@ -214,6 +225,14 @@ object Export {
     fun loudnessArgs(input: String) = listOf("-hide_banner", "-benchmark", "-v", "info", "-i", input, "-map", "0:a:0",
         "-af", "aresample=48000:async=1:first_pts=0,ebur128=metadata=1,ametadata=mode=print:key=lavfi.r128.M:file=$PIPE_IN_FILTER",
         "-f", "null", "-")
+
+    /** ffprobe arguments and their answer for a song: its title, if it has one, and its length in µs; null if it is no sound. */
+    fun songArgs(path: String) = listOf("-v", "error", "-select_streams", "a:0", "-show_entries", "stream=codec_name:format=duration:format_tags=title", "-of", "json", path)
+    fun parseSong(json: String): Pair<String?, Long>? = runCatching {
+        val o = JSONObject(json); val f = o.getJSONObject("format"); o.getJSONArray("streams").getJSONObject(0)
+        val title = f.optJSONObject("tags")?.let { t -> t.keys().asSequence().firstOrNull { it.equals("title", true) }?.let(t::getString) }
+        (title?.trim()?.ifEmpty { null }) to Math.round(f.getString("duration").toDouble() * 1e6).also { require(it > 0) }
+    }.getOrNull()
 
     /** Everything ffprobe knows about a file, for the (i) sheet. */
     fun infoArgs(url: String) = listOf("-v", "error", "-show_format", "-show_streams", "-of", "json", url)

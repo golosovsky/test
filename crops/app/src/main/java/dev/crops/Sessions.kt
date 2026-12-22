@@ -26,19 +26,19 @@ data class SavedSession(
     val jobs: List<Job> = emptyList(),
 ) {
     /** The result: rows from the top, whether they were placed by hand, the white line, and whether every row was showing. */
-    data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val layers: Boolean = false)
+    data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val layers: Boolean = false, val music: Studio.Music? = null)
 
     /** The result this file describes, whichever version wrote it: before 0.18.0 clips could be picked for it, or have none yet. */
     fun result(pts: LongArray): Studio {
         val order = if (picks.size > 1) picks.mapNotNull { id -> clips.find { it.id == id } }.let { it + (clips - it.toSet()) } else clips
-        return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId)
+        return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId, studio?.music)
     }
 
     /**
      * One press of Export or Compress, with a copy of what it was asked for, so it can run again after the edit has moved on:
-     * [rows] are Studio's timeline; else [clips] are joined in this order; with neither it is the whole video.
+     * [rows] are Studio's timeline, with [music] under it; else [clips] are joined in this order; with neither it is the whole video.
      */
-    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>) {
+    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>, val music: Studio.Music? = null) {
         /** How it stands: its first stage that isn't saved, else the last one. Running, but not in this app any more: cut short. */
         fun state(live: String?): State = (stages.firstOrNull { it.state != State.SAVED } ?: stages.last()).state
             .let { if (it == State.RUNNING && id != live) State.INTERRUPTED else it }
@@ -60,10 +60,10 @@ data class SavedSession(
         .put("clips", clips(clips))
         .put("picks", JSONArray(picks)).putOpt("pendingIn", pendingIn).put("nextId", nextId)
         .put("frame", frame).put("zoom", zoom.toDouble()).put("tab", if (onResult) "studio" else "crops")
-        .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("layers", s.layers).put("rows", rows(s.rows)) })
+        .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("layers", s.layers).put("rows", rows(s.rows)).putOpt("music", s.music?.let(::music)) })
         .putOpt("jobs", jobs.takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { j ->
             JSONObject().put("id", j.id).put("at", j.atMs).putOpt("preset", j.preset)
-                .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows))
+                .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows)).putOpt("music", j.music?.let(::music))
                 .put("stages", JSONArray(j.stages.map { s -> JSONObject().put("what", s.what).put("state", s.state.name.lowercase(java.util.Locale.ROOT))
                     .putOpt("file", s.file).putOpt("name", s.name).putOpt("bytes", s.bytes).putOpt("error", s.error) }))
         }) })
@@ -78,7 +78,11 @@ data class SavedSession(
         private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
         private fun clips(l: List<Clip>) = JSONArray(l.map { JSONObject().put("id", it.id).put("from", it.a).put("to", it.b) })
         private fun rows(l: List<Studio.Block>) = JSONArray(l.map { b -> JSONObject().put("id", b.id).put("from", b.video.first).put("to", b.video.last)
-            .put("soundFrom", b.audioFrom).put("soundTo", b.audioTo).put("offset", b.offset).put("seen", b.seen).put("heard", b.heard) })
+            .put("soundFrom", b.audioFrom).put("soundTo", b.audioTo).put("offset", b.offset).put("seen", b.seen).put("heard", b.heard).putOpt("volume", b.volume.takeIf { it != Studio.FULL }) })
+        private fun music(m: Studio.Music) = JSONObject().put("id", m.id).put("file", m.file).put("name", m.name).put("length", m.length)
+            .put("offset", m.offset).put("from", m.from).put("to", m.to).put("heard", m.heard).put("volume", m.volume)
+        private fun JSONObject.music() = optJSONObject("music")?.run { Studio.Music(getInt("id"), getString("file"), getString("name"), getLong("length"),
+            getLong("offset"), getLong("from"), getLong("to"), optBoolean("heard", true), optInt("volume", Studio.FULL)) }
         private fun JSONObject.text(key: String) = optString(key).ifEmpty { null }
 
         /** Null for anything that isn't a whole session this version can read. Fields it doesn't know are ignored. */
@@ -91,7 +95,7 @@ data class SavedSession(
             val v = o.getJSONObject("video"); val n = v.getInt("frames")
             fun frames(j: JSONObject) = (j.getInt("from")..j.getInt("to")).also { require(it.first in 0..it.last && it.last < n) { "frames $it of $n" } }
             fun clips(a: JSONArray) = a.objects().map { j -> frames(j).let { Clip(j.getInt("id"), it.first, it.last) } }
-            fun rows(a: JSONArray) = a.objects().map { j -> Studio.Block(j.getInt("id"), frames(j), j.getLong("soundFrom"), j.getLong("soundTo"), j.getLong("offset"), j.optBoolean("seen", true), j.optBoolean("heard", true)) }
+            fun rows(a: JSONArray) = a.objects().map { j -> Studio.Block(j.getInt("id"), frames(j), j.getLong("soundFrom"), j.getLong("soundTo"), j.getLong("offset"), j.optBoolean("seen", true), j.optBoolean("heard", true), j.optInt("volume", Studio.FULL)) }
             val clips = clips(o.getJSONArray("clips"))
             return SavedSession(o.getString("id"), o.getLong("saved"),
                 v.getString("uri"), v.getString("name"), v.text("path"), n, v.getLong("lastUs"), clips,
@@ -100,13 +104,13 @@ data class SavedSession(
                 o.optInt("nextId", 1).coerceAtLeast((clips.maxOfOrNull { it.id } ?: 0) + 1),
                 o.optInt("frame").coerceIn(0, n - 1), o.optDouble("zoom", Timeline.DEFAULT_LEVEL.toDouble()).toFloat(), o.optString("tab") == "studio" && o.optJSONObject("studio")?.optBoolean("open", true) == true,
                 o.optJSONObject("studio")?.let { s ->
-                    Edit(rows(s.getJSONArray("rows")), s.optBoolean("edited"), s.optLong("at"), s.optBoolean("layers", s.optBoolean("edited")))
+                    Edit(rows(s.getJSONArray("rows")), s.optBoolean("edited"), s.optLong("at"), s.optBoolean("layers", s.optBoolean("edited")), s.music())
                 },
                 o.optJSONArray("jobs")?.objects().orEmpty().map { j ->
                     Job(j.getString("id"), j.getLong("at"), j.text("preset"), j.optJSONArray("clips")?.let(::clips).orEmpty(), j.optJSONArray("rows")?.let(::rows).orEmpty(),
                         j.getJSONArray("stages").objects().map { s ->
                             Stage(s.getString("what"), State.valueOf(s.getString("state").uppercase(java.util.Locale.ROOT)), s.text("file"), s.text("name"), if (s.has("bytes")) s.getLong("bytes") else null, s.text("error"))
-                        }.also { require(it.isNotEmpty()) { "a job without stages" } })
+                        }.also { require(it.isNotEmpty()) { "a job without stages" } }, j.music())
                 })
         }
     }
@@ -161,6 +165,15 @@ class Sessions(private val dir: File) {
     }
 
     fun undo(id: String) = File(dir, "$id.json.$REMOVED").renameTo(File(dir, "$id.json"))
+
+    /** Throw away the songs in [folder] that no project uses. Not today's: Undo may still want one back. Nor any while a project can't be read. */
+    fun tidySongs(folder: File) {
+        val old = folder.listFiles { f -> f.lastModified() < System.currentTimeMillis() - 86_400_000L }.orEmpty().ifEmpty { return }
+        val all = all(); val gone = dir.listFiles { f -> f.extension == REMOVED }.orEmpty().map { SavedSession.decode(it.readText()) ?: return }
+        if (all.unreadable.isNotEmpty()) return
+        val used = (all.sessions + gone).flatMap { s -> listOf(s.studio?.music) + s.jobs.map { it.music } }.mapNotNull { it?.file }.toSet()
+        old.filter { it.path !in used }.forEach { android.util.Log.i(TAG, "song: ${it.name} not used any more, deleted"); it.delete() }
+    }
 
     // ---- work cut short ----
 

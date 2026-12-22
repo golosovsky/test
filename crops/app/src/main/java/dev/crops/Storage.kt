@@ -30,6 +30,7 @@ object Storage {
         "cache/compress" to "Compress scratch, emptied after every compression",
         "cache/image_cache" to "Coil keyframe previews",
         "code_cache" to "Android runtime",
+        "files/music" to "Songs added to projects",
         "Download/crops" to "Exports",
         "Download/crops/logs" to "Saved logs",
         "Download/crops/compressed" to "Compressed videos",
@@ -60,7 +61,7 @@ object Storage {
     private fun folders(context: Context): List<Item> {
         val root = context.dataDir
         fun dirs(d: File) = d.listFiles().orEmpty().filter { Files.isDirectory(it.toPath(), NOFOLLOW_LINKS) }.sortedBy { it.name }
-        return dirs(root).flatMap { d -> listOf(d) + if (d.name == "cache") dirs(d) else emptyList() }.map { d ->
+        return dirs(root).flatMap { d -> listOf(d) + if (d.name == "cache") dirs(d) else if (d.name == "files") dirs(d).filter { it.name == "music" } else emptyList() }.map { d ->
             val name = d.relativeTo(root).path
             val sizes = Files.walk(d.toPath()).use { s -> s.filter { Files.isRegularFile(it, NOFOLLOW_LINKS) }.mapToLong { Files.size(it) }.toArray() }
             Item(name, sizes.sum(), sizes.size, notes[name])
