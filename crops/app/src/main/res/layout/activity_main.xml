@@ -3,307 +3,331 @@
   The one screen: the preview, the strip (what was filmed), the zoom ring, the result (what will be saved), and three
   controls: what was made, the shutter, Save. Nothing here is a mode; the rest lies in sheets over it.
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:id="@+id/root"
     android:layout_width="match_parent"
-    android:layout_height="match_parent"
-    android:background="@android:color/black"
-    android:clipChildren="false"
-    android:orientation="vertical">
+    android:layout_height="match_parent">
 
-    <FrameLayout
-        android:id="@+id/preview"
+    <LinearLayout
+        android:id="@+id/screen"
         android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1">
+        android:layout_height="match_parent"
+        android:background="@android:color/black"
+        android:clipChildren="false"
+        android:orientation="vertical">
 
-        <androidx.media3.ui.PlayerView
-            android:id="@+id/player"
+        <FrameLayout
+            android:id="@+id/preview"
             android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:background="@android:color/black"
-            app:show_buffering="when_playing"
-            app:use_controller="false" />
+            android:layout_height="0dp"
+            android:layout_weight="1">
 
-        <View
-            android:id="@+id/flash"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:alpha="0"
-            android:background="@android:color/white" />
+            <androidx.media3.ui.PlayerView
+                android:id="@+id/player"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@android:color/black"
+                app:show_buffering="when_playing"
+                app:use_controller="false" />
 
-        <LinearLayout
-            android:id="@+id/project"
-            android:layout_width="wrap_content"
-            android:layout_height="44dp"
-            android:layout_marginStart="12dp"
-            android:layout_marginEnd="68dp"
-            android:background="@drawable/pill_dark"
-            android:contentDescription="@string/tab_sessions"
-            android:gravity="center_vertical"
-            android:paddingStart="16dp"
-            android:paddingEnd="14dp">
-
-            <TextView
-                android:id="@+id/project_name"
-                style="@style/Crops.Title"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:ellipsize="middle"
-                android:singleLine="true"
-                android:text="@string/tab_sessions"
-                android:textFontWeight="500" />
-
-            <ImageView
-                android:layout_width="12dp"
-                android:layout_height="12dp"
-                android:layout_marginStart="8dp"
-                android:importantForAccessibility="no"
-                android:src="@drawable/ic_chevron" />
-        </LinearLayout>
-
-        <ImageButton
-            android:id="@+id/undo"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end"
-            android:layout_marginEnd="12dp"
-            android:background="@drawable/pill_dark"
-            android:contentDescription="@string/undo"
-            android:src="@drawable/ic_undo"
-            android:stateListAnimator="@animator/press"
-            android:visibility="gone" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:gravity="center_horizontal"
-            android:orientation="vertical"
-            android:paddingHorizontal="36dp"
-            android:paddingBottom="12dp">
+            <View
+                android:id="@+id/flash"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:alpha="0"
+                android:background="@android:color/white" />
 
             <LinearLayout
-                android:id="@+id/note"
+                android:id="@+id/project"
                 android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginBottom="12dp"
-                android:accessibilityLiveRegion="polite"
-                android:background="@drawable/pill_light"
+                android:layout_height="44dp"
+                android:layout_marginStart="12dp"
+                android:layout_marginEnd="68dp"
+                android:background="@drawable/pill_dark"
+                android:contentDescription="@string/tab_sessions"
                 android:gravity="center_vertical"
-                android:minHeight="44dp"
-                android:paddingHorizontal="18dp"
-                android:visibility="gone">
+                android:paddingStart="16dp"
+                android:paddingEnd="14dp">
 
                 <TextView
-                    android:id="@+id/note_text"
+                    android:id="@+id/project_name"
                     style="@style/Crops.Title"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:lineSpacingExtra="2dp"
-                    android:paddingVertical="10dp"
-                    android:textColor="@color/on_ink"
+                    android:ellipsize="middle"
+                    android:singleLine="true"
+                    android:text="@string/tab_sessions"
                     android:textFontWeight="500" />
 
-                <TextView
-                    android:id="@+id/note_share"
-                    style="@style/Crops.Title"
-                    android:layout_width="wrap_content"
-                    android:layout_height="44dp"
-                    android:layout_marginStart="14dp"
-                    android:gravity="center"
-                    android:text="@string/share"
-                    android:textColor="@color/on_ink" />
+                <ImageView
+                    android:layout_width="12dp"
+                    android:layout_height="12dp"
+                    android:layout_marginStart="8dp"
+                    android:importantForAccessibility="no"
+                    android:src="@drawable/ic_chevron" />
             </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/undo"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_gravity="end"
+                android:layout_marginEnd="12dp"
+                android:background="@drawable/pill_dark"
+                android:contentDescription="@string/undo"
+                android:src="@drawable/ic_undo"
+                android:stateListAnimator="@animator/press"
+                android:visibility="gone" />
 
             <LinearLayout
-                android:id="@+id/play"
-                android:layout_width="wrap_content"
-                android:layout_height="44dp"
-                android:background="@drawable/pill_dark"
-                android:contentDescription="@string/play"
-                android:gravity="center_vertical"
-                android:paddingStart="12dp"
-                android:paddingEnd="18dp">
-
-                <ImageView
-                    android:id="@+id/play_icon"
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
-                    android:importantForAccessibility="no"
-                    android:src="@drawable/ic_play" />
-
-                <TextView
-                    android:id="@+id/time"
-                    style="@style/Crops.Mono"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp" />
-
-                <TextView
-                    android:id="@+id/time_sub"
-                    style="@style/Crops.Mono"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:textColor="@color/ink_muted"
-                    android:textFontWeight="400"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </LinearLayout>
-    </FrameLayout>
-
-    <FrameLayout
-        android:id="@+id/strip_lane"
-        android:layout_width="match_parent"
-        android:layout_height="96dp">
-
-        <androidx.recyclerview.widget.RecyclerView
-            android:id="@+id/timeline"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:clipToPadding="false"
-            android:overScrollMode="never" />
-
-        <View
-            android:layout_width="3dp"
-            android:layout_height="match_parent"
-            android:layout_gravity="center_horizontal"
-            android:background="@drawable/playhead" />
-    </FrameLayout>
-
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/zoom_wheel"
-        android:layout_width="match_parent"
-        android:layout_height="36dp"
-        android:layout_marginHorizontal="12dp"
-        android:layout_marginVertical="4dp"
-        android:clipToPadding="false"
-        android:contentDescription="@string/zoom"
-        android:scrollbars="none" />
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <dev.crops.ResultView
-            android:id="@+id/result"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:contentDescription="@string/result" />
-
-        <ImageButton
-            android:id="@+id/layers"
-            android:layout_width="48dp"
-            android:layout_height="44dp"
-            android:layout_gravity="end"
-            android:background="@drawable/layers_fade"
-            android:contentDescription="@string/layers"
-            android:paddingStart="16dp"
-            android:paddingEnd="12dp"
-            android:src="@drawable/ic_layers"
-            android:visibility="gone" />
-    </FrameLayout>
-
-    <FrameLayout
-        android:id="@+id/controls"
-        android:layout_width="match_parent"
-        android:layout_height="112dp"
-        android:clipChildren="false">
-
-        <FrameLayout
-            android:id="@+id/made"
-            android:layout_width="62dp"
-            android:layout_height="62dp"
-            android:layout_marginStart="25dp"
-            android:layout_marginTop="17dp"
-            android:contentDescription="@string/made"
-            android:stateListAnimator="@animator/press">
-
-            <com.google.android.material.imageview.ShapeableImageView
-                android:id="@+id/made_thumb"
-                android:layout_width="56dp"
-                android:layout_height="56dp"
-                android:layout_gravity="center"
-                android:background="@drawable/tile_line"
-                android:importantForAccessibility="no"
-                app:shapeAppearanceOverlay="@style/Crops.Tile" />
-        </FrameLayout>
-
-        <ImageButton
-            android:id="@+id/bin"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:layout_marginStart="28dp"
-            android:layout_marginTop="20dp"
-            android:background="@drawable/tile_dark"
-            android:contentDescription="@string/remove_clip"
-            android:src="@drawable/ic_bin"
-            android:stateListAnimator="@animator/press"
-            android:visibility="gone" />
-
-        <dev.crops.Shutter
-            android:id="@+id/shutter"
-            android:layout_width="80dp"
-            android:layout_height="80dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="8dp" />
-
-        <ImageView
-            android:id="@+id/lock"
-            android:layout_width="44dp"
-            android:layout_height="50dp"
-            android:layout_gravity="center_horizontal"
-            android:layout_marginTop="-46dp"
-            android:background="@drawable/pill_light"
-            android:importantForAccessibility="no"
-            android:scaleType="center"
-            android:src="@drawable/ic_lock"
-            android:visibility="gone" />
-
-        <TextView
-            android:id="@+id/hint"
-            style="@style/Crops.Small"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="94dp"
-            android:accessibilityLiveRegion="polite"
-            android:gravity="center_horizontal" />
-
-        <LinearLayout
-            android:id="@+id/save"
-            android:layout_width="108dp"
-            android:layout_height="56dp"
-            android:layout_gravity="end"
-            android:layout_marginTop="20dp"
-            android:layout_marginEnd="16dp"
-            android:background="@drawable/pill_light"
-            android:gravity="center"
-            android:orientation="vertical"
-            android:stateListAnimator="@animator/press">
-
-            <TextView
-                android:id="@+id/save_title"
-                style="@style/Crops.Title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
                 android:gravity="center_horizontal"
-                android:singleLine="true"
-                android:text="@string/save"
-                android:textColor="@color/on_ink" />
+                android:orientation="vertical"
+                android:paddingHorizontal="36dp"
+                android:paddingBottom="12dp">
+
+                <dev.crops.JobCard
+                    android:id="@+id/job"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:background="@drawable/menu"
+                    android:paddingHorizontal="16dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="12dp"
+                    android:visibility="gone" />
+
+                <LinearLayout
+                    android:id="@+id/note"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginBottom="12dp"
+                    android:accessibilityLiveRegion="polite"
+                    android:background="@drawable/pill_light"
+                    android:gravity="center_vertical"
+                    android:minHeight="44dp"
+                    android:paddingHorizontal="18dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/note_text"
+                        style="@style/Crops.Title"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:lineSpacingExtra="2dp"
+                        android:paddingVertical="10dp"
+                        android:textColor="@color/on_ink"
+                        android:textFontWeight="500" />
+
+                    <TextView
+                        android:id="@+id/note_share"
+                        style="@style/Crops.Title"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:layout_marginStart="14dp"
+                        android:gravity="center"
+                        android:text="@string/share"
+                        android:textColor="@color/on_ink" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/play"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:background="@drawable/pill_dark"
+                    android:contentDescription="@string/play"
+                    android:gravity="center_vertical"
+                    android:paddingStart="12dp"
+                    android:paddingEnd="18dp">
+
+                    <ImageView
+                        android:id="@+id/play_icon"
+                        android:layout_width="20dp"
+                        android:layout_height="20dp"
+                        android:importantForAccessibility="no"
+                        android:src="@drawable/ic_play" />
+
+                    <TextView
+                        android:id="@+id/time"
+                        style="@style/Crops.Mono"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="8dp" />
+
+                    <TextView
+                        android:id="@+id/time_sub"
+                        style="@style/Crops.Mono"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="10dp"
+                        android:textColor="@color/ink_muted"
+                        android:textFontWeight="400"
+                        android:textSize="12sp" />
+                </LinearLayout>
+            </LinearLayout>
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/strip_lane"
+            android:layout_width="match_parent"
+            android:layout_height="96dp">
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/timeline"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:clipToPadding="false"
+                android:overScrollMode="never" />
+
+            <View
+                android:layout_width="3dp"
+                android:layout_height="match_parent"
+                android:layout_gravity="center_horizontal"
+                android:background="@drawable/playhead" />
+        </FrameLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/zoom_wheel"
+            android:layout_width="match_parent"
+            android:layout_height="36dp"
+            android:layout_marginHorizontal="12dp"
+            android:layout_marginVertical="4dp"
+            android:clipToPadding="false"
+            android:contentDescription="@string/zoom"
+            android:scrollbars="none" />
+
+        <FrameLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content">
+
+            <dev.crops.ResultView
+                android:id="@+id/result"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:contentDescription="@string/result" />
+
+            <ImageButton
+                android:id="@+id/layers"
+                android:layout_width="48dp"
+                android:layout_height="44dp"
+                android:layout_gravity="end"
+                android:background="@drawable/layers_fade"
+                android:contentDescription="@string/layers"
+                android:paddingStart="16dp"
+                android:paddingEnd="12dp"
+                android:src="@drawable/ic_layers"
+                android:visibility="gone" />
+        </FrameLayout>
+
+        <FrameLayout
+            android:id="@+id/controls"
+            android:layout_width="match_parent"
+            android:layout_height="112dp"
+            android:clipChildren="false">
+
+            <FrameLayout
+                android:id="@+id/made"
+                android:layout_width="62dp"
+                android:layout_height="62dp"
+                android:layout_marginStart="25dp"
+                android:layout_marginTop="17dp"
+                android:contentDescription="@string/made"
+                android:stateListAnimator="@animator/press">
+
+                <com.google.android.material.imageview.ShapeableImageView
+                    android:id="@+id/made_thumb"
+                    android:layout_width="56dp"
+                    android:layout_height="56dp"
+                    android:layout_gravity="center"
+                    android:background="@drawable/tile_line"
+                    android:importantForAccessibility="no"
+                    app:shapeAppearanceOverlay="@style/Crops.Tile" />
+            </FrameLayout>
+
+            <ImageButton
+                android:id="@+id/bin"
+                android:layout_width="56dp"
+                android:layout_height="56dp"
+                android:layout_marginStart="28dp"
+                android:layout_marginTop="20dp"
+                android:background="@drawable/tile_dark"
+                android:contentDescription="@string/remove_clip"
+                android:src="@drawable/ic_bin"
+                android:stateListAnimator="@animator/press"
+                android:visibility="gone" />
+
+            <dev.crops.Shutter
+                android:id="@+id/shutter"
+                android:layout_width="80dp"
+                android:layout_height="80dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="8dp" />
+
+            <ImageView
+                android:id="@+id/lock"
+                android:layout_width="44dp"
+                android:layout_height="50dp"
+                android:layout_gravity="center_horizontal"
+                android:layout_marginTop="-46dp"
+                android:background="@drawable/pill_light"
+                android:importantForAccessibility="no"
+                android:scaleType="center"
+                android:src="@drawable/ic_lock"
+                android:visibility="gone" />
 
             <TextView
-                android:id="@+id/save_sub"
+                android:id="@+id/hint"
                 style="@style/Crops.Small"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
-                android:gravity="center_horizontal"
-                android:singleLine="true"
-                android:textColor="@color/on_ink_muted" />
-        </LinearLayout>
-    </FrameLayout>
-</LinearLayout>
+                android:layout_marginTop="94dp"
+                android:accessibilityLiveRegion="polite"
+                android:gravity="center_horizontal" />
+
+            <LinearLayout
+                android:id="@+id/save"
+                android:layout_width="108dp"
+                android:layout_height="56dp"
+                android:layout_gravity="end"
+                android:layout_marginTop="20dp"
+                android:layout_marginEnd="16dp"
+                android:background="@drawable/pill_light"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:stateListAnimator="@animator/press">
+
+                <TextView
+                    android:id="@+id/save_title"
+                    style="@style/Crops.Title"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_horizontal"
+                    android:singleLine="true"
+                    android:text="@string/save"
+                    android:textColor="@color/on_ink" />
+
+                <TextView
+                    android:id="@+id/save_sub"
+                    style="@style/Crops.Small"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:gravity="center_horizontal"
+                    android:singleLine="true"
+                    android:textColor="@color/on_ink_muted" />
+            </LinearLayout>
+        </FrameLayout>
+    </LinearLayout>
+
+    <dev.crops.SaveMenu
+        android:id="@+id/ways"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="gone" />
+</FrameLayout>

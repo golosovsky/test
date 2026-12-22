@@ -28,14 +28,14 @@ class SaveUiTest {
         fun job(name: String, most: Int, what: () -> Unit) { touches = 0; what(); println("$name: $touches touches"); assertTrue("$name took $touches", touches <= most) }
         at(10)
         job("a photo", 1) { tap(a.shutter); waitUntil { !a.snapshotting }; assertTrue(a.lastSnapshot != null) }
-        job("compress the whole video", 2) { save("Plays anywhere"); saved(SavedSession.COMPRESS) }
-        job("cut one, save it", 3) { held(); save("Original"); saved() }
-        at(100); job("one more, joined", 3) { held(); save("Original"); saved() }
+        job("compress the whole video", 1) { save("Plays anywhere"); saved(SavedSession.COMPRESS) }
+        job("cut one, save it", 2) { held(); save("Original"); saved() }
+        at(100); job("one more, joined", 2) { held(); save("Original"); saved() }
         val before = a.studio.blocks.map { it.id }
-        job("swap them, save both files", 3) {
+        job("swap them, save both files", 2) {
             val (x, y) = spot(1); val r = a.result
             finger(r, x, y, x + ((a.studio.length + 200_000) * r.scale).toFloat(), y, hold = 300)
-            assertEquals(before.reversed(), a.studio.blocks.map { it.id }); save("Original, then Plays anywhere"); saved(SavedSession.COMPRESS)
+            assertEquals(before.reversed(), a.studio.blocks.map { it.id }); save("Plays anywhere"); saved(SavedSession.COMPRESS)
         }
     }
 
@@ -46,7 +46,7 @@ class SaveUiTest {
         val out = saved(); settle(); shot("07_saved")
         assertTrue(out.path, Regex(".*/Download/crops/${File(DesktopEngine.video).nameWithoutExtension}_\\d{8}-\\d{6}_c1-c2\\.mp4").matches(out.path))
         assertEquals(two.toList() + one, ExportTest.identify(out.path).first); ExportTest.assertNoGaps(out.path, one.count() + two.count())
-        assertTrue(text(R.id.note_text), text(R.id.note_text).contains("Download/crops/")); assertTrue(shown(R.id.note_share)); assertEquals("SAVED", a.haptics.last)
+        assertEquals("Export: Saved · ${android.text.format.Formatter.formatShortFileSize(a, out.length())}", a.card.said()); assertTrue(shown(R.id.job_share)); assertTrue(!shown(R.id.job_retry)); assertEquals("SAVED", a.haptics.last)
 
         // The picked clip is saved alone; the same twice is two files; the first one keeps its bytes.
         val firstBytes = out.readBytes().contentHashCode()

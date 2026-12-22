@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What the card says and offers once the work is over. -->
+<merge xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <TextView
+        android:id="@+id/job_why"
+        style="@style/Crops.Small"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:lineSpacingExtra="3dp"
+        android:paddingTop="10dp"
+        android:textSize="13sp"
+        android:visibility="gone" />
+
+    <LinearLayout
+        android:id="@+id/job_buttons"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="-4dp"
+        android:layout_marginEnd="-4dp"
+        android:paddingTop="10dp"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/job_close"
+            style="@style/Crops.Title"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/pill_line"
+            android:gravity="center"
+            android:stateListAnimator="@animator/press"
+            android:text="@string/close" />
+
+        <TextView
+            android:id="@+id/job_retry"
+            style="@style/Crops.Title"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/pill_light"
+            android:gravity="center"
+            android:stateListAnimator="@animator/press"
+            android:text="@string/try_again_button"
+            android:textColor="@color/on_ink" />
+
+        <TextView
+            android:id="@+id/job_share"
+            style="@style/Crops.Title"
+            android:layout_width="0dp"
+            android:layout_height="44dp"
+            android:layout_marginHorizontal="4dp"
+            android:layout_weight="1"
+            android:background="@drawable/pill_light"
+            android:gravity="center"
+            android:stateListAnimator="@animator/press"
+            android:text="@string/share"
+            android:textColor="@color/on_ink" />
+    </LinearLayout>
+</merge>

@@ -96,16 +96,31 @@ class Phone(val a: MainActivity) {
     fun rowY(id: Int) = a.result.run { rowOnScreen(if (layers) a.studio.blocks.indexOfFirst { it.id == id } else 0).let { (t, b) -> (t + b) / 2 } }
     fun tapClip(id: Int, us: Long = 100_000) = spot(id, us).let { (x, y) -> tap(a.result, x, y) }
 
-    /** Save, then what its menu calls [name]. */
-    fun save(name: String) {
-        tap(R.id.save)
-        val m = a.saveMenu!!.menu; val i = (0 until m.size()).first { m.getItem(it).title.toString() == name }
+    /** Save, in one touch: press the button, slide up to [name], let go. [seen] sees the menu with that choice lit. */
+    fun save(name: String, seen: () -> Unit = {}) {
+        val b = v<View>(R.id.save); val y = b.height / 2f
+        finger(b, b.width / 2f, y, hold = 50, up = false)
+        val i = a.ways.ways.indexOfFirst { it.name == name }; assertTrue("$name in ${a.ways.ways.map { it.name }}", i >= 0)
+        val to = y - (SaveMenu.START_DP + SaveMenu.STEP_DP * (i + 0.5f)) * d
+        touches-- // still the same finger
+        slide(b, b.width / 2f, y, to) { assertEquals(i, a.ways.hot); seen() }
+    }
+    private fun slide(v: View, x: Float, from: Float, to: Float, during: () -> Unit) {
         touches++
-        m.performIdentifierAction(m.getItem(i).itemId, 0); idle()
+        val down = SystemClock.uptimeMillis()
+        fun send(action: Int, y: Float) = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, x, y, 0).let { v.dispatchTouchEvent(it); it.recycle() }
+        for (i in 1..12) { pass(16); send(MotionEvent.ACTION_MOVE, from + (to - from) * i / 12) }
+        during()
+        send(MotionEvent.ACTION_UP, to); pass(32)
     }
     fun saved(what: String = SavedSession.EXPORT): File {
         waitUntil(120_000) { Work.running == null && WorkService.title == null }
-        return FakeMediaStore.files.getValue((if (what == SavedSession.EXPORT) a.lastExport else a.lastCompressed) ?: error("$what failed: ${text(R.id.note_text)}"))
+        return FakeMediaStore.files.getValue((if (what == SavedSession.EXPORT) a.lastExport else a.lastCompressed) ?: error("$what failed: ${a.card.said()}"))
+    }
+
+    /** What the card says, line by line. */
+    fun JobCard.said() = if (!isShown) "nothing" else listOf(R.id.stage_name, R.id.stage_state).let { ids ->
+        (0 until childCount).map { getChildAt(it) }.filter { it.isShown }.mapNotNull { row -> ids.mapNotNull { row.findViewById<TextView>(it)?.text }.joinToString(": ").ifEmpty { (row as? TextView)?.text?.toString() } }.joinToString("; ")
     }
 
     /** Everything written so far is in its file, and what waited for it on the screen is done. */

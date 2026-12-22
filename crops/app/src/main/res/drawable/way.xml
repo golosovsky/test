@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A choice in Save's menu; activated under the sliding finger, pressed under a tapping one. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_activated="true"><shape><solid android:color="@color/ink" /><corners android:radius="18dp" /></shape></item>
+    <item android:state_pressed="true"><shape><solid android:color="@color/ink" /><corners android:radius="18dp" /></shape></item>
+    <item><shape><solid android:color="@color/raised_more" /><corners android:radius="18dp" /></shape></item>
+</selector>

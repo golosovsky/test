@@ -1,14 +1,14 @@
 package dev.crops
 
 /**
- * The Compress tab's presets: whole-video re-encodes that shrink a phone video without a visible loss on a
+ * The presets Save offers beside the original: re-encodes that shrink a phone video without a visible loss on a
  * phone screen. Android-free, like [Export]: ExportTest runs these exact command lines on real camera clips.
  *
  * Every preset keeps the frames as the camera coded them (-noautorotate, rotation kept as a flag), keeps the
  * phone's own frame timing (-fps_mode passthrough), never upscales and fits 4K down into 1080p, copies an AAC
  * soundtrack untouched (phone audio is AAC: no generation loss, no time), and writes the index first
- * (+faststart) so the file starts playing at once. The sizes, speeds and SSIM in [Preset.measured] come
- * from the three test clips (Galaxy S25 FE, 1080p HEVC ~14 Mbit/s) with desktop FFmpeg; see the README.
+ * (+faststart) so the file starts playing at once. What each one is good at, and its
+ * measured size, speed and SSIM on the three test clips, are in the README.
  */
 object Compress {
 
@@ -16,19 +16,23 @@ object Compress {
         /** Settings and file-name id: short, stable. */
         val id: String,
         val name: String,
-        /** One line: what it does. */
-        val summary: String,
-        val pros: List<String>,
-        val cons: List<String>,
-        /** Measured on the test clips (size of the original, speed, quality). */
-        val measured: String,
+        /** What it is good for, in Save's menu. */
+        val about: String,
+        /** The file's size as a part of the camera's file, and of an export, measured on the test clips. 0: a fixed bit rate. */
+        private val share: Float, private val shareOfExport: Float,
         /** True: the phone's MediaCodec encoder (only exists on the phone). */
         val hardwareEncoder: Boolean,
         /** Encoder options for this source. */
         val video: (Export.Probe) -> List<String>,
-        /** Null: this preset can't take this source (the reason is in [unavailable]). */
+        /** Null: this preset can take this source; else why not. */
         val unavailable: (Export.Probe) -> String? = { null },
-    )
+    ) {
+        /** Its size as a percentage of the camera's file, for Settings. */
+        val percent get() = if (share > 0) Math.round(share * 100) else 50
+        /** About how big the file gets, made from a whole video of [bytes], [us] long; or, with [export], from an export of that size. */
+        fun size(p: Export.Probe, bytes: Long, us: Long, export: Boolean): Long =
+            if (share > 0) (bytes * if (export) shareOfExport else share).toLong() else minOf(bytes, (hardwareRate(p) + 256_000L) / 8 * us / 1_000_000)
+    }
 
     /**
      * x265 is always 10-bit (Main 10): the phone's FFmpegKit build carries a 10-bit-only x265 ("[noasm] 10bit" in
@@ -42,56 +46,33 @@ object Compress {
             "-x265-params", "log-level=warning" + extra)
     }
 
-    /** The phone's x265 has no NEON code: 4.4× slower than with it (13.1 → 3.0 fps on the same desktop core count). */
-    private const val NOASM = "On this phone x265 runs without its NEON code (how FFmpegKit builds it): expect well under real time; long videos take many minutes"
+    /** Constant bit rate: the phone's encoder has no constant quality that all phones take. */
+    private fun hardwareRate(p: Export.Probe) = if (p.fps > 31) 10_500_000 else 7_000_000
 
-    private val sdrOnly = { p: Export.Probe -> if (p.hdr) "HDR video: H.264 here is 8-bit SDR and would wash it out. Use Small, Smallest or Night." else null }
+    private val sdrOnly = { p: Export.Probe -> if (p.hdr) "Not for HDR video" else null }
 
-    /** Ordered by how useful they are day to day: the first is the recommendation. */
+    /**
+     * Ordered by how useful they are day to day. The phone's x265 has no NEON code (how FFmpegKit builds it), so everything with it is
+     * well under real time there: 4.4 times slower than with it on the same desktop.
+     */
     val PRESETS = listOf(
-        Preset("hevchw", "Fast",
-            "The phone's own HEVC encoder chip at 7 Mbit/s (10.5 above 30 fps): the fast one, and cool. Works on this phone.",
-            listOf("Many times faster than software, barely uses the battery", "Half the size of the camera's file"),
-            listOf("Bigger than Small: hardware encoders need more bits for the same look", "Quality depends on the phone's chip; check a result zoomed in"),
-            "~50% (fixed bit rate) · measured on the phone only",
-            true, { p ->
-                listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
-                    "-b:v", if (p.fps > 31) "10500000" else "7000000", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
-            }, { p -> if (p.hdr) "HDR video: the hardware path here is 8-bit. Use Small (10-bit)." else null }),
-        Preset("hevc", "Small",
-            "x265 at constant quality 24: the smallest file that still looks like the original on a phone.",
-            listOf("4–6× smaller (16–24% of the original)", "Looks identical at phone size; zoomed 2×, only the finest twigs soften a hair", "Plays on every phone since ~2016, Samsung Gallery, YouTube, WhatsApp"),
-            listOf(NOASM, "Old Windows PCs need the free HEVC extension"),
-            "15–24% · SSIM 0.979–0.982 · 10-bit · 10–13 fps desktop, ~3 without NEON",
-            false, x265(24)),
-        Preset("dark10", "Night",
-            "Small plus x265's dark-scene AQ (aq-mode 3): more bits where it's dark, so night skies and shadows don't block up.",
-            listOf("The dark-scene bias keeps gradients and shadows clean in night video", "About as small as Small (18–25%)"),
-            listOf("Slower than Small", NOASM),
-            "18–25% · SSIM 0.980–0.982 · 13–16 fps desktop",
-            false, x265(24, extra = ":aq-mode=3")),
-        Preset("hevc26", "Smallest",
-            "x265 at quality 26: a third smaller again than Small, for long videos you keep but rarely watch.",
-            listOf("6–9× smaller (11–17%)", "A little faster than Small"),
-            listOf("Zoomed in 2×, foliage and fine texture are a little softer; at phone size it still looks the same", NOASM),
-            "11–17% · SSIM 0.975–0.979 · 10-bit · 12–15 fps desktop",
-            false, x265(26)),
-        Preset("h264q", "Plays anywhere",
-            "x264 veryfast at quality 21: three times smaller in a few seconds, and it plays absolutely everywhere.",
-            listOf("The fastest software preset: ~2× real time on a desktop CPU", "H.264 plays on anything, including old PCs, TVs and browsers"),
-            listOf("Bigger than any HEVC preset (33–36%)"),
-            "33–36% · SSIM 0.979–0.983 · 50–60 fps desktop",
-            false, { listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p") }, sdrOnly),
-        Preset("yt1080", "YouTube",
-            "YouTube's recommended upload settings: H.264 High, 8 Mbit/s cap (12 above 30 fps), 2 B-frames, closed GOP of half the frame rate.",
-            listOf("Best quality of all presets (SSIM 0.980–0.984)", "Uploads to YouTube without a second generation of loss in their pipeline's input"),
-            listOf("Saves the least: 50–66% of the original", "x264 medium: slower than Plays anywhere"),
-            "50–66% · SSIM 0.980–0.984 · 21–26 fps desktop",
-            false, { p ->
-                val cap = if (p.fps > 31) 12_000_000 else 8_000_000
-                listOf("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
-                    "-maxrate", "$cap", "-bufsize", "${cap * 2}", "-bf", "2", "-g", "${(Math.round(p.fps).toInt() + 1) / 2}")
-            }, sdrOnly),
+        // The phone's own chip: many times faster than software, cool, about half the camera's size. 8-bit here, so no HDR.
+        Preset("hevchw", "Fast", "The phone’s video chip", 0f, 0f, true, { p ->
+            listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
+                "-b:v", "${hardwareRate(p)}", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
+        }, sdrOnly),
+        Preset("hevc", "Small", "Looks the same · slow", 0.20f, 0.33f, false, x265(24)),
+        // Small with more bits where it's dark, so night skies and shadows don't block up.
+        Preset("dark10", "Night", "Clean shadows · slow", 0.21f, 0.37f, false, x265(24, extra = ":aq-mode=3")),
+        Preset("hevc26", "Smallest", "A bit softer · slow", 0.14f, 0.23f, false, x265(26)),
+        Preset("h264q", "Plays anywhere", "Even on old PCs", 0.35f, 0.56f, false,
+            { listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p") }, sdrOnly),
+        // YouTube's recommended upload settings: H.264 High, capped, 2 B-frames, closed GOP of half the frame rate.
+        Preset("yt1080", "YouTube", "Upload quality", 0.58f, 0.88f, false, { p ->
+            val cap = if (p.fps > 31) 12_000_000 else 8_000_000
+            listOf("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
+                "-maxrate", "$cap", "-bufsize", "${cap * 2}", "-bf", "2", "-g", "${(Math.round(p.fps).toInt() + 1) / 2}")
+        }, sdrOnly),
     )
 
     fun preset(id: String) = PRESETS.first { it.id == id }
@@ -133,9 +114,4 @@ object Compress {
     fun fileName(baseName: String, stamp: String, preset: Preset) = "${baseName}_compressed_${stamp}_${preset.id}.mp4"
 
     const val FOLDER = "crops/compressed"
-
-    /** The options a preset passes to FFmpeg, as one readable line for its card. */
-    fun flags(preset: Preset, probe: Export.Probe?) =
-        (listOf("-noautorotate", "-vf", "<fit 1080p>") + preset.video(probe ?: Export.Probe(LongArray(0), 1080, "hevc_mediacodec", true, audioCodec = "aac")) +
-            listOf("-c:a", "copy", "-fps_mode", "passthrough", "-movflags", "+faststart")).joinToString(" ")
 }

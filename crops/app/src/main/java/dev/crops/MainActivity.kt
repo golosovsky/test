@@ -86,6 +86,8 @@ class MainActivity : AppCompatActivity() {
     private val saveTitle by lazy { findViewById<TextView>(R.id.save_title) }
     private val saveSub by lazy { findViewById<TextView>(R.id.save_sub) }
     private val note by lazy { findViewById<View>(R.id.note) }
+    internal val ways by lazy { findViewById<SaveMenu>(R.id.ways) }
+    internal val card by lazy { findViewById<JobCard>(R.id.job) }
     private val progress = Ring()
     internal val haptics by lazy { Haptics(strip) }
 
@@ -183,7 +185,7 @@ class MainActivity : AppCompatActivity() {
         frameLog = FrameLog(this)
         frameLog.set("on", "strip")
         // The picture goes up to the very top; what can be touched stays clear of the status and navigation bars.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { v, all ->
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.screen)) { v, all ->
             val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
             for (id in intArrayOf(R.id.project, R.id.undo)) findViewById<View>(id).updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = bars.top + (4 * d).toInt() }
@@ -243,7 +245,11 @@ class MainActivity : AppCompatActivity() {
         undoButton.setOnClickListener { undo() }
         binButton.setOnClickListener { removeClip() }
         layersButton.setOnClickListener { haptics.play(Feel.DETENT); result.layers = !result.layers; focus(true); refresh() }
-        saveButton.setOnClickListener { if (!stopWork()) chooseAndSave() }
+        ways.haptics = haptics; ways.onChange = { refresh() }
+        ways.hold(saveButton, ::waysToSave)
+        saveButton.setOnClickListener { if (!stopWork()) waysToSave()?.let { ways.open(saveButton, it) } }
+        card.onRetry = { s -> s.project?.let { tryAgain(it, s.job) } }
+        card.onShare = { s -> share(Uri.parse(s.file), "video/mp4") }
         onBackPressedDispatcher.addCallback(this, back)
         Work.listener = showWork
         Work.running?.let(showWork)
@@ -775,6 +781,7 @@ class MainActivity : AppCompatActivity() {
     /** Back first lets go of what is held: a clip begun, or picked. */
     private val back = object : OnBackPressedCallback(false) {
         override fun handleOnBackPressed() {
+            if (ways.isVisible) { ways.close(); return }
             if (began == null) { pick(null); return }
             Log.i(TAG, "clip dropped: back")
             began = null; result.growing = null; shutter.state = Shutter.State.READY; player.pause()
@@ -918,7 +925,7 @@ class MainActivity : AppCompatActivity() {
         }
         saveButton.isEnabled = busy || (pts.isNotEmpty() && began == null)
         saveButton.alpha = if (saveButton.isEnabled) 1f else 0.4f
-        back.isEnabled = picked != null || began != null
+        back.isEnabled = picked != null || began != null || ways.isVisible
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         result.invalidate()
         showPosition()
@@ -1006,23 +1013,21 @@ class MainActivity : AppCompatActivity() {
         return true
     }
 
-    /** What Save offers: the original, alone or followed by one of the presets switched on in Settings. One that can't take this video says why. */
-    private fun chooseAndSave() {
-        val p = probe ?: return
-        haptics.play(Feel.PRESS)
-        val cut = studio.blocks.isNotEmpty(); val on = Compress.on(this)
-        saveMenu = android.widget.PopupMenu(this, saveButton).apply {
-            if (cut) menu.add(0, 1, 0, R.string.original).setOnMenuItemClickListener { save(); true }
-            for ((i, x) in on.withIndex()) x.unavailable(p).let { why ->
-                val name = if (cut) getString(R.string.original_then, x.name) else x.name
-                menu.add(0, 2 + i, 0, if (why == null) name else "${x.name}: $why").setEnabled(why == null).setOnMenuItemClickListener { save(x); true }
-            }
-            if (on.isEmpty()) menu.add(R.string.pick_presets).setOnMenuItemClickListener { openSettings(); true }
-            show()
-        }
+    /**
+     * What Save offers: the original, and the presets switched on in Settings, biggest file first; with nothing cut only those, for the
+     * whole video. After a cut a preset is a second file, made from the export. One that can't take this video says why.
+     */
+    private fun waysToSave(): List<SaveMenu.Way>? {
+        val p = probe ?: return null
+        if (Work.running != null) return null // then the button cancels
+        val one = studio.blocks.firstOrNull { it.id == picked }; val cut = studio.blocks.isNotEmpty()
+        val us = when { one != null -> studio.end(one) - studio.start(one); cut -> studio.length; else -> Taken.durationUs(p.pts) }
+        val export = Export.bytes(p, us)
+        val on = Compress.on(this).map { x -> x to (if (cut) export else videoBytes).takeIf { it > 0 }?.let { x.size(p, it, us, cut) } }.sortedByDescending { it.second }
+        return listOfNotNull(SaveMenu.Way(getString(R.string.original), getString(R.string.original_about), export) { save() }.takeIf { cut }) +
+            on.map { (x, bytes) -> SaveMenu.Way(x.name, x.about, bytes, x.unavailable(p)) { save(x) } }
+                .ifEmpty { listOf(SaveMenu.Way(getString(R.string.pick_presets), getString(R.string.pick_presets_about), null) { openSettings() }) }
     }
-    internal var saveMenu: android.widget.PopupMenu? = null
-        private set
 
     private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 
@@ -1042,9 +1047,11 @@ class MainActivity : AppCompatActivity() {
         if (saved > (if (shownSaved.first == s.job.id) shownSaved.second else if (s.running) saved else 0)) newFile()
         shownSaved = s.job.id to saved
         progress.percent = if (s.running) s.percent else null
+        if (s.running) note.isVisible = false
+        card.show(s)
         if (!s.running) {
             if (stage.state == SavedSession.State.SAVED) haptics.play(Feel.SAVED) else if (stage.state == SavedSession.State.FAILED) haptics.play(Feel.STOP)
-            say(s.message.orEmpty(), s.job.stages.lastOrNull { it.state == SavedSession.State.SAVED }?.file?.let(Uri::parse))
+            if (stage.state == SavedSession.State.CANCELLED) say(getString(if (saved > 0) R.string.cancelled_export_kept else R.string.cancelled))
             if (sheetOf == R.string.tab_sessions) listProjects()
         }
     }
@@ -1402,18 +1409,19 @@ class MainActivity : AppCompatActivity() {
             j.rows.isNotEmpty() -> getString(R.string.job_studio)
             else -> resources.getQuantityString(R.plurals.job_export, j.clips.size, j.clips.size)
         }
-        return Library.Row(getString(R.string.try_again, what), listOfNotNull(how, date(j.atMs), j.at.error?.trim()?.lines()?.last()).joinToString(" · ")) { retry(s, j) }
+        return Library.Row(getString(R.string.try_again, what), listOfNotNull(how, date(j.atMs), j.at.error?.trim()?.lines()?.last()).joinToString(" · ")) { tryAgain(s.id, j) }
     }
 
-    /** Run [j] again with its own copy of the clips, opening its project first if need be. */
-    private fun retry(s: SavedSession, j: SavedSession.Job) {
+    /** Run [j] of project [id] again with its own copy of the clips, opening the project first if need be. */
+    private fun tryAgain(id: String, j: SavedSession.Job) {
         if (Work.running != null) { say(getString(R.string.busy)); return }
         // A saved export isn't made twice, unless it was deleted since: the rest needs nothing else, not even the video.
         val export = j.stages.firstOrNull { it.what == SavedSession.EXPORT && it.state == SavedSession.State.SAVED }
             ?.takeIf { e -> runCatching { contentResolver.openFileDescriptor(Uri.parse(e.file), "r")!!.close() }.isSuccess }
         val fresh = j.copy(atMs = System.currentTimeMillis(), stages = j.stages.map { if (it === export) it else SavedSession.Stage(it.what) })
-        Log.i(TAG, "project ${s.id}: trying again ${j.id}${if (export != null) ", from its export" else ""}")
-        if (export != null) startWork(s.id, fresh, null) else if (s.id == sessionId) doJob(fresh) else { again = s.id to fresh; restoreSession(s) }
+        Log.i(TAG, "project $id: trying again ${j.id}${if (export != null) ", from its export" else ""}")
+        if (export != null) startWork(id, fresh, null) else if (id == sessionId) doJob(fresh)
+        else sessions.load(id)?.let { again = id to fresh; restoreSession(it) }
     }
 
     /** Take a project off the list, at once: Undo brings it back. */

@@ -4,6 +4,18 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.19.0] - 2026-12-22
+
+The fourth step of the redesign: saving in one touch.
+
+### Added
+- **Save's menu:** press Save, slide up to a choice, let go. The original is nearest the thumb, then your presets, smaller and smaller; each says about how big the file will be, and ticks under the finger. A tap opens it too, to tap in.
+- **The card:** a row for each file being made, with its own progress: next, percent, saved with its size, or failed. If only the smaller file fails it says that your export is saved, and **Try Again** makes just the smaller one. Share is there when all is done, and the card goes by itself after 6 seconds.
+- **Settings › Save menu:** every preset in plain sight, with a round check and how much of the size is left. A fifth is refused.
+
+### Fixed
+- A cancel in the very first moment of a job was lost.
+
 ## [0.18.0] - 2026-12-22
 
 The third step of the redesign: one screen. No tabs, no modes: the video, what was filmed, what will be saved, and a shutter.

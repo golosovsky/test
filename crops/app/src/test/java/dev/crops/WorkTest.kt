@@ -2,8 +2,8 @@ package dev.crops
 
 import android.net.Uri
 import android.os.Looper
+import android.view.View
 import android.provider.MediaStore
-import androidx.preference.MultiSelectListPreference
 import androidx.preference.PreferenceManager
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
@@ -156,12 +156,9 @@ class WorkTest {
             waitUntil { a.probe != null }
             cut(10, 19)
             val id = a.sessionId!!
-            tap(R.id.save)
-            val menu = a.saveMenu!!.menu
-            assertEquals(listOf("Original") + Compress.on(a).map { "Original, then ${it.name}" }, (0 until menu.size()).map { menu.getItem(it).title.toString() }); assertEquals(5, menu.size())
-            menu.performIdentifierAction(menu.getItem(0).itemId, 0) // ids are all 0: the first one, the original
+            save("Original") { assertEquals("from the thumb up, smaller and smaller", listOf("Original", "Fast", "Plays anywhere", "Small", "Smallest"), a.ways.ways.map { it.name }) }
             waitUntil { WorkService.title == null }
-            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", text(R.id.save_title)); assertTrue(shown(R.id.note_share))
+            assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", text(R.id.save_title)); assertTrue(shown(R.id.job_share))
             a.save(Compress.preset("h264q")); waitUntil { WorkService.title == null }
             a.showMade(); assertEquals("both files are there", 3, a.rows.rows.count { it.video != null }); a.closeSheet()
 
@@ -181,16 +178,58 @@ class WorkTest {
         } } }
     }
 
+    /** The menu by finger, and the card when the second file fails. */
+    @Test fun theMenuAndTheCard() {
+        ActivityScenario.launch<MainActivity>(android.content.Intent(android.content.Intent.ACTION_VIEW, source.uri, context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone.on(a) {
+            waitUntil { a.probe != null }; settle()
+            val b = v<View>(R.id.save); val x = b.width / 2f; val y = b.height / 2f
+            // Nothing cut: the presets alone, biggest first, for the whole video. A tap leaves the menu open.
+            tap(b); pass(100); assertTrue(a.ways.isShown); assertEquals("faded in", 1f, a.ways.alpha); assertEquals(listOf("Fast", "Plays anywhere", "Small", "Smallest"), a.ways.ways.map { it.name }); shot("21_compress_menu")
+            assertEquals(File(source.path!!).length() * 0.35, a.ways.ways[1].bytes!!.toDouble(), 2.0)
+            tap(a.ways, 5f, 5f); assertFalse("a tap beside it closes it", a.ways.isShown); assertNull(Work.running)
+            tap(b); a.onBackPressedDispatcher.onBackPressed(); assertFalse("so does Back", a.ways.isShown)
+
+            // Up and back down again: nothing chosen, still open to tap in.
+            cut(10, 19); val ticks = a.haptics.felt["DETENT"] ?: 0
+            finger(b, x, y, x, y - 100 * d, up = false); assertEquals(1, a.ways.hot); assertEquals("two choices felt", ticks + 2, a.haptics.felt["DETENT"]); shot("20_save_menu")
+            finger(b, x, y, x, y - 1); assertTrue(a.ways.isShown); assertEquals(-1, a.ways.hot); assertNull(Work.running)
+            tap(b); a.ways.close()
+
+            // The second file fails: the first one is saved, and Try Again makes only the other.
+            engine.spoil = COMPRESS; engine.broken = true
+            save("Plays anywhere"); pass(50); assertTrue(a.card.said(), a.card.said().startsWith("1  Export: ")); shot("22_two_stages")
+            waitUntil { WorkService.title == null }; idle()
+            val export = store.load(a.sessionId!!)!!.jobs.last().stages[0]
+            val size = android.text.format.Formatter.formatShortFileSize(a, export.bytes!!)
+            assertEquals("1  Export: Saved · $size; 2  Plays anywhere: Failed; ${a.getString(R.string.compress_failed_export_saved)}", a.card.said().substringBefore("; Close")); shot("23_failed")
+            pass(JobCard.GONE_MS * 2); assertTrue("a failure stays until it is read", a.card.isShown)
+            engine.mend(); tap(R.id.job_retry); waitUntil { WorkService.title == null }; idle()
+            assertEquals(listOf(COMPRESS), engine.stages()); assertTrue(a.card.said(), a.card.said().contains("2  Plays anywhere: Saved · ")); assertTrue(shown(R.id.job_share)); shot("24_both_saved")
+            assertEquals(export, store.load(a.sessionId!!)!!.jobs.last().stages[0])
+            tap(R.id.job_close); assertFalse(a.card.isShown)
+
+            // Cancelled in the second stage: the export is kept, and it says so.
+            engine.spoil = COMPRESS; engine.how = { Work.cancel() }
+            save("Plays anywhere"); waitUntil { WorkService.title == null }; idle()
+            assertEquals("Cancelled · export kept", text(R.id.note_text)); assertFalse(a.card.isShown)
+
+            // No preset on: a way to Settings.
+            PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet(Compress.KEY, emptySet()).commit()
+            save("Original") { assertEquals(listOf("Original", "Pick presets"), a.ways.ways.map { it.name }) }; waitUntil { WorkService.title == null }
+        } } }
+    }
+
     @Test fun settingsKeepAtMostFourPresetsOn() {
         ActivityScenario.launch(SettingsActivity::class.java).use { app -> app.onActivity { a ->
             idle()
-            val p = (a.supportFragmentManager.fragments.first() as StorageFragment).findPreference<MultiSelectListPreference>(Compress.KEY)!!
-            assertEquals(Compress.DEFAULT, p.values); assertEquals(Compress.PRESETS.size, p.entries.size)
-            assertFalse("a fifth is refused", p.callChangeListener(Compress.DEFAULT + "yt1080"))
-            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("4"))
-            assertTrue(p.callChangeListener(setOf("yt1080")))
+            val f = a.supportFragmentManager.fragments.first() as StorageFragment
+            fun box(id: String) = f.findPreference<androidx.preference.CheckBoxPreference>("preset/$id")!!
+            assertEquals(Compress.DEFAULT, Compress.PRESETS.map { it.id }.filter { box(it).isChecked }.toSet())
+            box("yt1080").performClick(); assertFalse("a fifth is refused", box("yt1080").isChecked); assertEquals(Compress.DEFAULT, Compress.on(context).map { it.id }.toSet())
+            box("hevc").performClick(); assertFalse(box("hevc").isChecked)
+            box("yt1080").performClick(); assertTrue(box("yt1080").isChecked)
+            assertEquals(Compress.DEFAULT - "hevc" + "yt1080", Compress.on(context).map { it.id }.toSet())
+            assertEquals("Upload quality · 58% of the size", box("yt1080").summary)
         } }
-        PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet(Compress.KEY, setOf("yt1080")).commit()
-        assertEquals(listOf("yt1080"), Compress.on(context).map { it.id })
     }
 }

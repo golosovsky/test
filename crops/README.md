@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.18.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.19.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -13,10 +13,11 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 | Job | Touches |
 |---|---|
 | Photo of a frame | 1: tap the shutter |
-| Compress the whole video | 1 press on Compress, then a preset |
-| Cut one clip and save it | hold the shutter; Save |
-| Cut two clips and save them joined | hold, hold; Save |
-| Swap them first | hold one in the result and drag it |
+| Compress the whole video | 1: press Compress, slide up to a preset, let go |
+| Cut one clip and save it | 2: hold the shutter; press Save, slide up, let go |
+| Cut two clips and save them joined | 3: hold, hold; Save |
+| Swap them first | 1 more: hold one in the result and drag it |
+| A smaller file as well | none more: slide further up to a preset |
 
 1. **Open:** "Open with" or "Share" from Gallery or My Files, or tap the **file name**: it lists the projects, with *Open Video…* and *Settings* below. Hold the name for the video's full path and FFmpeg's details.
 2. **Scrub (like Samsung Gallery):** drag the strip under the fixed white line. The video follows frame by frame, using ExoPlayer's scrubbing mode. Tap the preview, or ▶, to play.
@@ -29,10 +30,11 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 9. **One clip:** tap it, on the strip or in the result. White grips on the strip trim it, the **bin** at the left removes it, and Save saves only that clip. Tap it again to let go.
 10. **Layers** (the stack button): a row for each clip. Hold a clip to move it along, or to another row; the highest row's picture is what you see, and all sound is mixed. The **eye** hides a clip's picture, the **speaker** mutes it. More in [STUDIO.md](STUDIO.md).
 11. **Undo**, at the top right, takes back the last edit, one after another.
-12. **Save:** the original, or the original and then a smaller file made from it with one of your presets (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut it is **Compress**, for the whole video. A line around the left button closes as the work goes on; editing can go on too. Tap Save again to cancel: what is saved stays. If the smaller file fails, the export is there, and **Try again** in the project makes only the small one.
+12. **Save:** press it, slide up to a choice and let go; or tap it, then a choice. Nearest the thumb is the **original**; above it your presets, smaller and smaller, each with about how big the file gets. A preset saves the original first, then a smaller file made from it (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut the button is **Compress**: the presets alone, for the whole video.
+    A card shows each file: next, how far in percent, saved with its size, or failed. Tap it away if it covers something: editing can go on. When all is saved it offers Share and goes by itself. If only the smaller file fails, it says so, and **Try Again** makes just that one. Tap Save while it works to cancel: what is saved stays.
 13. **Everything made** is behind the button at the left, which shows the latest: photos, and videos to open and cut or compress again.
 14. **Projects** ([SESSIONS.md](SESSIONS.md)): every video you open is a project and saves itself from that moment. Tap one to go on with it, hold it to remove it (Undo brings it back). Work that failed, or was cut short because the app was closed, has a **Try again** row that runs it as it was asked for then.
-15. **Settings:** the audio lane, which presets Save offers (at most four), storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
+15. **Settings:** which presets Save offers (at most four), the audio lane, storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
 
 Files are named `<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4` in `Download/crops`; a result with clips placed by hand goes to `Download/crops/studio`, compressed ones to `Download/crops/compressed`. Nothing is ever overwritten.
 
@@ -62,7 +64,7 @@ One FFmpeg run per video, the whole file, with the phone's own decoder (MediaCod
 - keeps the phone's own frame timing (`-fps_mode passthrough`), never upscales and fits 4K into 1080p,
 - **copies the AAC soundtrack untouched** (`-c:a copy`: no second generation of loss, no time; other audio becomes AAC 192k),
 - keeps the file's tags (`-map_metadata 0`: date, location) and writes the index first (`+faststart`),
-- keeps HDR (PQ/HLG) video 10-bit; 8-bit presets are disabled for it and say why.
+- keeps HDR (PQ/HLG) video 10-bit; 8-bit presets are greyed for it and say why.
 
 Presets, most useful first. Size is the share of the original's bytes; SSIM is luma SSIM against the original, frame for frame (1 = identical; above ~0.98 is generally invisible on a phone); speed is desktop FFmpeg on 4 Xeon cores, 1080p:
 

@@ -28,14 +28,16 @@ class CompressUiTest {
         assertEquals("Compress", text(R.id.save_title))
         save("Small"); waitUntil { (Work.running?.stats?.frame ?: 0) > 0 } // FFmpeg's statistics, not an estimate
         pass(600); Thread.sleep(550); assertEquals("Tap to cancel", text(R.id.save_sub)); shot("08b_compressing")
-        tap(R.id.save); waitUntil { Work.running == null }
+        assertTrue(a.card.said(), Regex("Small: \\d+%").matches(a.card.said()))
+        tap(R.id.save); waitUntil { Work.running == null }; assertEquals("nothing", a.card.said()); assertEquals("Cancelled", text(R.id.note_text))
         assertEquals("cancelled: nothing saved", 0, FakeMediaStore.files.values.count { it.parent!!.endsWith("Download/crops/compressed") })
         waitUntil { WorkService.title == null }; save("Plays anywhere")
         val small = saved(SavedSession.COMPRESS)
         assertTrue(small.path, Regex(".*/Download/crops/compressed/${File(DesktopEngine.video).nameWithoutExtension}_compressed_\\d{8}-\\d{6}_h264q\\.mp4").matches(small.path))
         assertEquals(ExportTest.probe.pts.indices.toList(), ExportTest.identify(small.path).first)
         assertTrue("smaller: ${small.length()} bytes", small.length() < File(DesktopEngine.video).length() * 0.7)
-        text(R.id.note_text).let { assertTrue(it, Regex("Saved ${Regex.escape(small.name)}: .+ → .+ \\(\\d+%\\) in .+").matches(it) && !it.contains("?")) }
+        assertEquals("Plays anywhere: Saved · ${android.text.format.Formatter.formatShortFileSize(a, small.length())}", a.card.said())
+        pass(JobCard.GONE_MS + 100); assertTrue("goes by itself", !shown(R.id.job))
         assertEquals("same creation time as the original", ExportTest.probe.creationUs, Export.parseProbe(ExportTest.engine.ffprobe(Export.probeStreamsArgs(small.path)), "0\n")?.creationUs)
         assertEquals(ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[small])
         val clog = ShadowLog.getLogsForTag(TAG).joinToString("\n") { it.msg }
@@ -72,7 +74,7 @@ class CompressUiTest {
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.18.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
+            assertEquals("Crops 0.19.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
             // The log: on the clipboard, and as a file.
             pref("log_copy")!!.performClick(); waitUntil { summary("log_copy").startsWith("Copied") }
             assertTrue(s.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.contains("probe: 142 frames"))

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A round check at the end of a setting's row; the row takes the touch. -->
+<CheckBox xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@android:id/checkbox"
+    android:layout_width="28dp"
+    android:layout_height="28dp"
+    android:background="@null"
+    android:button="@null"
+    android:clickable="false"
+    android:focusable="false"
+    android:importantForAccessibility="no"
+    app:buttonCompat="@drawable/check"
+    app:buttonTint="@null"
+    app:useMaterialThemeColors="false" />

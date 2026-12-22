@@ -13,7 +13,7 @@ import androidx.preference.PreferenceFragmentCompat
 import com.google.android.material.appbar.MaterialToolbar
 import kotlin.concurrent.thread
 
-/** Settings: Timeline (the audio lane's look), the log, Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
+/** Settings: what Save offers, Timeline (the audio lane's look), the log, Storage (where Crops' bytes are) and About, in Android's own settings list (AndroidX Preference). */
 class SettingsActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -28,6 +28,30 @@ const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/jolly-tesl
 class StorageFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
+        // What Save offers beside the original: a switch for each preset, at most four on.
+        val menu = PreferenceCategory(requireContext()).apply { key = "save"; setTitle(R.string.presets); isIconSpaceReserved = false }
+        preferenceScreen.addPreference(menu)
+        val store = preferenceManager.sharedPreferences!!
+        fun count() { menu.summary = getString(R.string.presets_details, Compress.on(requireContext()).size, Compress.MOST) }
+        Compress.PRESETS.forEach { x ->
+            menu.addPreference(androidx.preference.CheckBoxPreference(requireContext()).apply {
+                key = "preset/${x.id}"; title = x.name; isIconSpaceReserved = false; isPersistent = false
+                widgetLayoutResource = R.layout.check
+                isChecked = x in Compress.on(requireContext())
+                summary = getString(R.string.preset_details, x.about, x.percent)
+                setOnPreferenceChangeListener { _, on ->
+                    val now = Compress.on(requireContext()).map { it.id }.toSet()
+                    if (on == true && now.size >= Compress.MOST) {
+                        Haptics(requireView()).play(Feel.STOP)
+                        com.google.android.material.snackbar.Snackbar.make(requireView(), getString(R.string.presets_most, Compress.MOST), 2500).show()
+                        return@setOnPreferenceChangeListener false
+                    }
+                    store.edit().putStringSet(Compress.KEY, if (on == true) now + x.id else now - x.id).apply()
+                    count(); true
+                }
+            })
+        }
+        count()
         // The app's first setting: how the audio lane under the thumbnails is drawn (stored in default SharedPreferences).
         val timeline = PreferenceCategory(requireContext()).apply { key = "timeline"; setTitle(R.string.timeline); isIconSpaceReserved = false }
         preferenceScreen.addPreference(timeline)
@@ -35,13 +59,6 @@ class StorageFragment : PreferenceFragmentCompat() {
             key = LANE_KEY; setTitle(R.string.audio_lane); isIconSpaceReserved = false
             setEntries(R.array.audio_lane_names); setEntryValues(R.array.audio_lane_values); setDefaultValue(LANE_DEFAULT)
             summaryProvider = androidx.preference.ListPreference.SimpleSummaryProvider.getInstance()
-        })
-        // The presets that holding Export offers beside the original.
-        timeline.addPreference(androidx.preference.MultiSelectListPreference(requireContext()).apply {
-            key = Compress.KEY; setTitle(R.string.presets); isIconSpaceReserved = false
-            entries = Compress.PRESETS.map { it.name }.toTypedArray(); entryValues = Compress.PRESETS.map { it.id }.toTypedArray(); setDefaultValue(Compress.DEFAULT)
-            setSummaryProvider { p -> Compress.PRESETS.filter { it.id in (p as androidx.preference.MultiSelectListPreference).values }.joinToString { it.name }.ifEmpty { getString(R.string.presets_none) } }
-            setOnPreferenceChangeListener { _, ids -> ((ids as Set<*>).size <= Compress.MOST).also { if (!it) android.widget.Toast.makeText(requireContext(), getString(R.string.presets_most, Compress.MOST), android.widget.Toast.LENGTH_LONG).show() } }
         })
         val context = requireContext().applicationContext
         // What a bug report needs: this run's log, on the clipboard or as a file.
@@ -72,7 +89,7 @@ class StorageFragment : PreferenceFragmentCompat() {
 
     private fun show(r: Storage.Report) {
         val screen = preferenceScreen
-        (screen.preferenceCount - 1 downTo 0).map(screen::getPreference).filter { it.key != "timeline" && it.key != "log" }.forEach { screen.removePreference(it) }
+        (screen.preferenceCount - 1 downTo 0).map(screen::getPreference).filter { it.key !in setOf("save", "timeline", "log") }.forEach { screen.removePreference(it) }
         fun size(b: Long) = Formatter.formatShortFileSize(requireContext(), b)
         fun category(key: String, title: Int, items: List<Storage.Item>) {
             if (items.isEmpty()) return

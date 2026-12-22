@@ -51,7 +51,8 @@ object Work {
      */
     fun start(context: Context, project: String?, job: SavedSession.Job, source: Source?): Boolean {
         if (WorkService.title != null) return false
-        run = Run(context.applicationContext, project, job, source).also { it.start() }
+        run = Run(context.applicationContext, project, job, source)
+        run!!.start() // only now: a cancel in its first moment must find it
         return true
     }
 

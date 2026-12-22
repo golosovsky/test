@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One choice in Save's menu: its name, what it is good for, and about how big the file gets. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginVertical="2dp"
+    android:background="@drawable/way"
+    android:gravity="center_vertical"
+    android:minHeight="56dp"
+    android:paddingHorizontal="14dp">
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:duplicateParentState="true"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/way_name"
+            style="@style/Crops.Title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:duplicateParentState="true"
+            android:textColor="@color/way_ink"
+            android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/way_about"
+            style="@style/Crops.Small"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:duplicateParentState="true"
+            android:textColor="@color/way_ink_muted" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/way_size"
+        style="@style/Crops.Mono"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="8dp"
+        android:duplicateParentState="true"
+        android:textColor="@color/way_ink"
+        android:textFontWeight="400"
+        android:textSize="13sp" />
+</LinearLayout>

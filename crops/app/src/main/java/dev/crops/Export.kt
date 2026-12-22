@@ -128,17 +128,23 @@ object Export {
     const val FIT_1080 = "scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
         ":force_original_aspect_ratio=decrease:force_divisible_by=2"
 
+    private fun videoRate(probe: Probe): Int {
+        val high = probe.fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
+        return when {
+            shortSide >= 1080 -> if (high) 12_000_000 else 8_000_000
+            shortSide >= 720 -> if (high) 7_500_000 else 5_000_000
+            else -> if (high) 4_000_000 else 2_500_000
+        }
+    }
+    /** About how big an export of [us] gets. */
+    fun bytes(probe: Probe, us: Long): Long = (videoRate(probe) + if (probe.hasAudio) 384_000L else 0) / 8 * us / 1_000_000
+
     /**
      * YouTube's recommended upload settings for SDR 1080p: H.264 High at 8 Mbit/s (12 above 30 fps), never upscaled; on the phone's
      * encoder, or libx264. No B-frames, so that [Studio.exportJob]'s batches join on the exact tick.
      */
     fun videoEncoder(probe: Probe, hardware: Boolean): List<String> {
-        val fps = probe.fps; val high = fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
-        val bitrate = when {
-            shortSide >= 1080 -> if (high) 12_000_000 else 8_000_000
-            shortSide >= 720 -> if (high) 7_500_000 else 5_000_000
-            else -> if (high) 4_000_000 else 2_500_000
-        }
+        val fps = probe.fps; val bitrate = videoRate(probe)
         val gop = Math.round(fps).toInt().coerceAtLeast(1)
         return if (hardware) listOf(
             "-c:v", "h264_mediacodec", "-ndk_codec", "1", "-profile:v", "high",
