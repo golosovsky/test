@@ -18,8 +18,7 @@ with `crops/signing/crops-debug.keystore`, so any machine's build installs over 
 
 ## Ground rules from the owner
 
-- **Anything the owner sees or touches: read [DESIGN.md](DESIGN.md) first,** and go through its checklist before handing over. When the owner decides
-  something new about the interface, write it there in the same commit.
+- Interface changes: [DESIGN.md](DESIGN.md) first.
 - Performance first: measure every change the project's way (tests' timings, `tools/profile.py` with hyperfine and
   perf, the app's own log lines) and never ship something slower. It should feel native.
 - Prefer FFmpeg, the Android SDK/Jetpack or battle-tested libraries to new code; new code is the last resort.
