@@ -213,7 +213,7 @@ class ExportTest {
         println("loudness: ${loud.ms.size} points, loudest ${loud.loudest} LUFS at $loudAt ms; loudest peak at $peakAt ms")
         assertEquals(47.0, loud.ms.size.toDouble(), 2.0)
         assertEquals("every 100 ms", 100.0, loud.ms[3] - loud.ms[2], 0.5)
-        assertEquals("silent while the meter's window fills", Loudness.FLOOR, loud.lufs[0])
+        assertEquals("silent while the meter's window fills", Loudness.SILENCE, loud.lufs[0])
         assertTrue(loud.loudest > Loudness.FLOOR + 3)
         assertTrue("loudest moment lines up with the loudest peak", kotlin.math.abs(loudAt - peakAt) <= 400)
     }

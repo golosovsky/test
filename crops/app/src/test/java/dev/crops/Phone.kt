@@ -113,9 +113,9 @@ class Phone(val a: MainActivity) {
         during()
         send(MotionEvent.ACTION_UP, to); pass(32)
     }
-    fun saved(what: String = SavedSession.EXPORT): File {
+    fun saved(): File {
         waitUntil(120_000) { Work.running == null && WorkService.title == null }
-        return FakeMediaStore.files.getValue((if (what == SavedSession.EXPORT) a.lastExport else a.lastCompressed) ?: error("$what failed: ${a.card.said()}"))
+        return FakeMediaStore.files.getValue(a.lastSaved ?: error("failed: ${a.card.said()}"))
     }
 
     /** What the card says, line by line. */

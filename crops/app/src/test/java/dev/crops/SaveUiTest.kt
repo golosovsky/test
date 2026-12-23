@@ -28,14 +28,14 @@ class SaveUiTest {
         fun job(name: String, most: Int, what: () -> Unit) { touches = 0; what(); println("$name: $touches touches"); assertTrue("$name took $touches", touches <= most) }
         at(10)
         job("a photo", 1) { tap(a.shutter); waitUntil { !a.snapshotting }; assertTrue(a.lastSnapshot != null) }
-        job("compress the whole video", 1) { save("Plays anywhere"); saved(SavedSession.COMPRESS) }
+        job("compress the whole video", 1) { save("Everyday"); saved() }
         job("cut one, save it", 2) { held(); save("Original"); saved() }
         at(100); job("one more, joined", 2) { held(); save("Original"); saved() }
         val before = a.studio.blocks.map { it.id }
-        job("swap them, save both files", 2) {
+        job("swap them, save them small", 2) {
             val (x, y) = spot(1); val r = a.result
             finger(r, x, y, x + ((a.studio.length + 200_000) * r.scale).toFloat(), y, hold = 300)
-            assertEquals(before.reversed(), a.studio.blocks.map { it.id }); save("Plays anywhere"); saved(SavedSession.COMPRESS)
+            assertEquals(before.reversed(), a.studio.blocks.map { it.id }); save("Everyday"); saved()
         }
     }
 

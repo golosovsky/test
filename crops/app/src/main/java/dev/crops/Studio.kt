@@ -332,17 +332,18 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
      * storage ([Library.save] copies the result out). The picture comes in batches of [batch] shots,
      * then one last run that joins the batches without re-encoding, mixes the sound and restores the camera's rotation flag.
      * Batches because every shot is an input with its own decoder: 20 in one run took 1.4 GB, and a phone has few hardware decoders.
-     * No B-frames: each batch then decodes and shows its frames in the same order, so batches join on the exact tick.
+     * With a [preset] everything still goes through one encode: cutting, joining and compressing in separate steps cost quality, size and
+     * time at each (README). Its B-frames, which save it up to half its size, join on the exact tick too: every batch is whole in itself.
      */
-    fun exportJob(input: () -> String, probe: Export.Probe, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList(), batch: Int = BATCH): Export.Job {
+    fun exportJob(input: () -> String, probe: Export.Probe, hardware: Boolean, scratchDir: String, meta: List<String> = emptyList(), batch: Int = BATCH, preset: Compress.Preset? = null): Export.Job {
         val quiet = listOf("-y", "-hide_banner", "-benchmark", "-v", "info")
         val sound = soundCount(probe.hasAudio) > 0
         fun mix(first: Int) = if (sound) soundInputs(probe.hasAudio, input) + listOf("-filter_complex", soundGraph(probe.hasAudio, first)) else emptyList()
-        val mixed = if (sound) listOf("-map", "[a]") + Export.AUDIO_ENCODER else emptyList()
+        val mixed = if (sound) listOf("-map", "[a]") + (if (preset == null) Export.AUDIO_ENCODER else Export.audioEncoder(192)) else emptyList()
         // Nothing cut: the camera's own picture, bit for bit, with its rotation flag.
-        if (blocks.isEmpty()) return Export.Job(listOf(quiet + listOf("-i", input()) + mix(1) + listOf("-map", "0:v:0", "-c:v", "copy") + mixed + meta +
+        if (blocks.isEmpty() && preset == null) return Export.Job(listOf(quiet + listOf("-i", input()) + mix(1) + listOf("-map", "0:v:0", "-c:v", "copy") + mixed + meta +
             listOf("-movflags", "+faststart", "$scratchDir/final.mp4")), "$scratchDir/final.mp4")
-        val format = if (hardware) "nv12" else "yuv420p"
+        val format = if (preset?.deep == true) (if (hardware) "p010le" else "yuv420p10le") else if (hardware) "nv12" else "yuv420p"
         val batches = shots().chunked(batch)
         val pictures = batches.mapIndexed { n, shots ->
             val start = tick(shots.first().from)
@@ -360,7 +361,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
                 }
             } + shots.indices.joinToString("") { "[s$it]" } + "interleave=n=${shots.size},${Export.FIT_1080}[v]"
             quiet + inputs + listOf("-filter_complex", graph, "-map", "[v]", "-fps_mode", "passthrough", "-enc_time_base:v", "1:$TICKS") +
-                Export.videoEncoder(probe, hardware) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
+                (preset?.video?.invoke(probe) ?: Export.videoEncoder(probe, hardware)) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
         }
         // Each batch lasts exactly until the next one starts, whatever its own file says.
         val list = "ffconcat version 1.0\n" + batches.withIndex().joinToString("") { (n, s) ->
@@ -368,7 +369,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
         }
         val join = quiet + (if (probe.rotation != 0) listOf("-display_rotation:v:0", "${probe.rotation}") else emptyList()) +
             listOf("-f", "concat", "-i", "$scratchDir/parts.txt") + mix(1) +
-            listOf("-map", "0:v:0", "-c:v", "copy", "-video_track_timescale", "$TICKS") + mixed +
+            listOf("-map", "0:v:0", "-c:v", "copy", "-video_track_timescale", "$TICKS") + (if (preset?.hevc == true) listOf("-tag:v", "hvc1") else emptyList()) + mixed +
             meta + listOf("-movflags", "+faststart", "$scratchDir/final.mp4")
         return Export.Job(pictures + listOf(join), "$scratchDir/final.mp4", batches.map { it.first().from / 1000 } + (length / 1000), mapOf("$scratchDir/parts.txt" to list))
     }

@@ -60,12 +60,6 @@ class WorkService : Service() {
             runCatching { context.startService(Intent(context, WorkService::class.java)) }.onFailure { Log.w(TAG, "background: not protected", it) }
         }
 
-        /** The next stage of the same work: the service stays, its notification starts over. */
-        fun stage(context: Context, what: String) {
-            title = what; percent = 0
-            context.getSystemService(NotificationManager::class.java).notify(RUNNING, running(context))
-        }
-
         /** At most twice a second: Android drops faster updates. */
         fun progress(context: Context, percent: Int) {
             val t = SystemClock.uptimeMillis()

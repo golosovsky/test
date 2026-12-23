@@ -121,11 +121,9 @@ class MainActivity : AppCompatActivity() {
 
     /** What [Work] is doing, whichever window began it. */
     internal val exporting get() = Work.running?.stage?.what == SavedSession.EXPORT
-    internal val compressing get() = Work.running?.takeIf { it.stage.what == SavedSession.COMPRESS }?.let { Compress.preset(it.job.preset!!) }
+    internal val compressing get() = Work.running?.job?.preset?.let(Compress::preset)
     private var thumbErrors = 0
-    internal val lastExport get() = lastMade(SavedSession.EXPORT)
-    internal val lastCompressed get() = lastMade(SavedSession.COMPRESS)
-    private fun lastMade(what: String) = Work.state?.job?.stages?.firstOrNull { it.what == what && it.state == SavedSession.State.SAVED }?.file?.let(Uri::parse)
+    internal val lastSaved get() = Work.state?.job?.stages?.lastOrNull { it.state == SavedSession.State.SAVED }?.file?.let(Uri::parse)
 
     private var userScrubbing = false
     /** A grip is being dragged: the preview shows the frame at it, the strip stays. */
@@ -1041,8 +1039,8 @@ class MainActivity : AppCompatActivity() {
     // ---- save ---------------------------------------------------------------------------------
 
     /**
-     * Save the picked clip without the song, else the whole result; with nothing cut and no song, a smaller copy of the video. With [preset], an export is
-     * followed by a smaller file made from it. Editing can go on meanwhile.
+     * Save the picked clip without the song, else the whole result; with nothing cut and no song, a smaller copy of the video. With [preset] it
+     * is made small in the same run. Editing can go on meanwhile.
      */
     internal fun save(preset: Compress.Preset? = null) {
         val one = studio.blocks.firstOrNull { it.id == picked }
@@ -1055,10 +1053,10 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    /** A new piece of work, with a copy of what it is about: an export of [clips] or [rows], then [preset]; with neither, the whole video with [preset]. */
+    /** A new piece of work, with a copy of what it is about: an export of [clips] or [rows], small if there is a [preset]; with neither, the whole video with [preset]. */
     private fun newJob(preset: Compress.Preset?, clips: List<Clip> = emptyList(), rows: List<Studio.Block> = emptyList(), music: Studio.Music? = null) =
         SavedSession.Job(newId(), System.currentTimeMillis(), preset?.id, clips, rows,
-            listOfNotNull(SavedSession.EXPORT.takeIf { clips.isNotEmpty() || rows.isNotEmpty() }, SavedSession.COMPRESS.takeIf { preset != null }).map { SavedSession.Stage(it) }, music)
+            listOf(SavedSession.Stage(if (clips.isNotEmpty() || rows.isNotEmpty()) SavedSession.EXPORT else SavedSession.COMPRESS)), music)
 
     /** Do [job] on the open video: a new one, or one of its project's that didn't end well. */
     private fun doJob(job: SavedSession.Job) {
@@ -1068,7 +1066,7 @@ class MainActivity : AppCompatActivity() {
         startWork(sessionId, job, Work.Source(src, videoPath, baseName, p))
     }
 
-    private fun startWork(project: String?, job: SavedSession.Job, source: Work.Source?) {
+    private fun startWork(project: String?, job: SavedSession.Job, source: Work.Source) {
         pause() // the phone's decoders are for the work
         if (!Work.start(this, project, job, source)) { say(getString(R.string.busy)); return }
         startedAt = now()
@@ -1086,7 +1084,8 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * What Save offers: the original, and the presets switched on in Settings, biggest file first; with nothing cut only those, for the
-     * whole video. After a cut a preset is a second file, made from the export. One that can't take this video, or adds nothing, says why.
+     * whole video. One that can't take this video, or adds nothing, says why;
+     * one that ran before says how long it will take.
      */
     private fun waysToSave(): List<SaveMenu.Way>? {
         val p = probe ?: return null
@@ -1095,11 +1094,15 @@ class MainActivity : AppCompatActivity() {
         val us = when { one != null -> studio.end(one) - studio.start(one); changed -> studio.length; else -> Taken.durationUs(p.pts) }
         // Whole, with other sound, it keeps the camera's own picture.
         val export = if (cut) Export.bytes(p, us) else videoBytes
-        val on = Compress.on(this).map { x -> x to export.takeIf { it > 0 }?.let { x.size(p, it, us, cut) } }.sortedByDescending { it.second }
+        val on = Compress.on(this).map { x -> x to x.size(p, us) }.sortedByDescending { it.second }
         return listOfNotNull(SaveMenu.Way(getString(R.string.original), getString(R.string.original_about), export) { save() }.takeIf { changed }) +
-            on.map { (x, bytes) -> SaveMenu.Way(x.name, x.about, bytes, x.refused(p, export = cut)) { save(x) } }
+            on.map { (x, bytes) -> SaveMenu.Way(x.name, Compress.pace(this, x)?.let { "${x.about} · ${howLong(it * us / 1e6)}" } ?: x.about, bytes, x.refused(p, whole = !changed)) { save(x) } }
                 .ifEmpty { listOf(SaveMenu.Way(getString(R.string.pick_presets), getString(R.string.pick_presets_about), null) { openSettings() }) }
     }
+
+    /** "20 sec", "4 min", as Android writes it: a promise to the nearest five seconds, or minute. */
+    private fun howLong(s: Double): String = android.icu.text.MeasureFormat.getInstance(Locale.getDefault(), android.icu.text.MeasureFormat.FormatWidth.SHORT).format(
+        if (s < 57) android.icu.util.Measure((Math.ceil(s / 5) * 5).toInt().coerceAtLeast(5), android.icu.util.MeasureUnit.SECOND) else android.icu.util.Measure(Math.round(s / 60).toInt(), android.icu.util.MeasureUnit.MINUTE))
 
     private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 
@@ -1123,7 +1126,7 @@ class MainActivity : AppCompatActivity() {
         card.show(s)
         if (!s.running) {
             if (stage.state == SavedSession.State.SAVED) haptics.play(Feel.SAVED) else if (stage.state == SavedSession.State.FAILED) haptics.play(Feel.FAILED)
-            if (stage.state == SavedSession.State.CANCELLED) say(getString(if (saved > 0) R.string.cancelled_export_kept else R.string.cancelled))
+            if (stage.state == SavedSession.State.CANCELLED) say(getString(R.string.cancelled))
             if (sheetOf == R.string.tab_sessions) listProjects()
         }
     }
@@ -1557,22 +1560,19 @@ class MainActivity : AppCompatActivity() {
         return listOfNotNull(clips, s.studio?.music?.let { getString(R.string.with_music) }, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
     }
 
-    /** "Small failed, export saved". */
+    /** "Light failed". */
     private fun howItEnded(j: SavedSession.Job, state: SavedSession.State): String {
-        val what = if (j.at.what == SavedSession.EXPORT) getString(R.string.export) else Compress.PRESETS.firstOrNull { it.id == j.preset }?.name ?: getString(R.string.compress)
-        val how = getString(if (state == SavedSession.State.FAILED) R.string.stage_failed else R.string.stage_cut_short, what)
-        return if (j.stages.any { it.state == SavedSession.State.SAVED }) getString(R.string.but_export_saved, how) else how
+        val what = j.preset?.let { Compress.preset(it).name } ?: getString(R.string.export)
+        return getString(if (state == SavedSession.State.FAILED) R.string.stage_failed else R.string.stage_cut_short, what)
     }
 
     /** Run [j] of project [id] again with its own copy of the clips, opening the project first if need be. */
     private fun tryAgain(id: String, j: SavedSession.Job) {
         if (Work.running != null) { say(getString(R.string.busy)); return }
-        // A saved export isn't made twice, unless it was deleted since: the rest needs nothing else, not even the video.
-        val export = j.stages.firstOrNull { it.what == SavedSession.EXPORT && it.state == SavedSession.State.SAVED }
-            ?.takeIf { e -> runCatching { contentResolver.openFileDescriptor(Uri.parse(e.file), "r")!!.close() }.isSuccess }
-        val fresh = j.copy(atMs = System.currentTimeMillis(), stages = j.stages.map { if (it === export) it else SavedSession.Stage(it.what) })
-        Log.i(TAG, "project: $id trying again ${j.id}${if (export != null) ", from its export" else ""}")
-        if (export != null) startWork(id, fresh, null) else if (id == sessionId) doJob(fresh)
+        // Before 0.23 a cut and its compression were two stages: now the first does both.
+        val fresh = j.copy(atMs = System.currentTimeMillis(), stages = listOf(SavedSession.Stage(j.stages.first().what)))
+        Log.i(TAG, "project: $id trying again ${j.id}")
+        if (id == sessionId) doJob(fresh)
         else sessions.load(id)?.let { again = id to fresh; restoreSession(it) }
     }
 

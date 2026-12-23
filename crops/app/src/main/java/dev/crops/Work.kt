@@ -12,8 +12,7 @@ import java.util.Locale
 import kotlin.concurrent.thread
 
 /**
- * Makes files, for the whole app: one [SavedSession.Job] at a time, its stages in order, each saved in Downloads before the next
- * one starts. It belongs to no window, so a window that closes or opens meanwhile changes nothing: it finds the work here.
+ * Makes files, for the whole app: one [SavedSession.Job] at a time, saved in Downloads. It belongs to no window, so a window that closes or opens meanwhile changes nothing: it finds the work here.
  * What happened is written down in the job's project ([Sessions]) as it happens.
  */
 object Work {
@@ -46,10 +45,9 @@ object Work {
     fun clean(context: Context) = listOf(SCRATCH, "export", "compress").forEach { File(context.cacheDir, it).deleteRecursively() }
 
     /**
-     * Do what isn't done yet of [job], for [project]. [source] may be missing only if its export is there and just the rest is
-     * wanted. False if something else is being made. Call it while the app is on screen: Android starts no such work from behind.
+     * Do [job], for [project]. False if something else is being made. Call it while the app is on screen: Android starts no such work from behind.
      */
-    fun start(context: Context, project: String?, job: SavedSession.Job, source: Source?): Boolean {
+    fun start(context: Context, project: String?, job: SavedSession.Job, source: Source): Boolean {
         if (WorkService.title != null) return false
         run = Run(context.applicationContext, project, job, source)
         run!!.start() // only now: a cancel in its first moment must find it
@@ -59,13 +57,12 @@ object Work {
     /** Stop the running stage, at once. What is saved stays. */
     fun cancel() { run?.takeIf { running != null }?.cancel() }
 
-    private fun exported(job: SavedSession.Job) = job.stages.firstOrNull { it.what == SavedSession.EXPORT && it.state == SavedSession.State.SAVED }
-    private fun folder(job: SavedSession.Job, s: SavedSession.Stage) = if (s.what == SavedSession.COMPRESS) Compress.FOLDER else if (job.rows.isNotEmpty()) STUDIO_FOLDER else "crops"
+    private fun folder(job: SavedSession.Job) = if (job.preset != null) Compress.FOLDER else if (job.rows.isNotEmpty()) STUDIO_FOLDER else "crops"
     private fun stamp() = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(java.util.Date())
     private const val SCRATCH = "work"
 
     /** One job from start to end, on its own thread. */
-    private class Run(val c: Context, val project: String?, var job: SavedSession.Job, val source: Source?) {
+    private class Run(val c: Context, val project: String?, var job: SavedSession.Job, val source: Source) {
         private val sessions = Sessions.of(c)
         private val scratch = File(c.cacheDir, "$SCRATCH/${job.id}-${System.nanoTime()}")
         private val engine = Engine.instance
@@ -81,7 +78,7 @@ object Work {
 
         /** The next stage is under way. */
         private fun begin(stage: SavedSession.Stage) {
-            job = job.with(stage.copy(state = SavedSession.State.RUNNING, name = name(stage), error = null))
+            job = job.with(stage.copy(state = SavedSession.State.RUNNING, name = name(), error = null))
             began = System.nanoTime(); lengthMs = 0
         }
 
@@ -97,21 +94,8 @@ object Work {
         }
 
         private fun work() {
-            while (true) {
-                val done = make()
-                synchronized(this) {
-                    if (over) return // cancelled meanwhile, and long since told
-                    end(done)
-                    val next = job.at.takeIf { done.state == SavedSession.State.SAVED && it.state != SavedSession.State.SAVED }
-                    if (next == null) return finish()
-                    if (cancelled) { end(next.copy(state = SavedSession.State.CANCELLED)); return finish() }
-                    begin(next)
-                    val now = job
-                    write { sessions.record(project!!, now) }
-                    WorkService.stage(c, title())
-                    publish(State(project, job, true))
-                }
-            }
+            val done = make()
+            synchronized(this) { if (!over) { end(done); finish() } } // else cancelled meanwhile, and long since told
         }
 
         /**
@@ -132,6 +116,7 @@ object Work {
             val ms = (System.nanoTime() - began) / 1_000_000
             Log.i(TAG, "work: ${done.what} ${done.state}${done.file?.let { " $it, ${done.bytes} bytes" } ?: ""} after $ms ms" +
                 if (lengthMs > 0) ", %.1fx real time".format(Locale.US, lengthMs / ms.coerceAtLeast(1).toDouble()) else "")
+            if (done.state == SavedSession.State.SAVED) job.preset?.let { Compress.learn(c, Compress.preset(it), ms, lengthMs) }
             if (told.isNotEmpty()) told.append('\n')
             told.append(tell(done, ms))
         }
@@ -149,26 +134,26 @@ object Work {
             }
         }
 
-        private fun name(stage: SavedSession.Stage) = when {
-            stage.what == SavedSession.EXPORT && job.rows.isNotEmpty() -> Export.studioName(source!!.name, stamp())
-            stage.what == SavedSession.EXPORT -> Export.fileName(source!!.name, stamp(), job.clips.map { it.id })
-            else -> Compress.fileName(exported(job)?.name?.substringBeforeLast('.') ?: source!!.name, stamp(), Compress.preset(job.preset!!))
+        private fun name() = when {
+            job.preset != null -> Compress.fileName(source.name, stamp(), Compress.preset(job.preset!!))
+            job.rows.isNotEmpty() -> Export.studioName(source.name, stamp())
+            else -> Export.fileName(source.name, stamp(), job.clips.map { it.id })
         }
 
         private fun title() = job.at.let { s ->
-            if (s.what == SavedSession.EXPORT) c.getString(R.string.exporting, s.name) else c.getString(R.string.compressing, Compress.preset(job.preset!!).name, s.name)
+            job.preset?.let { c.getString(R.string.compressing, Compress.preset(it).name, s.name) } ?: c.getString(R.string.exporting, s.name)
         }
 
         private fun tell(s: SavedSession.Stage, ms: Long): String {
             fun size(b: Long) = Formatter.formatShortFileSize(c, b)
             return when (s.state) {
                 SavedSession.State.SAVED -> {
-                    val from = if (s.what == SavedSession.COMPRESS) exported(job)?.bytes ?: Library.sizeOf(c, source!!.uri, 0).takeIf { it > 0 } else null
-                    if (from == null) c.getString(R.string.saved, "Download/${folder(job, s)}/${s.name}", size(s.bytes!!), ms / 1000.0)
+                    val from = if (s.what == SavedSession.COMPRESS) Library.sizeOf(c, source.uri, 0).takeIf { it > 0 } else null
+                    if (from == null) c.getString(R.string.saved, "Download/${folder(job)}/${s.name}", size(s.bytes!!), ms / 1000.0)
                     else c.getString(R.string.compressed, s.name, size(from), size(s.bytes!!), (s.bytes * 100 / from).toInt(), DateUtils.formatElapsedTime(ms / 1000))
                 }
                 SavedSession.State.CANCELLED -> c.getString(R.string.cancelled)
-                else -> c.getString(if (s.what == SavedSession.EXPORT) R.string.failed else if (exported(job) != null) R.string.compress_failed_export_saved else R.string.compress_failed)
+                else -> c.getString(if (job.preset == null) R.string.failed else R.string.compress_failed)
             }
         }
 
@@ -183,7 +168,7 @@ object Work {
                 val (file, taken) = if (stage.what == SavedSession.EXPORT) export() else compress()
                 synchronized(this) { encoding = false; if (cancelled) return@runCatching null }
                 if (file == null) return@runCatching null
-                val bytes = file.length(); val folder = folder(job, stage)
+                val bytes = file.length(); val folder = folder(job)
                 val uri = timed("work: copy $bytes bytes to Download/$folder") { Library.save(c, folder, stage.name!!, "video/mp4", taken) { java.nio.file.Files.copy(file.toPath(), it) } }
                 stage.copy(state = SavedSession.State.SAVED, file = uri.toString(), name = Library.name(c, uri) ?: stage.name, bytes = bytes)
             }.onFailure { Log.e(TAG, "work: failed", it) }
@@ -213,16 +198,17 @@ object Work {
 
         /** The clips joined, or Studio's timeline, as one new video, and when it was filmed. */
         private fun export(): Pair<File?, Long?> {
-            val src = source!!; val p = src.probe; val studio = job.rows.isNotEmpty()
+            val src = source; val p = src.probe; val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
             val timeline = if (studio) Studio(p.pts, job.rows, true, music = job.music) else Studio(p.pts, job.clips)
+            preset?.unavailable?.invoke(p)?.let { error(it) }
             val shots = timeline.shots(); lengthMs = (timeline.length / 1000).coerceAtLeast(1)
-            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots as ${job.at.name}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
+            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
             // With no black in it, every frame is one of the source's: photos of it can then go back to the original.
             val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
             val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
             val meta = Export.metadataArgs(taken, clips?.let { Origin.of(if (studio) Origin.STUDIO else Origin.EXPORT, src.uri.toString(), src.path, p, it) })
             return either(clips?.sumOf { it.count() }) { hw ->
-                val j = timeline.exportJob({ engine.input(c, src.uri) }, p, hw, scratch.path, meta)
+                val j = timeline.exportJob({ engine.input(c, src.uri) }, p, hw, scratch.path, meta, preset = preset)
                 j.texts.forEach { (path, text) -> File(path).writeText(text) }
                 File(j.result).takeIf {
                     j.commands.indices.all { i -> timed("export: run ${i + 1} of ${j.commands.size}") { ffmpeg(j.commands[i], { s -> (j.startsMs[i] + s.timeMs) * 100 / lengthMs }, 0) } }
@@ -231,15 +217,12 @@ object Work {
         }
 
         /**
-         * A smaller file of the export, or of the whole source if nothing was exported. What an export was cut from is carried over
-         * from it, so a photo of the small file still finds its way back.
+         * A smaller file of the whole source: like [export], but its sound is copied as it is.
          */
         private fun compress(): Pair<File?, Long?> {
-            val preset = Compress.preset(job.preset!!); val export = exported(job)
-            val from = export?.let { Uri.parse(it.file) } ?: source!!.uri
-            val p = if (export == null) source!!.probe else checkNotNull(Export.probe { engine.input(c, from) }) { "the export can't be read" }
+            val preset = Compress.preset(job.preset!!); val from = source.uri; val p = source.probe
             preset.unavailable(p)?.let { error(it) }
-            val origin = p.origin.takeIf { export != null } ?: Origin.of(Origin.COMPRESS, from.toString(), source?.path.takeIf { export == null }, p, listOf(0..p.pts.lastIndex))
+            val origin = Origin.of(Origin.COMPRESS, from.toString(), source.path, p, listOf(0..p.pts.lastIndex))
             val meta = Export.metadataArgs(p.creationUs, origin)
             lengthMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
             Log.i(TAG, "compress: ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> ${job.at.name}".format(Locale.US, p.fps))

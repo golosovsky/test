@@ -105,18 +105,19 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
  *     ±[WINDOW_MS]. A constant hum, wind or traffic sits on it, so it becomes the ground (drawn as nothing).
  *     Being local, it follows the video from a quiet room to a busy street.
  *  2. Gate: only what rises more than [GATE_LU] above that floor counts.
- *  3. Compress: the rise r becomes r / (r + [HALF_LU]), so the first few LU, where speech lies, take most of the height, and a bang
- *     still stands above a word. Nothing is measured against the loudest moment: one shout can't flatten the talk around it.
+ *  3. Compress: the rise r becomes r² / (r² + [HALF_LU]²): a hum's own restlessness stays on the ground, speech, 5 to 15 LU above it,
+ *     takes most of the height, and a bang still stands above a word. Nothing is measured against the loudest moment: one shout can't flatten the talk around it.
  * Scored on speech at known moments in real street, bus and café noise: tools/speechscore.py, results in the README.
  * Cost: one pass when the meter's points arrive (O(n·window), about 2 000 points for 3 minutes), nothing per frame.
  */
 object Events {
     const val WINDOW_MS = 5_000.0
     const val FLOOR_PERCENTILE = 0.2
-    const val GATE_LU = 3f
-    const val HALF_LU = 6f
+    const val GATE_LU = 2.5f
+    const val HALF_LU = 5f
     /** A rise this far above the gate fills the lane. */
     const val FULL_LU = 32f
+    private const val TOP = 1 + HALF_LU * HALF_LU / (FULL_LU * FULL_LU)
 
     /** 0..1 per loudness point: 0 = at the local floor, 1 = [FULL_LU] or more above it. */
     fun of(l: Loudness): FloatArray {
@@ -132,7 +133,7 @@ object Events {
             System.arraycopy(l.lufs, lo, window, 0, k)
             val floor = select(window, k, ((k - 1) * FLOOR_PERCENTILE).toInt())
             val rise = (l.lufs[i] - floor - GATE_LU).coerceIn(0f, FULL_LU)
-            height[i] = rise / (rise + HALF_LU) * (FULL_LU + HALF_LU) / FULL_LU
+            height[i] = rise * rise / (rise * rise + HALF_LU * HALF_LU) * TOP
         }
         return height
     }

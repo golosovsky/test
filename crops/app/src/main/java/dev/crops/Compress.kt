@@ -18,26 +18,41 @@ object Compress {
         val name: String,
         /** What it is good for, in Save's menu. */
         val about: String,
-        /** The file's size as a part of the camera's file, and of an export, measured on the test clips. 0: a fixed bit rate. */
-        private val share: Float, private val shareOfExport: Float,
+        /** The picture's bits per second at 1080p30, measured on the test clips. */
+        private val bits: Int,
         /** True: the phone's MediaCodec encoder (only exists on the phone). */
         val hardwareEncoder: Boolean,
         /** Encoder options for this source. */
         val video: (Export.Probe) -> List<String>,
         /** Null: this preset can take this source; else why not. */
         val unavailable: (Export.Probe) -> String? = { null },
-        /** Its settings are the export's own: made from one, it would only cost time and quality, and can come out bigger. */
-        private val likeExport: Boolean = false,
+        /** 10 bits per colour. */
+        val deep: Boolean = false,
     ) {
-        /** Why Save can't offer it now, or null. [export]: it would be made from an export. */
-        fun refused(p: Export.Probe, export: Boolean) = unavailable(p) ?: if (!likeExport) null else if (export) "Original is YouTube-ready" else if (p.export) "This file is YouTube-ready" else null
+        val hevc get() = deep || hardwareEncoder
 
-        /** Its size as a percentage of the camera's file, for Settings. */
-        val percent get() = if (share > 0) Math.round(share * 100) else 50
-        /** About how big the file gets, made from a whole video of [bytes], [us] long; or, with [export], from an export of that size. */
-        fun size(p: Export.Probe, bytes: Long, us: Long, export: Boolean): Long =
-            if (share > 0) (bytes * if (export) shareOfExport else share).toLong() else minOf(bytes, (hardwareRate(p) + 256_000L) / 8 * us / 1_000_000)
+        /** What its picture takes of [p]: fewer pixels need fewer bits, and a video never needs more than it has. */
+        private fun bits(p: Export.Probe): Long {
+            val part = (p.shortSide / 1080.0).coerceAtMost(1.0)
+            return minOf((bits * part * part * if (p.fps > 31) 1.5 else 1.0).toLong(), p.bitRate?.toLong() ?: Long.MAX_VALUE)
+        }
+
+        /** Why Save can't offer it now, or null. A [whole] video that is as small already would only lose quality. */
+        fun refused(p: Export.Probe, whole: Boolean) = unavailable(p) ?: if (whole && p.bitRate != null && bits(p) > p.bitRate * 0.9) "Already this small" else null
+
+        /** Its size as a percentage of the camera's file (14 Mbit/s and its sound), for Settings. */
+        val percent get() = Math.round((bits + SOUND) * 100f / (14_000_000 + SOUND))
+        /** About how big [us] of [p] get. */
+        fun size(p: Export.Probe, us: Long): Long = (bits(p) + if (p.hasAudio) SOUND else 0) / 8 * us / 1_000_000
     }
+
+    private const val SOUND = 256_000
+
+    /** Never more bits than the video came with: a second encode of an already small file must not make it bigger. */
+    private fun capped(p: Export.Probe) = p.bitRate?.let { listOf("-maxrate", "$it", "-bufsize", "${it.toLong().times(2).coerceAtMost(Int.MAX_VALUE.toLong())}") } ?: emptyList()
+
+    /** x264 veryfast: a second of the slower presets' time buys no visible quality and no smaller file (README). */
+    private fun x264(crf: Int) = { p: Export.Probe -> listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "$crf", "-profile:v", "high", "-pix_fmt", "yuv420p") + capped(p) }
 
     /**
      * x265 is always 10-bit (Main 10): the phone's FFmpegKit build carries a 10-bit-only x265 ("[noasm] 10bit" in
@@ -45,10 +60,10 @@ object Compress {
      * same CRF is as small and as sharp as 8-bit (and bands less in skies and shadows). Main 10 plays on every
      * phone that plays HEVC at all. HDR keeps its colour tags: libx265 takes them over from the decoder.
      */
-    private fun x265(crf: Int, extra: String = "") = { _: Export.Probe ->
+    private fun x265(crf: Int) = { p: Export.Probe ->
         listOf("-c:v", "libx265", "-preset", "fast", "-crf", "$crf", "-profile:v", "main10",
             "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1", // hvc1: what Apple, Samsung and Google players expect
-            "-x265-params", "log-level=warning" + extra)
+            "-x265-params", "log-level=warning") + capped(p)
     }
 
     /** Constant bit rate, never more than the video has: the phone's encoder has no constant quality that all phones take. */
@@ -57,37 +72,35 @@ object Compress {
     private val sdrOnly = { p: Export.Probe -> if (p.hdr) "Not for HDR video" else null }
 
     /**
-     * Ordered by how useful they are day to day. The phone's x265 has no NEON code (how FFmpegKit builds it), so everything with it is
-     * well under real time there: 4.4 times slower than with it on the same desktop.
+     * Each one is there for another reason; how they were chosen is in the README. The phone's x265 has no NEON code (how FFmpegKit
+     * builds it), so Archive is well under real time there: 4.4 times slower than with it on the same desktop.
      */
     val PRESETS = listOf(
-        // The phone's own chip: many times faster than software, cool, about half the camera's size. 8-bit here, so no HDR.
-        Preset("hevchw", "Fast", "The phone’s video chip", 0f, 0f, true, { p ->
+        Preset("h264q", "Everyday", "Looks the same", 4_700_000, false, x264(21), sdrOnly),
+        Preset("h264s", "Light", "Softer only up close", 3_000_000, false, x264(23), sdrOnly),
+        Preset("hevc26", "Archive", "Smallest · very slow", 1_800_000, false, x265(26), deep = true),
+        // The phone's own chip: cool and easy on the battery, but bigger, and its quality can't be measured off the phone. 8-bit here, so no HDR.
+        Preset("hevchw", "Cool", "The phone’s video chip", 7_000_000, true, { p ->
             listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",
                 "-b:v", "${hardwareRate(p)}", "-g", "${Math.round(p.fps).coerceAtLeast(1)}", "-tag:v", "hvc1")
         }, sdrOnly),
-        Preset("hevc", "Small", "Looks the same · slow", 0.20f, 0.33f, false, x265(24)),
-        // Small with more bits where it's dark, so night skies and shadows don't block up.
-        Preset("dark10", "Night", "Clean shadows · slow", 0.21f, 0.37f, false, x265(24, extra = ":aq-mode=3")),
-        Preset("hevc26", "Smallest", "A bit softer · slow", 0.14f, 0.23f, false, x265(26)),
-        Preset("h264q", "Plays anywhere", "Even on old PCs", 0.35f, 0.56f, false,
-            { listOf("-c:v", "libx264", "-preset", "veryfast", "-crf", "21", "-profile:v", "high", "-pix_fmt", "yuv420p") }, sdrOnly),
-        // YouTube's recommended upload settings: H.264 High, capped, 2 B-frames, closed GOP of half the frame rate.
-        Preset("yt1080", "YouTube", "Upload quality", 0.58f, 0.88f, false, { p ->
-            val cap = if (p.fps > 31) 12_000_000 else 8_000_000
-            listOf("-c:v", "libx264", "-preset", "medium", "-crf", "20", "-profile:v", "high", "-pix_fmt", "yuv420p",
-                "-maxrate", "$cap", "-bufsize", "${cap * 2}", "-bf", "2", "-g", "${(Math.round(p.fps).toInt() + 1) / 2}")
-        }, sdrOnly, likeExport = true),
     )
 
-    fun preset(id: String) = PRESETS.first { it.id == id }
+    /** Projects remember what they were saved with, also presets that are gone: each has a successor. */
+    private val SUCCESSOR = mapOf("hevc" to "hevc26", "dark10" to "hevc26", "yt1080" to "h264q")
+    fun preset(id: String) = PRESETS.first { it.id == (SUCCESSOR[id] ?: id) }
 
-    /** The presets offered beside the original: at most [MOST], chosen in Settings. */
-    const val KEY = "presets"
-    const val MOST = 4
-    val DEFAULT = setOf("hevchw", "h264q", "hevc", "hevc26")
+    /** The presets offered beside the original: chosen in Settings. A new key: the choice made among the old ones says nothing here. */
+    const val KEY = "presets2"
+    val DEFAULT = setOf("h264q", "h264s", "hevc26")
     fun on(context: android.content.Context) = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).getStringSet(KEY, DEFAULT)!!
         .let { ids -> PRESETS.filter { it.id in ids } }
+
+    /** How long [preset] took here the last time, per second of video; null before the first. */
+    fun pace(context: android.content.Context, preset: Preset): Float? = androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).getFloat("pace/${preset.id}", 0f).takeIf { it > 0 }
+    fun learn(context: android.content.Context, preset: Preset, tookMs: Long, lengthMs: Long) {
+        if (lengthMs >= 1000) androidx.preference.PreferenceManager.getDefaultSharedPreferences(context).edit().putFloat("pace/${preset.id}", tookMs.toFloat() / lengthMs).apply()
+    }
 
     /**
      * One FFmpeg run: the whole video, re-encoded with [preset], to [out]. [hwDecode]: the phone's MediaCodec

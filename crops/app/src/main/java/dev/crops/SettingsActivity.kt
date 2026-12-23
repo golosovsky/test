@@ -28,11 +28,11 @@ const val CHANGELOG = "https://github.com/golosovsky/test/blob/claude/jolly-tesl
 class StorageFragment : PreferenceFragmentCompat() {
     override fun onCreatePreferences(savedInstanceState: Bundle?, rootKey: String?) {
         preferenceScreen = preferenceManager.createPreferenceScreen(requireContext())
-        // What Save offers beside the original: a switch for each preset, at most four on.
+        // What Save offers beside the original: a switch for each preset.
         val menu = PreferenceCategory(requireContext()).apply { key = "save"; setTitle(R.string.presets); isIconSpaceReserved = false }
         preferenceScreen.addPreference(menu)
         val store = preferenceManager.sharedPreferences!!
-        fun count() { menu.summary = getString(R.string.presets_details, Compress.on(requireContext()).size, Compress.MOST) }
+        fun count() { menu.summary = getString(R.string.presets_details, Compress.on(requireContext()).size, Compress.PRESETS.size) }
         Compress.PRESETS.forEach { x ->
             menu.addPreference(androidx.preference.CheckBoxPreference(requireContext()).apply {
                 key = "preset/${x.id}"; title = x.name; isIconSpaceReserved = false; isPersistent = false
@@ -41,11 +41,6 @@ class StorageFragment : PreferenceFragmentCompat() {
                 summary = getString(R.string.preset_details, x.about, x.percent)
                 setOnPreferenceChangeListener { _, on ->
                     val now = Compress.on(requireContext()).map { it.id }.toSet()
-                    if (on == true && now.size >= Compress.MOST) {
-                        Haptics(requireView()).play(Feel.STOP)
-                        com.google.android.material.snackbar.Snackbar.make(requireView(), getString(R.string.presets_most, Compress.MOST), 2500).show()
-                        return@setOnPreferenceChangeListener false
-                    }
                     store.edit().putStringSet(Compress.KEY, if (on == true) now + x.id else now - x.id).apply()
                     count(); true
                 }

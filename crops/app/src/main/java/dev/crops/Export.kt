@@ -33,8 +33,6 @@ object Export {
         private val h264 get() = hwDecoder == "h264_mediacodec"
         /** The phone's own decoder as FFmpeg's input options. Not for H.264: there it lost 4 of 521 frames (QUIRKS.md), and FFmpeg's own is fast. */
         val decoder get() = if (h264) emptyList() else listOf("-c:v", hwDecoder, "-ndk_codec", "1")
-        /** Crops' own export, already encoded with [videoEncoder]. */
-        val export get() = h264 && origin?.kind.let { it == Origin.EXPORT || it == Origin.STUDIO }
     }
 
     fun probeStreamsArgs(url: String) =
@@ -183,7 +181,8 @@ object Export {
      * AAC allows and then re-encodes them forever (29 of 75 random mixes hung; abr none of 150, at about 360 kbps).
      * The older twoloop coder is safe too, but stops at about 255 kbps on quiet sound.
      */
-    val AUDIO_ENCODER = listOf("-c:a", "aac", "-b:a", "384k", "-ar", "48000", "-ac", "2", "-aac_rc", "abr")
+    val AUDIO_ENCODER = audioEncoder(384)
+    fun audioEncoder(kbps: Int) = listOf("-c:a", "aac", "-b:a", "${kbps}k", "-ar", "48000", "-ac", "2", "-aac_rc", "abr")
 
     /** Output placeholder for [thumbArgs]: the engine points it at an in-memory pipe. */
     const val PIPE = "pipe:1"

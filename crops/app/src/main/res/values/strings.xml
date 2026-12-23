@@ -11,8 +11,7 @@
     <string name="original_about">Best quality</string>
     <string name="about_size">~%1$s</string>
     <string name="presets">Save menu</string>
-    <string name="presets_details">Original is always there. Pick up to 4 more. (%1$d of %2$d)</string>
-    <string name="presets_most">%1$d at most. Turn one off first.</string>
+    <string name="presets_details">Original is always there. Pick the others. (%1$d of %2$d)</string>
     <string name="preset_details">%1$s · %2$d%% of the size</string>
     <string name="export">Export</string>
     <string name="stage_next">Next</string>
@@ -26,10 +25,8 @@
     <string name="compress">Compress</string>
     <string name="compressing">%1$s: %2$s…</string>
     <string name="compressed">Saved %1$s: %2$s → %3$s (%4$d%%) in %5$s</string>
-    <string name="compress_failed">Compression failed. Try again in Projects.</string>
+    <string name="compress_failed">Nothing was saved. Try again in Projects.</string>
     <string name="cancelled">Cancelled</string>
-    <string name="cancelled_export_kept">Cancelled · export kept</string>
-    <string name="compress_failed_export_saved">Your export is saved. Only the smaller copy is missing.</string>
     <string name="work_channel">Exports and compression</string>
     <string name="busy">Wait for the current export or compression to finish</string>
     <string name="snapshot_saved">Photo saved</string>
@@ -44,7 +41,6 @@
     <string name="with_layers">, layers</string>
     <string name="stage_failed">%1$s failed</string>
     <string name="stage_cut_short">%1$s was cut short</string>
-    <string name="but_export_saved">%1$s, export saved</string>
     <plurals name="files_saved">
         <item quantity="one">%d file saved</item>
         <item quantity="other">%d files saved</item>

@@ -200,7 +200,7 @@ class ResultUiTest {
         assertEquals(shots.sumOf { it.frames!!.count() }, made.pts.size); assertEquals(length / 1e6, Taken.durationUs(made.pts) / 1e6, 0.034)
         assertEquals("knows its source frames", Origin.STUDIO to shots.map { it.frames }, made.origin!!.kind to made.origin!!.clips)
         assertEquals(a.probe!!.creationUs, made.creationUs)
-        tap(R.id.made); a.openArtifact(a.tiles.rows.first { it.file.name == file.name }.file); waitUntil { a.uri == a.lastExport && a.probe != null }
+        tap(R.id.made); a.openArtifact(a.tiles.rows.first { it.file.name == file.name }.file); waitUntil { a.uri == a.lastSaved && a.probe != null }
         assertEquals(made.pts.size, a.probe!!.pts.size)
     }
 

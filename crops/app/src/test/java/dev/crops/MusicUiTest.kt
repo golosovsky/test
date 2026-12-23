@@ -144,16 +144,4 @@ class MusicUiTest {
         assertTrue(view.flags and Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
         a.closeSheet(); tap(R.id.project); flush(); assertTrue("not among the projects", !a.sheet!!.findViewById<View>(R.id.sheet_mid)!!.isShown)
     }
-
-    /** The YouTube copy of an export would be the same thing again, only worse: Save says so instead. */
-    @Test fun noYouTubeCopyOfAnExport() {
-        Phone.setUp()
-        androidx.preference.PreferenceManager.getDefaultSharedPreferences(Phone.context).edit().putStringSet(Compress.KEY, setOf("yt1080", "h264q")).commit()
-        Phone.open {
-            fun youTube() = a.ways.ways.first { it.name == "YouTube" }
-            tap(R.id.save); assertNull("from the camera's file it helps", youTube().refused); a.ways.close()
-            cut(30, 40); tap(R.id.save); assertEquals("Original is YouTube-ready", youTube().refused); settle(); shot("29_no_youtube_copy")
-            assertEquals("a quick flick still ends on one that works", null, a.ways.ways.last().refused); a.ways.close()
-        }
-    }
 }

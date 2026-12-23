@@ -50,7 +50,7 @@ class CompressTest {
             engine.make(Compress.args(engine.once(DesktopEngine.video), probe, preset, hwDecode = false, out = out.path)) { stats += it }
 
             // FFmpeg's own progress: its frame count (what the app's bar follows) only goes up and ends at the whole
-            // video. Its output time does not always: FFmpeg 9.1 steps it back when audio is re-encoded (yt1080).
+            // video. Its output time does not always: FFmpeg 9.1 steps it back when audio is re-encoded.
             assertTrue("${preset.id}: FFmpeg reported progress ${stats.size} times", stats.size >= 2)
             stats.zipWithNext { a, b -> assertTrue("${preset.id}: progress goes forward: $a then $b", b.frame >= a.frame) }
             assertEquals("${preset.id}: last report counts every frame", probe.pts.size.toLong(), stats.last().frame)
@@ -61,7 +61,7 @@ class CompressTest {
             assertEquals("${preset.id}: frames", probe.pts.indices.toList(), ids)
             ExportTest.assertNoGaps(out.path, probe.pts.size)
             val v = ExportTest.probe(out.path, "stream=codec_name,codec_tag_string,pix_fmt,width,height:stream_side_data=rotation", "v:0")
-            val hevc = preset.id != "h264q" && preset.id != "yt1080"
+            val hevc = preset.hevc
             listOf("codec_name=${if (hevc) "hevc" else "h264"}", "width=1920", "height=1080", "rotation=-90",
                 "pix_fmt=${if (hevc) "yuv420p10le" else "yuv420p"}").forEach { assertTrue("${preset.id}: $it in\n$v", v.contains(it)) }
             if (hevc) assertTrue("${preset.id}: hvc1 tag", v.contains("codec_tag_string=hvc1"))
@@ -86,7 +86,7 @@ class CompressTest {
         assertTrue(line, line.startsWith("-y -hide_banner -benchmark -v info -c:v hevc_mediacodec -ndk_codec 1 -noautorotate -i saf:1.mp4 -map 0:v:0 -map 0:a:0 -vf scale="))
         listOf(",format=nv12 -fps_mode passthrough", "-c:v hevc_mediacodec -ndk_codec 1 -profile:v main -bitrate_mode vbr -b:v 7000000 -g 30 -tag:v hvc1",
             "-c:a copy", "-map_metadata 0 -movflags +faststart /cache/compress/encoded.mp4").forEach { assertTrue(it, line.contains(it)) }
-        val sw = Compress.args("saf:2.mp4", probe, Compress.preset("hevc"), hwDecode = false, out = "o.mp4").joinToString(" ")
+        val sw = Compress.args("saf:2.mp4", probe, Compress.preset("hevc26"), hwDecode = false, out = "o.mp4").joinToString(" ")
         assertTrue(sw, sw.contains("-noautorotate -i saf:2.mp4") && !sw.contains("mediacodec") && !sw.contains("nv12"))
     }
 
@@ -107,15 +107,39 @@ class CompressTest {
 
     @Test fun hdrKeepsTenBitAndSkipsEightBitPresets() {
         val hdr = Export.Probe(probe.pts, 1080, "hevc_mediacodec", true, -90, "aac", hdr = true)
-        assertTrue(Compress.preset("hevc").video(hdr).containsAll(listOf("main10", "yuv420p10le")))
-        for (id in listOf("h264q", "yt1080", "hevchw")) assertTrue(id, Compress.preset(id).unavailable(hdr) != null)
+        assertTrue(Compress.preset("hevc26").video(hdr).containsAll(listOf("main10", "yuv420p10le")))
+        for (id in listOf("h264q", "h264s", "hevchw")) assertTrue(id, Compress.preset(id).unavailable(hdr) != null)
         for (p in Compress.PRESETS) assertNull(p.id, p.unavailable(probe))
         val other = Export.Probe(probe.pts, 1080, "h264_mediacodec", true, 0, "opus")
-        assertTrue(Compress.args("x", other, Compress.preset("hevc"), false, "o.mp4").joinToString(" ").contains("-c:a aac -b:a 192k"))
+        assertTrue(Compress.args("x", other, Compress.preset("hevc26"), false, "o.mp4").joinToString(" ").contains("-c:a aac -b:a 192k"))
+    }
+
+    /** A chat app's video, sent on: a second encode saves nothing and shows. After a cut there has to be one. */
+    @Test fun aSmallVideoIsNotCompressedAgain() {
+        val small = Export.Probe(probe.pts, 720, "h264_mediacodec", true, 0, "aac", bitRate = 1_200_000)
+        for (p in Compress.PRESETS.filter { it.id != "hevc26" }) { assertEquals(p.id, "Already this small", p.refused(small, whole = true)); assertNull(p.refused(small, whole = false)) }
+        for (p in Compress.PRESETS) { assertNull(p.refused(probe, whole = true)); assertTrue(p.size(small, 10_000_000) <= (1_200_000 + 256_000) / 8 * 10) }
+        for (p in Compress.PRESETS.filter { !it.hardwareEncoder }) assertTrue(p.id, p.video(small).joinToString(" ").contains("-maxrate 1200000 -bufsize 2400000"))
+        // 4K comes out as 1080p, so as small as from 1080p, not a part of 4K's size.
+        val uhd = Export.Probe(probe.pts, 2160, "hevc_mediacodec", true, 0, "aac", bitRate = 50_000_000)
+        assertEquals(Compress.preset("h264q").size(probe, 10_000_000), Compress.preset("h264q").size(uhd, 10_000_000))
+    }
+
+    @Test fun projectsWithAPresetThatIsGoneStillWork() {
+        assertEquals(listOf("hevc26", "hevc26", "h264q"), listOf("hevc", "dark10", "yt1080").map { Compress.preset(it).id })
+    }
+
+    /** The expected sizes in Save's menu, against what the encoder makes of a real clip. */
+    @Test fun sizesAreAboutRight() {
+        for (p in Compress.PRESETS.filter { !it.hardwareEncoder }) {
+            val made = File(work, "size-${p.id}.mp4"); engine.make(Compress.args(engine.once(DesktopEngine.video), probe, p, hwDecode = false, out = made.path)) {}
+            val told = p.size(probe, Taken.durationUs(probe.pts)); println("${p.id}: told $told, made ${made.length()}")
+            assertTrue("${p.id}: told $told, made ${made.length()}", told in (made.length() * 0.6).toLong()..(made.length() * 1.6).toLong())
+        }
     }
 
     @Test fun fileNames() {
-        assertEquals("20261220_210543_compressed_20261221-101500_hevc.mp4", Compress.fileName("20261220_210543", "20261221-101500", Compress.preset("hevc")))
+        assertEquals("20261220_210543_compressed_20261221-101500_hevc26.mp4", Compress.fileName("20261220_210543", "20261221-101500", Compress.preset("hevc26")))
         assertEquals("ids are unique", Compress.PRESETS.size, Compress.PRESETS.map { it.id }.toSet().size)
     }
 }

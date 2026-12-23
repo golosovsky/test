@@ -10,8 +10,7 @@ import android.widget.TextView
 import androidx.core.view.isVisible
 
 /**
- * What is being made, a row for each file: Next, 40%, Saved with its size, or Failed. Export and compress are two acts, so when the
- * second fails the first still says Saved. It goes by itself once all went well; a tap puts it away earlier.
+ * What is being made: 40%, Saved with its size, or Failed. It goes by itself once all went well; a tap puts it away earlier.
  */
 class JobCard(context: Context, attrs: AttributeSet?) : LinearLayout(context, attrs) {
     var onRetry: (Work.State) -> Unit = {}
@@ -31,7 +30,7 @@ class JobCard(context: Context, attrs: AttributeSet?) : LinearLayout(context, at
 
     init {
         orientation = VERTICAL
-        rows = List(2) { Row(LayoutInflater.from(context).inflate(R.layout.job_stage, this, false)).also { addView(it.v) } }
+        rows = List(1) { Row(LayoutInflater.from(context).inflate(R.layout.job_stage, this, false)).also { addView(it.v) } }
         LayoutInflater.from(context).inflate(R.layout.job_end, this, true)
         setOnClickListener { putAway() }
         findViewById<View>(R.id.job_close).setOnClickListener { putAway() }
@@ -49,10 +48,10 @@ class JobCard(context: Context, attrs: AttributeSet?) : LinearLayout(context, at
             val g = stages.getOrNull(i)
             r.v.isVisible = g != null
             if (g == null) return@forEachIndexed
-            val name = if (g.what == SavedSession.EXPORT) context.getString(R.string.export) else Compress.preset(s.job.preset!!).name
+            val name = s.job.preset?.let { Compress.preset(it).name } ?: context.getString(R.string.export)
             val running = s.running && g.what == s.stage.what
             val failed = g.state == SavedSession.State.FAILED
-            r.name.text = if (stages.size > 1) "${i + 1}  $name" else name
+            r.name.text = name
             r.state.text = when {
                 running -> "${s.percent}%"
                 failed -> context.getString(R.string.job_failed)
@@ -65,7 +64,7 @@ class JobCard(context: Context, attrs: AttributeSet?) : LinearLayout(context, at
         }
         val failed = stages.firstOrNull { it.state == SavedSession.State.FAILED }
         why.isVisible = failed != null
-        if (failed != null) why.setText(when { failed.what == SavedSession.EXPORT -> R.string.export_failed; stages.size > 1 -> R.string.compress_failed_export_saved; else -> R.string.compress_failed })
+        if (failed != null) why.setText(if (s.job.preset == null) R.string.export_failed else R.string.compress_failed)
         buttons.isVisible = !s.running
         val last = stages.lastOrNull { it.state == SavedSession.State.SAVED }
         retry.isVisible = failed != null; retry.setOnClickListener { isVisible = false; onRetry(s) }
