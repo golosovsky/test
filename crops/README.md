@@ -2,16 +2,22 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.24.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.25.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
 ## Use
 
-One screen, from top to bottom: the preview, the **strip** (what was filmed), the zoom ring, the **result** (what will be saved), and three controls. The design and its reasons: [design/2-second-redesign](design/2-second-redesign/README.md).
+Crops opens on your projects. A project is one screen, from top to bottom: the preview, the **strip** (what was filmed), the zoom ring, the **result** (what will be saved), and three controls. The design and its reasons: [design/2-second-redesign](design/2-second-redesign/README.md).
 
 | Job | Touches |
 |---|---|
+| New project, of one video or several | 1: *New Project*, then Android's picker |
+| Go on with a project | 1: tap it |
+| Add videos | 1: the plus, then the picker |
+| Go to another video | 1: tap its tab |
+| Full path and details | 1: tap the filled tab; with one video, hold the name |
+| Join whole videos | 1: Save, with nothing cut |
 | Photo of a frame | 1: tap the shutter |
 | Compress the whole video | 1: press Compress, slide up to a preset, let go |
 | Cut one clip and save it | 2: hold the shutter; press Save, slide up, let go |
@@ -21,7 +27,8 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 | Put a song under it | 3: the stack button, *Add Sound*, the file |
 | Turn a sound down | 1, with the layers open: hold its speaker and slide |
 
-1. **Open:** "Open with" or "Share" from Gallery or My Files, or tap the **file name**: it lists the projects, with *Open Video…* and *Settings* below. Hold the name for the video's full path and FFmpeg's details.
+1. **Open:** tap a project to go on with it, or *New Project* and pick one video or several; a name can be typed above it. "Open with" or "Share" from Gallery or My Files (several at once too) make a new project at once. In a project, tap its **name** to rename it, see its videos, and go to another one. With one video, hold the name for its full path and FFmpeg's details.
+   **Several videos:** see [below](#projects-of-several-videos).
 2. **Scrub (like Samsung Gallery):** drag the strip under the fixed white line. The video follows frame by frame, using ExoPlayer's scrubbing mode. Tap the preview, or ▶, to play.
 3. **Zoom:** turn the **ring** under the strip like a lens's focus ring: ridges tick under your thumb, a click marks each zoom level, and a thud tells you you're at either end. You can also pinch. The strip's **time ruler** shows the scale. One tile covers 60 s at the widest, then 30, 10, 5, 2, 1 s, 500, 250, 100 ms, and finally a **single frame**.
 4. **Listen with your eyes:** the line along the bottom of the strip is the sound. Each point is pinned to a moment of the video, so you can land on a clap or a word. Its look is in Settings › Timeline › Audio lane: **events** (default: only what rises above the background, see below), a filled **loudness area**, mirrored **bars** of peak level, or a **pencil line**.
@@ -33,13 +40,24 @@ One screen, from top to bottom: the preview, the **strip** (what was filmed), th
 10. **Layers** (the stack button): a row for each clip. Hold a clip to move it along, or to another row; the highest row's picture is what you see, and all sound is mixed. The **eye** hides a clip's picture, the **speaker** mutes it; hold the speaker and slide to set how loud it is. More in [STUDIO.md](STUDIO.md).
     **Music:** the row below the clips takes a song. Tap *Add Sound* and pick a file. It is heard as long as there is picture; drag it left past the start to skip its intro, tap it for its grips and the bin. The whole video can have one too, with nothing cut.
 11. **Undo**, at the top right, takes back the last edit, one after another.
-12. **Save:** press it, slide up to a choice and let go; or tap it, then a choice. Nearest the thumb is the **original**; above it your presets, smaller and smaller, each with about how big the file gets. A preset saves the original first, then a smaller file made from it (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut the button is **Compress**: the presets alone, for the whole video.
-    A card shows each file: next, how far in percent, saved with its size, or failed. Tap it away if it covers something: editing can go on. When all is saved it offers Share and goes by itself. If only the smaller file fails, it says so, and **Try Again** makes just that one. Tap Save while it works to cancel: what is saved stays.
+12. **Save:** press it, slide up to a choice and let go; or tap it, then a choice. Nearest the thumb is the **original**; above it your presets, smaller and smaller, each with about how big the file gets. A preset makes the smaller file straight from the camera's frames (see [Compress](#compress-shrink-a-video-without-a-visible-loss)). With nothing cut the button is **Compress**: the presets alone, for the whole video.
+    A card shows each file: next, how far in percent, saved with its size, or failed. Tap it away if it covers something: editing can go on. When all is saved it offers Share and goes by itself. If it fails, it says so and has **Try Again**. Tap Save while it works to cancel: what is saved stays.
 13. **Everything made** is behind the button at the left, which shows the latest: photos, exports and smaller files in one grid, newest first, each marked with its length and preset. Tap one to share it, to open it in another app, or to open it in Crops and go on from there.
 14. **Projects** ([SESSIONS.md](SESSIONS.md)): every video you open is a project and saves itself from that moment. Tap one to go on with it, hold it to remove it (Undo brings it back). A project whose last work failed, or was cut short because the app was closed, says so and has a **Try Again** button, which runs it as it was asked for then.
-15. **Settings:** which presets Save offers (at most four), the audio lane, storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
+15. **Settings** (the gear at the top right): which presets Save offers (at most four), the audio lane, storage, and this run's **log**, to copy or to save in `Download/crops/logs/`. A log over 400k characters (Android's clipboard is limited to about 1 MB) is copied without Android's own chatter.
 
 Files are named `<original name>_<yyyyMMdd-HHmmss>_c<ids>.mp4` in `Download/crops`; a result with clips placed by hand goes to `Download/crops/studio`, compressed ones to `Download/crops/compressed`. Nothing is ever overwritten.
+
+## Projects of several videos
+
+The plus adds videos at any time. From the second on there is a row above the strip with a tab for each: a letter, a picture, its name and its colour. The filled one is on the strip and in the preview; each keeps its place. Tap the filled one for full path, size, length, date, picture and sound, to use all of it as one clip, or to remove it (Undo brings it and its clips back).
+
+- **The result is one,** across all videos: one row of clips, one song, one Save. Scrub or play it and the row, the strip and the preview go along over each cut. With nothing cut it is every video, one after another.
+- **Colours** (`Tints.kt`): a video has one of eight hues, 45° apart in OKLCH, a colour space where lightness can change without the hue shifting. Its clips differ only in lightness. Chroma is lowered until the colour exists in sRGB, never clipped, which would bend the hue. `TintsTest` looks at 8040 tints, plain, lighter and darkened: each lies nearest its own video's hue. A ninth video starts the hues over; letters tell them apart. One video alone keeps the palette it had.
+- **Shape:** the first video gives it. Others are turned, fitted and set in black in the same single encode; a crop, one per video, catches on the result's shape, so the black goes with one drag. Videos of the first one's shape go through the filters of a single one, unchanged.
+- **Speed:** videos are read at the same time, the first before anything else; going to another reads nothing again (desktop: 3 to 14 ms). All share one 64 MB of thumbnails. One video is made by exactly the commands of 0.24.0 (`SameCommandsTest`).
+- **Names and dates:** a file of several is called after the project and dated like the first video seen in it; a file or photo of one is called and dated after that one.
+- HDR and normal video don't mix: the one that doesn't match the first is refused, with the reason.
 
 ## Thumbnails: exact frames, made on demand, kept in memory
 
@@ -114,7 +132,7 @@ A frame with thirds over the preview; [design/4-crop](design/4-crop/README.md) s
 
 ## Settings: Timeline, Storage and About
 
-The ⚙ button (or Android's Settings › Apps › Crops, which links to it) opens **Settings**, an AndroidX Preference list in Android's own settings style. **Timeline › Audio lane** picks the loudness area (EBU R128, default), bars or the pencil line (both peak level); the change shows as soon as you go back. **About** shows the version (tap for the changelog) and the FFmpeg build. **Storage:**
+The gear at the top right (or Android's Settings › Apps › Crops, which links to it) opens **Settings**, an AndroidX Preference list in Android's own settings style. **Timeline › Audio lane** picks the loudness area (EBU R128, default), bars or the pencil line (both peak level); the change shows as soon as you go back. **About** shows the version (tap for the changelog) and the FFmpeg build. **Storage:**
 - **Phone storage:** free space of total.
 - **Crops (as in Android Settings › Apps):** app size, user data and cache from `StorageStatsManager`: the same numbers Android shows for the app.
 - **Private folders:** every folder in the app's private storage, plus each folder in its cache (for example `cache/work`, where FFmpeg writes, which is only filled while something is made). Size and file count each.
@@ -216,6 +234,7 @@ The app's logic is plain Kotlin with no Android dependencies: `Export` (probe, f
 - `OriginTest`: the origin record round-trips through the comment tag; export frames map to source frames in pick order; chains of artifacts; every fallback (original gone, changed frame count, changed timing, artifact re-cut, not an artifact, loops).
 - `RulerTest`: ruler labels never crowd at any zoom level, the scale follows the zoom, labels carry just the digits they need.
 - `ArtifactTest`: on the camera clip, a one-clip export is dated at its first frame (through the rotation fix-up copy too), a join and a compressed video keep the original's date, both carry their origin; snapshots of 5 frames are **bit-identical** to the same frame decoded independently, 1080×1920 upright PNG; a snapshot of a join resolves to the right original frame, and the fallback from the export itself is that same moment.
+- `SeveralUiTest`, `SeveralTest`, `TintsTest`, `SameCommandsTest`: projects of several videos. By finger from the start screen to the saved file, adding, switching, removing and Undo, details, refusals, a missing video; frames against their own source across shapes; the colours; and that a single video is still made by the same commands.
 - `StudioTest`: the rules of the result (joining, reordering, trimming, walls, one shared offset for picture and sound, rows covering each other, undo), 300 random edit sessions against brute force, clip colours, and FFmpeg's audio mix against one computed in the test.
 - `StudioExportTest`: exported results taken apart: every frame identified against the source and in its place to 25 µs, black where the timeline is empty, sound in sync with the preview's mix; overlaps, gaps, hidden and muted clips, 20 clips, random edits.
 - `ResultUiTest`: the result by finger on the real activity: scrubbing, reordering in one row, layers, 20 clips scrolled to the last row, the white line on every pixel row, eye and speaker, saving; and the sound that reaches the speaker is the mix, sample for sample, across a cut; muting while it plays reloads nothing and never moves the position.
@@ -265,7 +284,7 @@ Black, white and grey, always dark: the only colours are the video's and the cli
 | Need | Piece |
 |---|---|
 | FFmpeg 9.1, 16 KB page-aligned, MediaCodec + libx264, `saf:` content-URI protocol | [`com.antonkarpenko:ffmpeg-kit-min-gpl:3.0.0`](https://github.com/sk3llo/ffmpeg_kit_flutter_android) |
-| File picker | `ActivityResultContracts.OpenDocument` (system DocumentsUI) |
+| File picker | `ActivityResultContracts.OpenMultipleDocuments` (system DocumentsUI) |
 | Probe parsing | `ffprobe -of json` + Android's built-in `org.json` |
 | Saving to Download/crops (never overwrite) | `MediaStore.Downloads` insert |
 | Logs | Logcat (`android.util.Log`, FFmpegKit's own printing) + `logcat -d`; copy via `ClipboardManager` |
@@ -288,6 +307,8 @@ Black, white and grey, always dark: the only colours are the video's and the cli
 | Audio lane | Events: the area's loudness points, with a rolling-percentile baseline, gate and compression (`Events` in `Wave.kt`). Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
 | File info (i) | `ffprobe -show_format -show_streams -of json` + `MaterialAlertDialogBuilder` |
 | Typeface | [Geist and Geist Mono](https://github.com/vercel/geist-font), bundled: the app has no network permission |
+| Row of videos | `HorizontalScrollView` with a layout per tab (`FileTabs`) |
+| Colours of several videos | OKLCH to sRGB in a page of arithmetic (`Tints`): Android's `ColorUtils` has only HSL and Lab, where lightness shifts blue towards purple |
 | Shutter, result row | Two views of our own (`Shutter`, `ResultView`), on `GestureDetector`, `OverScroller` and `ScaleGestureDetector` |
 
 **Reviewed again for 0.23, every file.** The date's UTC offset is now read and written by `java.time`. Kept by hand, with the reason:

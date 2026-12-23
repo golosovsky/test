@@ -18,7 +18,10 @@ For any change to the interface. Only what the other files don't say: the concep
 8. **How loud a row is folds away:** it lies behind its speaker (hold and slide), never as a control of its own.
 9. **One save, one file.** Whatever is cut, joined and made smaller goes through one encode (0.23; before, export and compress were two acts). Everything stays 1080p.
 10. **One crop for everything made of a video,** photos too; its frame is folded away when not in use (0.24).
-11. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what to do next.
+11. **One video looks as if there could be no more** (0.25): only a plus. What several need shows from the second on.
+12. **A video has one hue, its clips only tints of it,** and a letter as well: colour is never the only sign (0.25).
+13. **Settings has its own gear;** nothing else hides behind something it has nothing to do with (0.25).
+14. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what to do next.
 
 ## Before handing over
 

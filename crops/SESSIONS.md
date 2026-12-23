@@ -1,7 +1,7 @@
 # Projects (saved sessions)
 
-Every video that is opened is a project, kept from the moment it is read, in the app's private storage: `files/sessions/<id>.json`. The folder and the format keep
-their first name, "session", so older files open. The video isn't copied, only referred to. Installing an update over the app keeps them; uninstalling it, or clearing
+Every edit is a project of one video or several, kept from the moment it is read, in the app's private storage: `files/sessions/<id>.json`. The folder and the format keep
+their first name, "session", so older files open. The videos aren't copied, only referred to. Installing an update over the app keeps them; uninstalling it, or clearing
 its data, removes them.
 
 **When it is saved:** when the video opens, after every edit (off the main thread, only if something changed), when another video is opened, and in `onStop`, which Android
@@ -9,7 +9,7 @@ calls whenever the app leaves the screen. After `onStop` Android may end the pro
 (`Sessions.io`), whichever window it comes from.
 
 **Coming back:** if Android itself ended the app, returning to it restores the project by itself (`onSaveInstanceState` keeps its id). Otherwise tap it in
-the projects, behind the file name. If the video can't be opened any more (moved, deleted, or only shared to Crops once), Crops asks for it, and takes it only if it has the same
+the projects, on the screen Crops opens on, or behind the project's name. If one of its videos can't be opened any more (moved, deleted, or only shared to Crops once), Crops asks for it, and takes it only if it has the same
 number of frames and the same last frame time.
 
 **Removing:** only the owner does. The file is renamed to `<id>.json.removed`, which Undo reverses, until the next one is removed. A file that can't be read is listed as such and never changed.
@@ -41,6 +41,11 @@ Frames are numbers in the source, ends included. Times are µs, except `saved` a
 A row with `id` 0 is the whole video, while nothing is cut. A song that no project uses is deleted at a later start, a day after it was added at the earliest.
 
 **The crop** (optional, since 0.24.0): `crop` in the project, and in a job's copy, is the part of the picture that is kept: `x`, `y`, `w`, `h` as shares (0 to 1) of the upright picture.
+
+**Name and date** (optional, since 0.25.0): `title`, and `created` (ms since 1970). Without them a project is called after its video, and was made when its `id` says.
+
+**Several videos** (since 0.25.0): `films` lists them in order, each with a number that is never given twice (`id`), what `video` holds, its `crop`, and the `frame` its strip was left on; `open` is the one on the strip. Clips and rows say which with `file` (0 if missing).
+Rows with an `id` of 0 or less are whole videos. `video` is still the first. Such a project has `crops_session` 2, because older versions would cut its clips from the wrong video; a project of one is still written as 1. A job's copy holds the `films` it needs, and the `title`.
 
 **`jobs`** (optional, since 0.16.0): what was saved or tried, oldest first. Each holds a copy of what it was asked for: `rows` (a timeline), or `clips` (joined in this order), or
 neither (the whole video), and a `preset` if it compresses. A stage's `what` is `export` or `compress`; its `state` is `waiting`, `running`, `saved` (with `file`, `name`, `bytes`), `failed` (with `error`) or `cancelled`.

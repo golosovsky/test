@@ -5,18 +5,18 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
+_Last updated: 2026-12-23, version 0.25.0, branch `claude/optimistic-pascal-0v0uzu` (goes on from `claude/optimistic-darwin-6nk9iy`)._
 
 ## In short
 
 - Crops is the owner's own Android video editor for one phone, meant to be their daily driver for quick edits. FFmpeg 9.1 and Android's players do the work; the app is glue.
-- One screen: the preview, the strip (what was filmed), the result under it (what will be saved), and three controls: what was made, the shutter (tap: photo, hold: clip), Save. Projects, Made in Crops and Settings lie in sheets over it.
+- It opens on the projects. A project has one video or several, and one screen: the preview, with several a row of tabs, the strip (what was filmed), the result under it (what will be saved), and three controls: what was made, the shutter (tap: photo, hold: clip), Save. Projects and Made in Crops lie in sheets over it; Settings has a gear.
 - The result is one row of clips; Layers puts them over each other. There are no modes and no tabs any more.
 
 ## Two agents at once (since 2026-12-23)
 
-- Start from the tip of `claude/optimistic-darwin-6nk9iy`, not `main`, which has no Crops. Work on a branch of your own; the first agent goes on here.
-- Nothing is half done: the tree is clean, 0.24.0 (code 31) is published, all 149 tests pass. The first agent has no task open and waits for the owner's word on it (*Next move*).
+- `claude/optimistic-pascal-0v0uzu` (second agent) has the newest app, 0.25.0 (code 32), with everything of `claude/optimistic-darwin-6nk9iy` (first agent, 0.24.0). The first agent should merge it before going on. `main` has no Crops.
+- Nothing is half done.
 - Before publishing, fetch and merge the other branch. `versionCode` must be higher than on both, or the phone refuses the APK; for `Crops.apk` never merge by hand, build it anew with `tools/release.sh`.
 - Both will touch `MainActivity.kt`, `STATE.md` and `CHANGELOG.md`: small commits, pushed often.
 - A new topic in the log needs a line in the README's list, or `LogCopyTest` stops the release.
@@ -47,13 +47,14 @@ _Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9
 | **bug, reported from the phone, not looked into yet** | The progress bar disappears on play while saving | [todo/progress-bar-gone-on-play.md](todo/progress-bar-gone-on-play.md) |
 | **put off by the owner** | A song from YouTube | [todo/youtube-import.md](todo/youtube-import.md) |
 | **built, steps 1 to 5 of 6** | The approved redesign. Left: the haptics, tuned with the owner on the phone | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
-| **drawn by the second agent (branch `claude/optimistic-pascal-0v0uzu`), waits for the owner's yes; no app code changed** | Projects of many videos, names and dates, a gear for Settings. Mixed shapes and rates join exactly on the desktop | [design/5-projects](design/5-projects/README.md) |
+| tested here by finger and frame by frame, **not yet on the phone** | Projects of several videos, names and dates, the start screen, details, the gear (0.25.0) | [README](README.md#projects-of-several-videos), [design/5-projects](design/5-projects/README.md), `Tints.kt`, `FileTabs.kt`, `SeveralUiTest` |
 
 ## Open questions, for a log from the phone
 
 - Does installing over 0.15.0 or later keep every saved session, and does an export cut short by Android come back with Try again? Only faked in tests.
 - Does saving use the hardware encoder with 4 clips per batch, and how fast is it? Look for `work: trying` and `x real time`.
 - How fast are Everyday, Light and Archive on the phone, and is Cool faster or cooler at all? Only estimated: Everyday about 3 times real time, Archive about 7 times slower than it. Look for `x real time`.
+- Across a cut from one video to another: does the picture stand still, and for how long? Look for `studio play:`. And do batches of different shapes join when the phone's encoder made them? Look for `work: trying`, `frames came through`.
 - How long after pressing the shutter does the video play? Look for `shutter: playing`. On a desktop 2 to 5 ms after the hold is recognised, but without a real decoder.
 - How long after tapping the speaker does the sound change? Expected about half a second: the mix, then the speaker's buffer.
 
@@ -65,7 +66,7 @@ _Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9
 
 ## Next move
 
-0.24.0 is published and waits for the owner's word: does the cropped preview move and clip cleanly (the player's surface is moved by Android; no test shows it), is the frame easy to grab near the screen's edge, does speech show in the line, are the presets right. From 0.22: adding a song, how its row and the volume slide feel. Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
+0.25.0 waits for the owner's word: how a cut between two videos plays, above all from portrait to landscape; how switching feels; the colours on the real screen. In the preview a video of another shape fills the preview by itself; the saved file sets it in the first one's shape. From 0.24: does the cropped preview move and clip cleanly (the player's surface is moved by Android; no test shows it), is the frame easy to grab near the screen's edge, does speech show in the line, are the presets right. From 0.22: adding a song, how its row and the volume slide feel. Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
 
 Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 
@@ -83,4 +84,4 @@ Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: ho
 | Interface concepts, kept whole | [design/](design/README.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 
-Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result), `Crop`. With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `Lists` (the two sheets), `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).
+Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result), `Crop`, `Tints`. With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `FileTabs` (the videos), `Lists` (what the sheets and the start screen list), `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).

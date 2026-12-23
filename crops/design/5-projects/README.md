@@ -1,6 +1,6 @@
 # Projects of many videos
 
-2026-12-23. **Drawn, not built: waits for the owner's yes.** Clickable: [page](https://claude.ai/artifact/Fj3AMjSnp38gSKsNa4chLV) (private to the owner), or open
+2026-12-23. **Built in 0.25.0, as drawn, after the owner's yes.** Clickable: [page](https://claude.ai/artifact/Fj3AMjSnp38gSKsNa4chLV) (private to the owner), or open
 `index.html`, which holds everything it needs. `node check.js` runs its flows and checks its colours (a few seconds); `node check.js pictures` also takes the pictures anew.
 
 ## Asked for
@@ -72,7 +72,7 @@ between different sizes it may have to restart); switching videos on the strip.
 
 **Order,** each step with tests and measurements: 1. project file, model, export and mix, nothing to see; 2. start, names, dates, gear, details; 3. the row, adding, colours, preview; 4. the APK.
 
-## Chosen for the owner, to say no to
+## Chosen for the owner, who agreed
 
 - The result has the **first video's shape**; others lie in black unless cropped.
 - An unnamed project is called by **date and time**, not the first file.

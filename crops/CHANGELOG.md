@@ -4,6 +4,22 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.25.0] - 2026-12-23
+
+### Added
+- **Projects of several videos.** Pick as many as you like for a new project, or add them later with the plus. A row above the strip has a tab for each, in its own colour; tap one to go to it, and each stays where you left it. Clips are tints of their video's colour and are called A1, B2. The result, its preview and the saved file go across all of them; the row and the strip follow it. The first video gives the shape, others lie in black unless cropped, and each video has a crop of its own.
+- With nothing cut, several videos are saved one after another. Tap one in the result to save only that.
+- **Crops opens on your projects,** each with the date it was made, old ones too. *New Project* takes a name, or the date and time.
+- **Everything about a video:** full path, exact size, length, when it was filmed, picture and sound. Tap the filled tab, or a video in the open project. *Use All of It* and *Remove* are there too.
+- Several videos can be shared to Crops at once.
+
+### Changed
+- **Settings has its own button,** the gear at the top right. Undo is beside it.
+- A tap on the name shows the open project, to rename it and see its videos, above the others.
+
+### Fixed
+- Cancelling a save in its very first moment could end as "failed".
+
 ## [0.24.0] - 2026-12-23
 
 ### Added

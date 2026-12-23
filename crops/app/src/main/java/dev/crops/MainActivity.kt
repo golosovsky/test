@@ -1217,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
     /** Everything around the preview, after any change. */
     private fun refresh(keep: Boolean = true) {
         val one = pickedRow(); val n = studio.blocks.size; val busy = Work.running != null; val asFilmed = studio.rows.isEmpty() && studio.crops.isEmpty()
-        probe?.upright?.let { (w, h) -> cropper.also = shapeWanted(); cropper.show(w, h, crop) }
+        probe?.upright?.let { (w, h) -> cropper.also = shapeWanted(); cropper.show(w, h, crop, animate = keep) }
         files.isVisible = several
         if (several) files.show(videos.map { FileTabs.Tab(it.id, it.uri, it.base) }, video!!.id)
         addButton.isVisible = !several && pts.isNotEmpty() && began == null

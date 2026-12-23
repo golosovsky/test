@@ -1,6 +1,6 @@
 # The result
 
-What will be saved: the clips cut from one video, in a row, or in layers placed by hand. In the code it is `Studio`, after the tab it lived in until 0.17.0.
+What will be saved: the clips cut from the project's videos, in a row, or in layers placed by hand. In the code it is `Studio`, after the tab it lived in until 0.17.0.
 The look and the reasons are in [design/2-second-redesign](design/2-second-redesign/README.md); this page is how it works inside, what was measured, and what was rejected.
 
 ## Rules
@@ -33,7 +33,7 @@ The look and the reasons are in [design/2-second-redesign](design/2-second-redes
 
 ## Model (`Studio.kt`, no Android)
 
-`Block(id, video: IntRange, audioUs: LongRange, offsetUs)`, listed top row first. `offsetUs` is where the source's time 0 falls on the
+`Block(id, video: IntRange, audioUs: LongRange, offsetUs, …, file)`, listed top row first. `offsetUs` is where the source's time 0 falls on the
 timeline. Moving changes only the offset; trimming changes only the ranges. Picture and sound share one offset, so they **cannot** go out
 of sync.
 
@@ -41,6 +41,10 @@ of sync.
 the picture is always one plain sequence of cuts: one video decoder for preview, no compositing. Preview and export both use this list.
 
 Colours: start at purple and turn the hue by the golden angle (137.5°) each time, so neighbours always differ and it never runs out.
+
+Several videos: `file` says which one a block is of, and frame times come from that file's `Reel`. With nothing cut each whole video is a block (`wholes`), back to back, numbered 0, −1, −2 and so on. `exportJob` and `mixArgs` take each shot's own file as input; a shape other than the first's
+goes through `Export.Fit` (crop, scale, turn, pad) before the same encode. Tried against the camera's own pictures: 75 of 75 frames of portrait, landscape and cropped shots right, within 25 µs, SSIM 0.975 to 0.982 (`SeveralTest`).
+Clips of several videos have their video's colour (`Tints`).
 
 ## Building blocks
 
@@ -89,6 +93,8 @@ instead of 941 MB. Files are 15 to 20% bigger, because Original has no B-frames 
   147–207 ms to 15–22 ms. The `studio play:` log lines tell how it does on the phone. The owner confirms cuts are smooth.
 - Whether the S25 FE opens 4 decoders and an encoder at once (`Studio.BATCH`; if not, the export falls back to software and the log says so; the `codec` log lines say `up to N at once`).
 - Frame times while dragging with 20 rows (`FrameLog`).
+
+- How a cut between two videos plays, above all between shapes: the second decoder may have to start anew. Whether the phone's encoder makes batches of different shapes that join as x264's do.
 
 ## Tests
 
