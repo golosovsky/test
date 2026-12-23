@@ -1047,8 +1047,9 @@ class MainActivity : AppCompatActivity() {
         show(time, fmt(ms), fmt(end)); show(timeSub, sub, longest)
     }
 
+    private val DIGIT = Regex("\\d") // as wide as each other, but some sit closer to the point: room for the widest
     private fun show(v: TextView, text: String, room: String) {
-        if (v.tag != room.length) { v.tag = room.length; v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(room)).toInt() } }
+        if (v.tag != room.length) { v.tag = room.length; v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(room.replace(DIGIT, "0"))).toInt() } }
         if (!v.text.contentEquals(text)) v.text = text
     }
 
@@ -1085,7 +1086,7 @@ class MainActivity : AppCompatActivity() {
         doJob(when {
             one != null && studio.whole(one) && one.heard && one.volume == Studio.FULL -> newJob(preset, clips = studio.clips.filter { it.id == one.id })
             one != null -> newJob(preset, rows = listOf(one.copy(offset = one.offset - studio.start(one), seen = true)))
-            studio.rows.isEmpty() -> if (preset != null) newJob(preset) else if (studio.crop != null) newJob(null, rows = listOfNotNull(studio.base)) else return
+            studio.rows.isEmpty() -> if (preset != null) newJob(preset) else if (studio.crop != null) newJob(null, clips = listOf(Clip(1, 0, pts.lastIndex))) else return // one clip: all of it
             studio.plain && studio.blocks.isNotEmpty() -> newJob(preset, clips = studio.clips)
             else -> newJob(preset, rows = studio.rows, music = studio.music)
         })

@@ -61,10 +61,10 @@ data class Crop(val x: Double, val y: Double, val w: Double, val h: Double) {
                 val mx = px.coerceIn(-l, maxOf(-l, width - r)); val my = py.coerceIn(-t, maxOf(-t, height - b))
                 l += mx; r += mx; t += my; b += my
             } else {
-                if (left) l = (l + px).coerceIn(0.0, r - least)
-                if (right) r = (r + px).coerceIn(l + least, width.toDouble())
-                if (top) t = (t + py).coerceIn(0.0, b - least)
-                if (bottom) b = (b + py).coerceIn(t + least, height.toDouble())
+                if (left) l = (l + px).coerceIn(0.0, maxOf(0.0, r - least))
+                if (right) r = (r + px).coerceIn(minOf(l + least, width.toDouble()), width.toDouble())
+                if (top) t = (t + py).coerceIn(0.0, maxOf(0.0, b - least))
+                if (bottom) b = (b + py).coerceIn(minOf(t + least, height.toDouble()), height.toDouble())
                 val shape = SHAPES.map { it.second }.filter { abs(it * (b - t) / (r - l) - 1) < CATCH }.minByOrNull { abs(it * (b - t) / (r - l) - 1) }
                 if (shape != null) {
                     if (top || bottom) {

@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.23.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.24.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -102,6 +102,15 @@ Presets, all in 1080p (the owner's choice: no 720p). Size is the share of the or
 - **Gone in 0.23:** Small and Night (x265 at CRF 24: as big as Light, no better to look at, and very slow on the phone) and YouTube (Original has its settings). Old projects that used one are made with Archive or Everyday.
 - x264 `faster`, `fast` and `medium` were no better for the size than `veryfast`. The clips: S25 FE, night indoor portrait with motion, morning portrait, morning landscape; 1080p HEVC ~14 Mbit/s, 4–5 s; close-ups compared by eye at 1:1.
 - The phone's FFmpeg has no AV1 or Opus encoder and no GPU filters. **Its x265 is built without NEON (ARM SIMD) and only for 10-bit** (`noasm 10bit`): that's why Archive is Main 10, and why it runs about 4.4× slower than a normal x265 (desktop, `asm=0`: 13.1 → 3.0 fps).
+
+## Crop: keep a part of the picture
+
+A frame with thirds over the preview; [design/4-crop](design/4-crop/README.md) says how it feels. It holds for all that is saved from the video, photos too.
+
+- **FFmpeg's `crop` filter, in the same run** as cutting and compressing, before the picture is fitted into 1080p: never an encode of its own. Frames are cut as the camera stored them (sideways) and keep their rotation flag, so the rectangle is turned instead of the picture. `CropTest` compares the result with the source for all four rotations (SSIM 0.982–0.983).
+- **Sizes are even,** as video's colour needs. Expected sizes and bit rates fall with the pixels. With a crop and nothing cut, Original has to encode: the camera's picture can only be copied whole.
+- **The preview costs nothing extra:** Android moves, scales and clips the player's view; Media3's `Crop` effect would send every frame through the GPU. Without a crop nothing is touched.
+- **Photos** are cut after the step to RGB, to the exact pixel. A file remembers its crop (`Origin`), so a photo of a cropped video still comes from the camera's original, cut the same.
 
 ## Settings: Timeline, Storage and About
 
@@ -283,7 +292,7 @@ Black, white and grey, always dark: the only colours are the video's and the cli
 - The noise floor's quickselect: Android's `Arrays.sort` took 106 ms instead of 72 for an hour of sound.
 - The timeline model, the ruler, the shutter and the result row: nothing ready-made does what they do.
 - The mix for the preview: Media3's `CompositionPlayer` would replace it, but is still experimental ([STUDIO.md](STUDIO.md)).
-- For the crop to come: FFmpeg's `crop` filter; the known crop libraries (uCrop, Android-Image-Cropper) work on still pictures.
+- For the crop: FFmpeg's `crop` filter cuts; the frame is our own view (`CropView`), as the known crop libraries (uCrop, Android-Image-Cropper) work on still pictures.
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
 

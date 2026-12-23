@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-23, version 0.23.0, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
+_Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
 
 ## In short
 
@@ -30,7 +30,7 @@ _Last updated: 2026-12-23, version 0.23.0, branch `claude/optimistic-darwin-6nk9
 | tested here, **not yet on the phone** | Save's menu in one touch, the card, the preset list, the two sheets | `SaveMenu.kt`, `JobCard.kt`, `Lists.kt`, `WorkTest`, `SaveUiTest` |
 | measured and tested here, **not yet on the phone** | Cut and compress in one run, one file; new presets (0.23.0) | [README](README.md#compress-shrink-a-video-without-a-visible-loss), `Compress.kt`, `Work.kt`, `WorkTest` |
 | scored here on real noise, **not yet on the owner's videos** | The sound's line shows speech (0.23.0) | [README](README.md#audio-lane-events-above-the-background), `Wave.kt` |
-| **drawn, waits for the owner's yes** | Crop the picture | [design/4-crop](design/4-crop/README.md) |
+| tested here on real frames, **the moving preview not yet on the phone** | Crop the picture (0.24.0) | [README](README.md#crop-keep-a-part-of-the-picture), [design/4-crop](design/4-crop/README.md), `Crop.kt`, `CropView.kt`, `CropTest` |
 | from the owner's recording; the fix is tested here, **not yet on the phone** | The strip ends where the video does (0.22.1) | `MainActivity.tileWidth`, `UiTest.theStripEndsWhereTheVideoDoes` |
 | tested here, **not yet on the phone** | Music: a song from the phone under the clips or the whole video (0.22.0) | [STUDIO.md](STUDIO.md), [design/3-music](design/3-music/README.md), `MusicUiTest` |
 | tested here, **not yet on the phone** | How loud each row is: hold its speaker (0.22.0) | `ResultView.unfold`, `MusicUiTest` |
@@ -56,7 +56,7 @@ _Last updated: 2026-12-23, version 0.23.0, branch `claude/optimistic-darwin-6nk9
 
 ## Next move
 
-0.23.0 is published and waits for the owner's word: does speech show in the line, are the presets right, and a yes or no to the crop. From 0.22: adding a song, how its row and the volume slide feel. Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
+0.24.0 is published and waits for the owner's word: does the cropped preview move and clip cleanly (the player's surface is moved by Android; no test shows it), is the frame easy to grab near the screen's edge, does speech show in the line, are the presets right. From 0.22: adding a song, how its row and the volume slide feel. Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
 
 Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 
@@ -74,4 +74,4 @@ Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: ho
 | Interface concepts, kept whole | [design/](design/README.md) |
 | What changed in each version | [CHANGELOG.md](CHANGELOG.md) |
 
-Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result). With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `Lists` (the two sheets), `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).
+Code is in `app/src/main/java/dev/crops/`. Without Android: `Export` (FFmpeg commands), `Timeline` (the strip), `Studio` (the result), `Crop`. With it: `MainActivity` (glue), `Shutter`, `ResultView`, `SaveMenu`, `JobCard`, `Lists` (the two sheets), `StudioPlayer`, `Sessions` (projects), `Work` (export and compress, whichever window is open), `Engine` (FFmpegKit, or desktop FFmpeg in tests).

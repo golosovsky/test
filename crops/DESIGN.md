@@ -17,7 +17,8 @@ For any change to the interface. Only what the other files don't say: the concep
 7. **The more often it happens, the fainter it feels.** Rather no vibration than a buzz.
 8. **How loud a row is folds away:** it lies behind its speaker (hold and slide), never as a control of its own.
 9. **One save, one file.** Whatever is cut, joined and made smaller goes through one encode (0.23; before, export and compress were two acts). Everything stays 1080p.
-10. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what to do next.
+10. **One crop for everything made of a video,** photos too; its frame is folded away when not in use (0.24).
+11. **Few words:** buttons say what they do ("Save #2"), empty screens say what to do first, failures say what to do next.
 
 ## Before handing over
 

@@ -40,6 +40,8 @@ Frames are numbers in the source, ends included. Times are µs, except `saved` a
 **The song and volumes** (optional, since 0.22.0): `music` in `studio`, and in a job's copy, holds the song: `file` (Crops' own copy in `files/music`), `name`, `length`, `offset`, `from`, `to`, `heard`, `volume`. `volume` of a row is in percent, 100 if missing.
 A row with `id` 0 is the whole video, while nothing is cut. A song that no project uses is deleted at a later start, a day after it was added at the earliest.
 
+**The crop** (optional, since 0.24.0): `crop` in the project, and in a job's copy, is the part of the picture that is kept: `x`, `y`, `w`, `h` as shares (0 to 1) of the upright picture.
+
 **`jobs`** (optional, since 0.16.0): what was saved or tried, oldest first. Each holds a copy of what it was asked for: `rows` (a timeline), or `clips` (joined in this order), or
 neither (the whole video), and a `preset` if it compresses. A stage's `what` is `export` or `compress`; its `state` is `waiting`, `running`, `saved` (with `file`, `name`, `bytes`), `failed` (with `error`) or `cancelled`.
 A job that says `running` while this app isn't running it was cut short. The file `sessions/working` names the project being worked for, so a start only has to look at that one to notice.

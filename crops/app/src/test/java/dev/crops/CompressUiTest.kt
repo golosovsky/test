@@ -76,7 +76,7 @@ class CompressUiTest {
             f.findPreference<androidx.preference.ListPreference>(LANE_KEY)!!.let { p ->
                 assertEquals(listOf("Events (above the background)", "Loudness area (EBU R128)", "Bars (peak level)", "Pencil line (peak level)"), p.entries.map { it.toString() })
             }
-            assertEquals("Crops 0.23.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
+            assertEquals("Crops 0.24.0", pref("version")!!.title.toString()); assertTrue(pref("version")!!.intent!!.data.toString().endsWith("crops/CHANGELOG.md"))
             // The log: on the clipboard, and as a file.
             pref("log_copy")!!.performClick(); waitUntil { summary("log_copy").startsWith("Copied") }
             assertTrue(s.getSystemService(android.content.ClipboardManager::class.java).primaryClip!!.getItemAt(0).text.contains("probe: 142 frames"))

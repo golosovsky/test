@@ -4,6 +4,14 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.24.0] - 2026-12-23
+
+### Added
+- **Crop the picture.** The button beside the time unfolds a frame with thirds: drag a corner, a side, or the middle. It catches on 9:16, 4:5, 1:1, 4:3 and 16:9. Tap the button again, or play, and the preview shows what will be saved. It holds for everything made of the video: clips, joined clips, the whole video, every preset, photos. Undo takes it back, and the project remembers it.
+
+### Fixed
+- The time could end in "…" when its field was measured on digits that sit closer together.
+
 ## [0.23.0] - 2026-12-23
 
 ### Changed
