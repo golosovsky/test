@@ -198,11 +198,11 @@ object Work {
 
         /** The clips joined, or Studio's timeline, as one new video, and when it was filmed. */
         private fun export(): Pair<File?, Long?> {
-            val src = source; val p = src.probe; val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
+            val src = source; val p = src.probe.cropped(job.crop); val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
             val timeline = if (studio) Studio(p.pts, job.rows, true, music = job.music) else Studio(p.pts, job.clips)
             preset?.unavailable?.invoke(p)?.let { error(it) }
             val shots = timeline.shots(); lengthMs = (timeline.length / 1000).coerceAtLeast(1)
-            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
+            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}${p.crop?.let { ", ${p.frame}" } ?: ""}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
             // With no black in it, every frame is one of the source's: photos of it can then go back to the original.
             val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
             val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
@@ -220,12 +220,12 @@ object Work {
          * A smaller file of the whole source: like [export], but its sound is copied as it is.
          */
         private fun compress(): Pair<File?, Long?> {
-            val preset = Compress.preset(job.preset!!); val from = source.uri; val p = source.probe
+            val preset = Compress.preset(job.preset!!); val from = source.uri; val p = source.probe.cropped(job.crop)
             preset.unavailable(p)?.let { error(it) }
             val origin = Origin.of(Origin.COMPRESS, from.toString(), source.path, p, listOf(0..p.pts.lastIndex))
             val meta = Export.metadataArgs(p.creationUs, origin)
             lengthMs = ((p.pts.last() - p.pts.first()) / 1000).coerceAtLeast(1)
-            Log.i(TAG, "compress: ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr} -> ${job.at.name}".format(Locale.US, p.fps))
+            Log.i(TAG, "compress: ${preset.id} (${preset.name}): ${p.pts.size} frames, %.3f fps, rotation ${p.rotation}, audio ${p.audioCodec.ifEmpty { "none" }}, hdr ${p.hdr}, ${p.frame} -> ${job.at.name}".format(Locale.US, p.fps))
             val encoded = File(scratch, "encoded.mp4")
             // Counted in frames, not time: FFmpeg 9.1's time follows whichever stream muxed last, so it can run ahead and step back.
             val made = either(p.pts.size) { hw -> encoded.takeIf { ffmpeg(Compress.args(engine.input(c, from), p, preset, hw, encoded.path, meta), { s -> s.frame * 100 / p.pts.size }, p.pts.size) } } ?: return null to null

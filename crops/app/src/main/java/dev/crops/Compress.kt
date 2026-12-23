@@ -34,7 +34,7 @@ object Compress {
         /** What its picture takes of [p]: fewer pixels need fewer bits, and a video never needs more than it has. */
         private fun bits(p: Export.Probe): Long {
             val part = (p.shortSide / 1080.0).coerceAtMost(1.0)
-            return minOf((bits * part * part * if (p.fps > 31) 1.5 else 1.0).toLong(), p.bitRate?.toLong() ?: Long.MAX_VALUE)
+            return minOf((bits * part * part * p.kept * if (p.fps > 31) 1.5 else 1.0).toLong(), p.bitRate?.toLong() ?: Long.MAX_VALUE)
         }
 
         /** Why Save can't offer it now, or null. A [whole] video that is as small already would only lose quality. */
@@ -67,7 +67,7 @@ object Compress {
     }
 
     /** Constant bit rate, never more than the video has: the phone's encoder has no constant quality that all phones take. */
-    private fun hardwareRate(p: Export.Probe) = minOf(if (p.fps > 31) 10_500_000 else 7_000_000, p.bitRate ?: Int.MAX_VALUE)
+    private fun hardwareRate(p: Export.Probe) = minOf(((if (p.fps > 31) 10_500_000 else 7_000_000) * p.kept).toInt().coerceAtLeast(1_000_000), p.bitRate ?: Int.MAX_VALUE)
 
     private val sdrOnly = { p: Export.Probe -> if (p.hdr) "Not for HDR video" else null }
 
@@ -111,7 +111,7 @@ object Compress {
         if (hwDecode) args += probe.decoder
         args += listOf("-noautorotate", "-i", input, "-map", "0:v:0")
         if (probe.hasAudio) args += listOf("-map", "0:a:0")
-        args += listOf("-vf", Export.FIT_1080 + if (preset.hardwareEncoder) ",format=nv12" else "", "-fps_mode", "passthrough")
+        args += listOf("-vf", probe.frame + if (preset.hardwareEncoder) ",format=nv12" else "", "-fps_mode", "passthrough")
         args += preset.video(probe)
         if (probe.hasAudio) args += if (probe.audioCodec == "aac") listOf("-c:a", "copy") else listOf("-c:a", "aac", "-b:a", "192k", "-ar", "48000")
         args += listOf("-map_metadata", "0") + meta + listOf("-movflags", "+faststart", out)

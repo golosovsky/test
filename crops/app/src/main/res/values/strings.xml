@@ -111,6 +111,11 @@
     <string name="adding_sound">Adding…</string>
     <string name="no_sound_in">There is no sound in %1$s</string>
     <string name="song_gone">The song %1$s is gone. Add it again.</string>
+    <string name="crop">Crop</string>
+    <string name="crop_frame">What is kept of the picture</string>
+    <string name="crop_size">%1$d × %2$d</string>
+    <string name="crop_free">free</string>
+    <string name="with_crop">cropped</string>
     <string name="with_music">music</string>
     <string name="open_file">Open</string>
     <string name="remove_clip">Remove this clip</string>

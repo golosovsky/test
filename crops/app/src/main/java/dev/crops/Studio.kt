@@ -55,13 +55,17 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
     var music: Music? = null
         private set
 
+    /** The part of the picture that is kept, for everything made of this video; null: all of it. */
+    var crop: Crop? = null
+
     init { blocks = layOut(clips, 0) }
 
     /** What the result is made of: the clips, or the whole video if only its sound was changed; nothing while there is nothing to save. */
     val rows get() = blocks.ifEmpty { listOfNotNull(base.takeIf { music != null || it != untouched }) }
 
     /** The result as it was saved. Clips the rows don't hold (0.17.0 let you pick) join at the end, so that none is lost. */
-    constructor(pts: LongArray, rows: List<Block>, edited: Boolean, clips: List<Clip> = emptyList(), nextId: Int = 1, music: Music? = null) : this(pts) {
+    constructor(pts: LongArray, rows: List<Block>, edited: Boolean, clips: List<Clip> = emptyList(), nextId: Int = 1, music: Music? = null, crop: Crop? = null) : this(pts) {
+        this.crop = crop
         blocks = rows.filter { it.id != WHOLE }; this.edited = edited; settle()
         rows.find { it.id == WHOLE }?.let { base = it }
         blocks = blocks + layOut(clips.filter { c -> rows.none { it.id == c.id } }, clipsEnd)
@@ -94,9 +98,9 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
 
     // ---- undo ---------------------------------------------------------------------------------------
 
-    private data class Was(val blocks: List<Block>, val edited: Boolean, val nextId: Int, val base: Block?, val music: Music?)
+    private data class Was(val blocks: List<Block>, val edited: Boolean, val nextId: Int, val base: Block?, val music: Music?, val crop: Crop?)
     private val past = ArrayDeque<Was>()
-    private fun now() = Was(blocks, edited, nextId, base, music)
+    private fun now() = Was(blocks, edited, nextId, base, music, crop)
     val canUndo get() = past.isNotEmpty()
 
     /** What comes next can be undone to here. A drag says so once, when it begins, and [forget]s it if nothing came of it. */
@@ -105,7 +109,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
 
     fun undo(): Boolean {
         val was = past.removeLastOrNull() ?: return false
-        blocks = was.blocks; edited = was.edited; nextId = was.nextId; base = was.base; music = was.music; runCache = null
+        blocks = was.blocks; edited = was.edited; nextId = was.nextId; base = was.base; music = was.music; crop = was.crop; runCache = null
         return true
     }
 
@@ -340,8 +344,8 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
         val sound = soundCount(probe.hasAudio) > 0
         fun mix(first: Int) = if (sound) soundInputs(probe.hasAudio, input) + listOf("-filter_complex", soundGraph(probe.hasAudio, first)) else emptyList()
         val mixed = if (sound) listOf("-map", "[a]") + (if (preset == null) Export.AUDIO_ENCODER else Export.audioEncoder(192)) else emptyList()
-        // Nothing cut: the camera's own picture, bit for bit, with its rotation flag.
-        if (blocks.isEmpty() && preset == null) return Export.Job(listOf(quiet + listOf("-i", input()) + mix(1) + listOf("-map", "0:v:0", "-c:v", "copy") + mixed + meta +
+        // Nothing cut or cropped: the camera's own picture, bit for bit, with its rotation flag.
+        if (blocks.isEmpty() && preset == null && probe.crop == null) return Export.Job(listOf(quiet + listOf("-i", input()) + mix(1) + listOf("-map", "0:v:0", "-c:v", "copy") + mixed + meta +
             listOf("-movflags", "+faststart", "$scratchDir/final.mp4")), "$scratchDir/final.mp4")
         val format = if (preset?.deep == true) (if (hardware) "p010le" else "yuv420p10le") else if (hardware) "nv12" else "yuv420p"
         val batches = shots().chunked(batch)
@@ -359,7 +363,7 @@ class Studio(val pts: LongArray, clips: List<Clip> = emptyList()) {
                     inputs += listOf("-noautorotate", "-ss", Export.sec(from), "-t", Export.sec(duration), "-an", "-i", input())
                     "[${k++}:v:0]format=$format,setsar=1,settb=1/$TICKS,setpts='if(eq(N,0),$at,PTS-STARTPTS+(${tick(shot.offset + pts[shot.frames.first]) - start}))'[s$i];"
                 }
-            } + shots.indices.joinToString("") { "[s$it]" } + "interleave=n=${shots.size},${Export.FIT_1080}[v]"
+            } + shots.indices.joinToString("") { "[s$it]" } + "interleave=n=${shots.size},${probe.frame}[v]"
             quiet + inputs + listOf("-filter_complex", graph, "-map", "[v]", "-fps_mode", "passthrough", "-enc_time_base:v", "1:$TICKS") +
                 (preset?.video?.invoke(probe) ?: Export.videoEncoder(probe, hardware)) + listOf("-video_track_timescale", "$TICKS", "$scratchDir/part$n.mp4")
         }

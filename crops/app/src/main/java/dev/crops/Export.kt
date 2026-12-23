@@ -27,9 +27,22 @@ object Export {
                 /** The picture's size as stored (before the rotation flag), and its colour tags as setparams options. */
                 val width: Int = 1920, val height: Int = 1080, val color: String = "",
                 /** The picture's bits per second, if the file says. */
-                val bitRate: Int? = null) {
+                val bitRate: Int? = null,
+                /** The part of the picture to keep; everything made from this probe is cut to it. */
+                val crop: Crop? = null) {
         /** Measured from the real frame times, so variable-frame-rate phone video gets the true rate. */
         val fps = if (pts.size > 1) (pts.size - 1) * 1_000_000.0 / (pts.last() - pts.first()) else 30.0
+        /** The picture's size as seen, turned upright. */
+        val upright get() = if (rotation % 180 == 0) width to height else height to width
+        fun cropped(c: Crop?) = if (c == crop) this else Probe(pts, shortSide, hwDecoder, hasAudio, rotation, audioCodec, hdr, creationUs, utcOffsetMinutes, deep, origin, androidRecorder, width, height, color, bitRate, c)
+        /** What FFmpeg does to every frame as it is stored: cut out what is kept, then fit it into 1080p. */
+        val frame get() = (crop?.let { it.filter(width, height, rotation) + "," } ?: "") + FIT_1080
+        /** How many pixels a finished video has, compared with one of the whole picture. */
+        val kept: Double get() {
+            val c = crop ?: return 1.0; val (w, h) = upright
+            fun fitted(a: Double, b: Double) = minOf(1.0, 1920 / maxOf(a, b), 1080 / minOf(a, b)).let { a * b * it * it }
+            return fitted(c.w * w, c.h * h) / fitted(w.toDouble(), h.toDouble())
+        }
         private val h264 get() = hwDecoder == "h264_mediacodec"
         /** The phone's own decoder as FFmpeg's input options. Not for H.264: there it lost 4 of 521 frames (QUIRKS.md), and FFmpeg's own is fast. */
         val decoder get() = if (h264) emptyList() else listOf("-c:v", hwDecoder, "-ndk_codec", "1")
@@ -84,7 +97,8 @@ object Export {
         val (start, duration) = window(probe.pts, frame, frame)
         return listOf("-y", "-hide_banner", "-benchmark", "-v", "info", "-ss", sec(start), "-t", sec(duration), "-i", input,
             "-an", "-sn", "-dn", "-frames:v", "1",
-            "-vf", "scale=flags=accurate_rnd+full_chroma_int+full_chroma_inp,format=${if (probe.deep) "rgb48be" else "rgb24"}",
+            "-vf", "scale=flags=accurate_rnd+full_chroma_int+full_chroma_inp,format=${if (probe.deep) "rgb48be" else "rgb24"}" + // cut last: in RGB every pixel counts, not every other
+                (probe.crop?.let { c -> probe.upright.let { (w, h) -> c.pixels(w, h, 1) }.let { (x, y, w, h) -> ",crop=$w:$h:$x:$y" } } ?: ""),
             "-c:v", "png", "-compression_level", "3", "-update", "1", out) // zlib level 3: half the encode time of the default, 4% bigger, still lossless
     }
 
@@ -151,11 +165,11 @@ object Export {
 
     private fun videoRate(probe: Probe): Int {
         val high = probe.fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
-        return when {
+        return (probe.kept * when {
             shortSide >= 1080 -> if (high) 12_000_000 else 8_000_000
             shortSide >= 720 -> if (high) 7_500_000 else 5_000_000
             else -> if (high) 4_000_000 else 2_500_000
-        }
+        }).toInt().coerceAtLeast(1_000_000)
     }
     /** About how big an export of [us] gets. */
     fun bytes(probe: Probe, us: Long): Long = (videoRate(probe) + if (probe.hasAudio) 384_000L else 0) / 8 * us / 1_000_000

@@ -14,7 +14,9 @@ import org.json.JSONObject
  */
 data class Origin(val kind: String, val source: String, val path: String?, val frames: Int, val lastUs: Long, val clips: List<IntRange>,
                   /** When the earliest of [clips] was filmed (µs since 1970 UTC, [Taken.ofFrame]), and each clip's first frame after that. */
-                  val takenUs: Long? = null, val clipStartsUs: List<Long> = emptyList()) {
+                  val takenUs: Long? = null, val clipStartsUs: List<Long> = emptyList(),
+                  /** The part of the source's picture it shows; null: all of it. */
+                  val crop: Crop? = null) {
 
     /** Frames the artifact must have for the mapping to hold. */
     val total get() = clips.sumOf { it.last - it.first + 1 }
@@ -38,7 +40,7 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
         .put("crops", 1).put("kind", kind).put("source", source).apply { path?.let { put("path", it) } }
         .put("frames", frames).put("lastUs", lastUs)
         .put("clips", JSONArray().apply { clips.forEach { put(JSONArray().put(it.first).put(it.last)) } })
-        .apply { takenUs?.let { put("takenUs", it); put("clipStartsUs", JSONArray(clipStartsUs)) } }
+        .apply { takenUs?.let { put("takenUs", it); put("clipStartsUs", JSONArray(clipStartsUs)) }; crop?.let { put("crop", it.json()) } }
         .toString()
 
     companion object {
@@ -48,9 +50,9 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
 
         fun of(kind: String, sourceUri: String, path: String?, probe: Export.Probe, clips: List<IntRange>): Origin {
             // Chained artifacts: the first frame's true time already accounts for every step before.
-            val starts = clips.map { Taken.ofFrame(probe, it.first) ?: return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips) }
+            val starts = clips.map { Taken.ofFrame(probe, it.first) ?: return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips, crop = probe.crop) }
             val earliest = starts.minOrNull()
-            return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips, earliest, starts.map { it - earliest!! })
+            return Origin(kind, sourceUri, path, probe.pts.size, probe.pts.last(), clips, earliest, starts.map { it - earliest!! }, probe.crop)
         }
 
         /** The comment tag back into an Origin; null for any other comment (or none). */
@@ -62,7 +64,7 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
             if (clips.isEmpty() || clips.any { it.first < 0 || it.last < it.first }) return null
             val starts = o.optJSONArray("clipStartsUs")?.let { a -> (0 until a.length()).map { a.getLong(it) } } ?: emptyList()
             Origin(o.getString("kind"), o.getString("source"), o.optString("path").takeIf { it.isNotEmpty() },
-                o.getInt("frames"), o.getLong("lastUs"), clips, if (o.has("takenUs")) o.getLong("takenUs") else null, starts)
+                o.getInt("frames"), o.getLong("lastUs"), clips, if (o.has("takenUs")) o.getLong("takenUs") else null, starts, o.optJSONObject("crop")?.let { Crop.of(it) ?: return null })
         }.getOrNull()
     }
 }
@@ -70,24 +72,24 @@ data class Origin(val kind: String, val source: String, val path: String?, val f
 /**
  * The best frame for a snapshot: follow artifacts back to their original while every step still checks out
  * (the artifact has exactly the frames its origin lists, and the source is there with the same frame count and
- * last frame time), else stop at the last good one. [probeOf] reads a source (null when it is gone or not readable).
+ * last frame time), else stop at the last good one. [crop], what is kept of the picture, is followed too. [probeOf] reads a source (null when it is gone or not readable).
  */
 object Snapshot {
-    data class Pick<U>(val uri: U, val probe: Export.Probe, val frame: Int, val steps: List<String>)
+    data class Pick<U>(val uri: U, val probe: Export.Probe, val frame: Int, val steps: List<String>, val crop: Crop? = null)
 
-    fun <U> resolve(uri: U, probe: Export.Probe, frame: Int, parse: (String) -> U, probeOf: (U) -> Export.Probe?, maxDepth: Int = 4): Pick<U> {
-        var u = uri; var p = probe; var f = frame
+    fun <U> resolve(uri: U, probe: Export.Probe, frame: Int, parse: (String) -> U, probeOf: (U) -> Export.Probe?, maxDepth: Int = 4, crop: Crop? = null): Pick<U> {
+        var u = uri; var p = probe; var f = frame; var c = crop
         val steps = mutableListOf<String>()
         repeat(maxDepth) {
-            val o = p.origin ?: return Pick(u, p, f, steps + "no origin recorded")
-            if (o.total != p.pts.size) return Pick(u, p, f, steps + "frame count ${p.pts.size} ≠ ${o.total} recorded")
-            val sf = o.sourceFrame(f) ?: return Pick(u, p, f, steps + "frame $f outside the recorded clips")
+            val o = p.origin ?: return Pick(u, p, f, steps + "no origin recorded", c)
+            if (o.total != p.pts.size) return Pick(u, p, f, steps + "frame count ${p.pts.size} ≠ ${o.total} recorded", c)
+            val sf = o.sourceFrame(f) ?: return Pick(u, p, f, steps + "frame $f outside the recorded clips", c)
             val su = parse(o.source)
-            val sp = probeOf(su) ?: return Pick(u, p, f, steps + "source not readable: ${o.path ?: o.source}")
-            if (!o.matches(sp)) return Pick(u, p, f, steps + "source changed: ${sp.pts.size} frames, recorded ${o.frames}")
+            val sp = probeOf(su) ?: return Pick(u, p, f, steps + "source not readable: ${o.path ?: o.source}", c)
+            if (!o.matches(sp)) return Pick(u, p, f, steps + "source changed: ${sp.pts.size} frames, recorded ${o.frames}", c)
             steps += "${o.kind} f$f → f$sf of ${o.path ?: o.source}"
-            u = su; p = sp; f = sf
+            u = su; p = sp; f = sf; c = c?.within(o.crop) ?: o.crop
         }
-        return Pick(u, p, f, steps)
+        return Pick(u, p, f, steps, c)
     }
 }

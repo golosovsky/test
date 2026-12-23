@@ -24,6 +24,8 @@ data class SavedSession(
     val onResult: Boolean = false, val studio: Edit? = null,
     /** What was saved or tried, oldest first. Only [Sessions.record] changes it: work can go on after another project was opened. */
     val jobs: List<Job> = emptyList(),
+    /** The part of the picture that is kept; null: all of it. */
+    val crop: Crop? = null,
 ) {
     /** The result: rows from the top, whether they were placed by hand, the white line, and whether every row was showing. */
     data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val layers: Boolean = false, val music: Studio.Music? = null)
@@ -31,14 +33,14 @@ data class SavedSession(
     /** The result this file describes, whichever version wrote it: before 0.18.0 clips could be picked for it, or have none yet. */
     fun result(pts: LongArray): Studio {
         val order = if (picks.size > 1) picks.mapNotNull { id -> clips.find { it.id == id } }.let { it + (clips - it.toSet()) } else clips
-        return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId, studio?.music)
+        return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId, studio?.music, crop)
     }
 
     /**
      * One press of Export or Compress, with a copy of what it was asked for, so it can run again after the edit has moved on:
-     * [rows] are Studio's timeline, with [music] under it; else [clips] are joined in this order; with neither it is the whole video.
+     * [rows] are Studio's timeline, with [music] under it; else [clips] are joined in this order; with neither it is the whole video. All cut to [crop].
      */
-    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>, val music: Studio.Music? = null) {
+    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>, val music: Studio.Music? = null, val crop: Crop? = null) {
         /** How it stands: its first stage that isn't saved, else the last one. Running, but not in this app any more: cut short. */
         fun state(live: String?): State = (stages.firstOrNull { it.state != State.SAVED } ?: stages.last()).state
             .let { if (it == State.RUNNING && id != live) State.INTERRUPTED else it }
@@ -61,9 +63,10 @@ data class SavedSession(
         .put("picks", JSONArray(picks)).putOpt("pendingIn", pendingIn).put("nextId", nextId)
         .put("frame", frame).put("zoom", zoom.toDouble()).put("tab", if (onResult) "studio" else "crops")
         .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("layers", s.layers).put("rows", rows(s.rows)).putOpt("music", s.music?.let(::music)) })
+        .putOpt("crop", crop?.json())
         .putOpt("jobs", jobs.takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { j ->
             JSONObject().put("id", j.id).put("at", j.atMs).putOpt("preset", j.preset)
-                .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows)).putOpt("music", j.music?.let(::music))
+                .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows)).putOpt("music", j.music?.let(::music)).putOpt("crop", j.crop?.json())
                 .put("stages", JSONArray(j.stages.map { s -> JSONObject().put("what", s.what).put("state", s.state.name.lowercase(java.util.Locale.ROOT))
                     .putOpt("file", s.file).putOpt("name", s.name).putOpt("bytes", s.bytes).putOpt("error", s.error) }))
         }) })
@@ -110,8 +113,8 @@ data class SavedSession(
                     Job(j.getString("id"), j.getLong("at"), j.text("preset"), j.optJSONArray("clips")?.let(::clips).orEmpty(), j.optJSONArray("rows")?.let(::rows).orEmpty(),
                         j.getJSONArray("stages").objects().map { s ->
                             Stage(s.getString("what"), State.valueOf(s.getString("state").uppercase(java.util.Locale.ROOT)), s.text("file"), s.text("name"), if (s.has("bytes")) s.getLong("bytes") else null, s.text("error"))
-                        }.also { require(it.isNotEmpty()) { "a job without stages" } }, j.music())
-                })
+                        }.also { require(it.isNotEmpty()) { "a job without stages" } }, j.music(), Crop.of(j.optJSONObject("crop")))
+                }, Crop.of(o.optJSONObject("crop")))
         }
     }
 }

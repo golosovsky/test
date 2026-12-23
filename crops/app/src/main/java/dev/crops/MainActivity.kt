@@ -89,6 +89,8 @@ class MainActivity : AppCompatActivity() {
     private val note by lazy { findViewById<View>(R.id.note) }
     internal val ways by lazy { findViewById<SaveMenu>(R.id.ways) }
     internal val card by lazy { findViewById<JobCard>(R.id.job) }
+    internal val cropper by lazy { findViewById<CropView>(R.id.crop_frame) }
+    private val cropButton by lazy { findViewById<View>(R.id.crop) }
     private val progress = Ring()
     internal val haptics by lazy { Haptics(strip) }
 
@@ -191,6 +193,7 @@ class MainActivity : AppCompatActivity() {
             val bars = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout())
             v.updatePadding(left = bars.left, right = bars.right, bottom = bars.bottom)
             for (id in intArrayOf(R.id.project, R.id.undo)) findViewById<View>(id).updateLayoutParams<ViewGroup.MarginLayoutParams> { topMargin = bars.top + (4 * d).toInt() }
+            cropper.above = bars.top + (48 * d).toInt()
             WindowInsetsCompat.CONSUMED
         }
         player = ExoPlayer.Builder(this).build()
@@ -243,8 +246,9 @@ class MainActivity : AppCompatActivity() {
         })
         setUpResult()
         setUpShutter()
+        setUpCrop()
         madeButton.foreground = progress
-        for (v in listOf<View>(playerView, playButton)) v.setOnClickListener { play() }
+        for (v in listOf<View>(playerView, playButton, cropper)) v.setOnClickListener { play() }
         findViewById<View>(R.id.project).run {
             setOnClickListener { showProjects() }
             setOnLongClickListener { showInfo(); true }
@@ -378,6 +382,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Another result on screen: of a video just opened, or of a project taken up again. */
     private fun show(s: Studio) {
+        cropper.show(0, 0, null, open = false); cropButton.isSelected = false
         studio = s; picked = null; began = null; shutter.state = Shutter.State.READY
         mixRun++; mixed = false; mix = null
         resultPlayer?.clear()
@@ -779,6 +784,7 @@ class MainActivity : AppCompatActivity() {
     private fun beginClip() {
         haptics.play(Feel.BEGIN)
         heldAt = now()
+        if (cropper.open) cropping(false)
         focus(false)
         picked = null; result.picked = null
         began = pressed
@@ -831,6 +837,31 @@ class MainActivity : AppCompatActivity() {
         edited(if (song) "song removed" else "#$id removed")
     }
 
+    // ---- the crop: what is kept of the picture ---------------------------------------------------------
+
+    private fun setUpCrop() {
+        cropper.picture = playerView; cropper.below = (56 * d).toInt()
+        cropButton.setOnClickListener { haptics.play(Feel.DETENT); cropping(!cropper.open) }
+        cropper.onBegin = { studio.remember() }
+        cropper.onChange = { c, caught -> studio.crop = c; if (caught) haptics.play(Feel.DETENT); showPosition() }
+        cropper.onEnd = {
+            studio.forget()
+            Log.i(TAG, "crop: ${probe?.cropped(studio.crop)?.frame ?: "none"}, ${cropper.size()}")
+            refresh()
+        }
+    }
+
+    /** Unfold the frame, or fold it away: then the preview shows what will be saved. */
+    private fun cropping(on: Boolean) {
+        val (w, h) = probe?.upright ?: return
+        cropButton.isSelected = on
+        cropper.show(w, h, studio.crop, on)
+        refresh()
+    }
+
+    /** "1080 × 1350" and "4:5". */
+    private fun cropSize() = cropper.size().let { (w, h) -> getString(R.string.crop_size, w, h) to Crop.shape(w, h) }
+
     private fun undo() {
         if (!studio.undo()) return
         haptics.play(Feel.GONE)
@@ -843,6 +874,7 @@ class MainActivity : AppCompatActivity() {
         override fun handleOnBackPressed() {
             if (ways.isVisible) { ways.close(); return }
             if (result.fold()) return
+            if (cropper.open) { cropping(false); return }
             if (began == null) { pick(null); return }
             Log.i(TAG, "clip: dropped, back")
             began = null; result.growing = null; shutter.state = Shutter.State.READY; player.pause()
@@ -962,7 +994,9 @@ class MainActivity : AppCompatActivity() {
 
     /** Everything around the preview, after any change. */
     private fun refresh() {
-        val one = studio.blocks.firstOrNull { it.id == picked }; val n = studio.blocks.size; val busy = Work.running != null; val asFilmed = studio.rows.isEmpty()
+        val one = studio.blocks.firstOrNull { it.id == picked }; val n = studio.blocks.size; val busy = Work.running != null; val asFilmed = studio.rows.isEmpty() && studio.crop == null
+        probe?.upright?.let { (w, h) -> cropper.show(w, h, studio.crop) }
+        cropButton.isVisible = pts.isNotEmpty() && began == null
         undoButton.isVisible = studio.canUndo && began == null
         binButton.isVisible = picked != null; madeButton.isVisible = picked == null
         layersButton.isVisible = pts.isNotEmpty()
@@ -981,12 +1015,13 @@ class MainActivity : AppCompatActivity() {
             busy -> getString(R.string.tap_to_cancel)
             asFilmed -> if (videoBytes > 0) Formatter.formatShortFileSize(this, videoBytes) else ""
             one != null -> seconds(studio.end(one) - studio.start(one))
+            studio.rows.isEmpty() -> cropSize().let { (size, shape) -> shape ?: size }
             n <= 1 -> seconds(studio.length)
             else -> getString(R.string.clips_seconds, n, studio.length / 1e6)
         }
         saveButton.isEnabled = busy || (pts.isNotEmpty() && began == null)
         saveButton.alpha = if (saveButton.isEnabled) 1f else 0.4f
-        back.isEnabled = picked != null || began != null || ways.isVisible || result.level != null
+        back.isEnabled = picked != null || began != null || ways.isVisible || result.level != null || cropper.open
         strip.invalidateItemDecorations() // marks are drawn over the tiles; the tiles themselves don't change
         result.invalidate()
         showPosition()
@@ -996,6 +1031,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPosition() {
         if (trimming) return
         if (pts.isEmpty()) { showTime(0, ""); return }
+        if (cropper.open) cropSize().let { (size, shape) -> show(time, size, "0000 × 0000"); show(timeSub, shape ?: getString(R.string.crop_free), "00:00") }
         if (onResult) { followStrip(); showTime(result.position / 1000, getString(R.string.of, fmt(studio.length / 1000))); return }
         val f = currentFrame()
         val from = began
@@ -1006,12 +1042,14 @@ class MainActivity : AppCompatActivity() {
 
     /** Digits are all as wide as each other, and each field has room for the longest it can get: the text changes on every frame without a new layout. */
     private fun showTime(ms: Long, sub: String, longest: String = sub) {
-        fun set(v: TextView, text: String, room: String) {
-            if (v.tag != room.length) { v.tag = room.length; v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(room)).toInt() } }
-            if (!v.text.contentEquals(text)) v.text = text
-        }
+        if (cropper.open) return // the pill says the crop's size
         val end = maxOf(ms, pts.lastOrNull()?.div(1000) ?: 0, studio.length / 1000)
-        set(time, fmt(ms), fmt(end)); set(timeSub, sub, longest)
+        show(time, fmt(ms), fmt(end)); show(timeSub, sub, longest)
+    }
+
+    private fun show(v: TextView, text: String, room: String) {
+        if (v.tag != room.length) { v.tag = room.length; v.updateLayoutParams { width = kotlin.math.ceil(v.paint.measureText(room)).toInt() } }
+        if (!v.text.contentEquals(text)) v.text = text
     }
 
     private val quiet = Runnable { note.isVisible = false }
@@ -1047,7 +1085,7 @@ class MainActivity : AppCompatActivity() {
         doJob(when {
             one != null && studio.whole(one) && one.heard && one.volume == Studio.FULL -> newJob(preset, clips = studio.clips.filter { it.id == one.id })
             one != null -> newJob(preset, rows = listOf(one.copy(offset = one.offset - studio.start(one), seen = true)))
-            studio.rows.isEmpty() -> newJob(preset ?: return)
+            studio.rows.isEmpty() -> if (preset != null) newJob(preset) else if (studio.crop != null) newJob(null, rows = listOfNotNull(studio.base)) else return
             studio.plain && studio.blocks.isNotEmpty() -> newJob(preset, clips = studio.clips)
             else -> newJob(preset, rows = studio.rows, music = studio.music)
         })
@@ -1056,7 +1094,7 @@ class MainActivity : AppCompatActivity() {
     /** A new piece of work, with a copy of what it is about: an export of [clips] or [rows], small if there is a [preset]; with neither, the whole video with [preset]. */
     private fun newJob(preset: Compress.Preset?, clips: List<Clip> = emptyList(), rows: List<Studio.Block> = emptyList(), music: Studio.Music? = null) =
         SavedSession.Job(newId(), System.currentTimeMillis(), preset?.id, clips, rows,
-            listOf(SavedSession.Stage(if (clips.isNotEmpty() || rows.isNotEmpty()) SavedSession.EXPORT else SavedSession.COMPRESS)), music)
+            listOf(SavedSession.Stage(if (clips.isNotEmpty() || rows.isNotEmpty()) SavedSession.EXPORT else SavedSession.COMPRESS)), music, studio.crop)
 
     /** Do [job] on the open video: a new one, or one of its project's that didn't end well. */
     private fun doJob(job: SavedSession.Job) {
@@ -1088,10 +1126,10 @@ class MainActivity : AppCompatActivity() {
      * one that ran before says how long it will take.
      */
     private fun waysToSave(): List<SaveMenu.Way>? {
-        val p = probe ?: return null
+        val p = probe?.cropped(studio.crop) ?: return null
         if (Work.running != null) return null // then the button cancels
-        val one = studio.blocks.firstOrNull { it.id == picked }; val changed = studio.rows.isNotEmpty(); val cut = studio.blocks.isNotEmpty()
-        val us = when { one != null -> studio.end(one) - studio.start(one); changed -> studio.length; else -> Taken.durationUs(p.pts) }
+        val one = studio.blocks.firstOrNull { it.id == picked }; val changed = studio.rows.isNotEmpty() || p.crop != null; val cut = studio.blocks.isNotEmpty() || p.crop != null
+        val us = when { one != null -> studio.end(one) - studio.start(one); studio.rows.isNotEmpty() -> studio.length; else -> Taken.durationUs(p.pts) }
         // Whole, with other sound, it keeps the camera's own picture.
         val export = if (cut) Export.bytes(p, us) else videoBytes
         val on = Compress.on(this).map { x -> x to x.size(p, us) }.sortedByDescending { it.second }
@@ -1350,6 +1388,7 @@ class MainActivity : AppCompatActivity() {
     /** The preview was tapped: play what it shows, or pause; from the end, start over. */
     internal fun play() {
         if (pts.isEmpty()) return
+        if (cropper.open) cropping(false)
         haptics.play(Feel.RIDGE)
         if (!onResult) {
             if (player.isPlaying) { player.pause(); return }
@@ -1495,7 +1534,7 @@ class MainActivity : AppCompatActivity() {
 
     /** What was cut and arranged when the open project was removed: only a change to it starts a new one. */
     private var removed: Any? = null
-    private fun work() = listOf(studio.rows, studio.music, began)
+    private fun work() = listOf(studio.rows, studio.music, began, studio.crop)
 
     /** The project as it is now, or null while there is none. */
     private fun sessionNow(): SavedSession? {
@@ -1504,7 +1543,7 @@ class MainActivity : AppCompatActivity() {
         val id = sessionId ?: newId().also { sessionId = it }
         return SavedSession(id, 0, u.toString(), videoName, videoPath, p.pts.size, p.pts.last(), studio.clips, listOfNotNull(picked), began, studio.nextId,
             stripFrame(), timeline.zoom, onResult,
-            if (studio.rows.isEmpty()) null else SavedSession.Edit(studio.rows, studio.edited, result.position, result.layers, studio.music))
+            if (studio.rows.isEmpty()) null else SavedSession.Edit(studio.rows, studio.edited, result.position, result.layers, studio.music), crop = studio.crop)
     }
 
     private fun newId() = stamp() + "-" + java.util.UUID.randomUUID().toString().take(4)
@@ -1557,7 +1596,7 @@ class MainActivity : AppCompatActivity() {
     private fun whatIsIn(s: SavedSession): String {
         val made = s.jobs.sumOf { j -> j.stages.count { it.state == SavedSession.State.SAVED } }
         val clips = if (s.clips.isEmpty()) null else resources.getQuantityString(R.plurals.session_clips, s.clips.size, s.clips.size) + if (s.studio?.edited == true) getString(R.string.with_layers) else ""
-        return listOfNotNull(clips, s.studio?.music?.let { getString(R.string.with_music) }, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
+        return listOfNotNull(clips, s.studio?.music?.let { getString(R.string.with_music) }, s.crop?.let { getString(R.string.with_crop) }, if (made > 0) resources.getQuantityString(R.plurals.files_saved, made, made) else null).joinToString(" · ").ifEmpty { getString(R.string.session_uncut) }
     }
 
     /** "Light failed". */
@@ -1657,19 +1696,20 @@ class MainActivity : AppCompatActivity() {
         val p = probe ?: return
         if (snapshotting) return
         snapshotting = true
+        val crop = studio.crop // what is seen is what the photo shows
         val name = "${baseName}_snapshot_${stamp()}_f$f.png"
         Log.i(TAG, "snapshot: f$f (${fmt(Export.ms(pts, f))}) of $baseName as $name")
         thread(name = "snapshot") {
             val started = now()
             val scratch = File(cacheDir, "snapshot").apply { deleteRecursively(); mkdirs() }
             val png = File(scratch, "frame.png")
-            var pick = timed("snapshot: origin check") { Snapshot.resolve(u, p, f, Uri::parse, ::probeSource) }
+            var pick = timed("snapshot: origin check") { Snapshot.resolve(u, p, f, Uri::parse, ::probeSource, crop = crop) }
             pick.steps.forEach { Log.i(TAG, "snapshot: $it") }
-            var ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, pick.uri), pick.probe, pick.frame, png.path)) {}
+            var ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, pick.uri), pick.probe.cropped(pick.crop), pick.frame, png.path)) {}
             if (!ok && pick.uri != u) { // the original failed after all: the artifact's own frame
                 Log.w(TAG, "snapshot: the original failed, using the artifact itself")
-                pick = Snapshot.Pick(u, p, f, emptyList())
-                ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, u), p, f, png.path)) {}
+                pick = Snapshot.Pick(u, p, f, emptyList(), crop)
+                ok = engine.ffmpeg(Export.snapshotArgs(engine.input(this, u), p.cropped(crop), f, png.path)) {}
             }
             val taken = Taken.ofFrame(pick.probe, pick.frame)
             val saved = runCatching {
