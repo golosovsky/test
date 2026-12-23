@@ -43,7 +43,7 @@ class UiTest {
         // The ruler: whole seconds at 1 s per tile, spaced so labels never crowd.
         a.strip.drawToBitmap()
         assertTrue("ruler ${a.ruler.drawn}", a.ruler.drawn.size >= 2 && a.ruler.drawn.all { Regex("\\d:\\d\\d").matches(it) } && "0:00" in a.ruler.drawn)
-        assertEquals(File(DesktopEngine.video).nameWithoutExtension, text(R.id.project_name))
+        assertEquals("called after the moment it was made", a.whenMade(a.createdMs), text(R.id.project_name)); assertTrue(System.currentTimeMillis() - a.createdMs in 0..600_000)
         assertEquals("0:00.000", text(R.id.time)); assertEquals("f0", text(R.id.time_sub))
         assertEquals("nothing cut: the whole video is what Save is about", a.probe!!.pts.last() + Export.frameUs(a.probe!!.pts), a.result.length)
         assertEquals("Compress", text(R.id.save_title)); assertEquals(android.text.format.Formatter.formatShortFileSize(a, File(DesktopEngine.video).length()), text(R.id.save_sub))

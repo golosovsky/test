@@ -17,7 +17,9 @@ import java.nio.ByteBuffer
  */
 object Dates {
     private val ff by lazy { DesktopEngine(DesktopEngine.ffDir) }
-    private val source by lazy { DesktopEngine.video.let { Export.parseProbe(ff.ffprobe(Export.probeStreamsArgs(it)), ff.ffprobe(Export.probeFramesArgs(it)))!! } }
+    /** The reference videos, any of which a file may be made of. */
+    private val sources by lazy { File(DesktopEngine.video).parentFile!!.listFiles { f -> f.extension == "mp4" }!!.associateWith { it.path.let { p -> Export.parseProbe(ff.ffprobe(Export.probeStreamsArgs(p)), ff.ffprobe(Export.probeFramesArgs(p)))!! } } }
+    private fun start(p: Export.Probe) = p.creationUs!! - (p.pts.last() - p.pts.first() + Export.frameUs(p.pts))
     private val checked = HashSet<String>()
 
     fun assertAll() = FakeMediaStore.files.forEach { (uri, f) ->
@@ -25,16 +27,19 @@ object Dates {
     }
 
     private fun assertDated(uri: Uri, f: File) {
-        val p = source; val stamp = p.creationUs!!; val start = stamp - (p.pts.last() - p.pts.first() + Export.frameUs(p.pts))
         val taken = FakeMediaStore.taken[f]; assertNotNull("${f.name}: Gallery isn't told when it was filmed", taken)
+        // Its own video, if its name or its origin says which; of several, the first seen in it.
+        val made = if (f.extension == "mp4") Export.parseProbe(ff.ffprobe(Export.probeStreamsArgs(f.path)), "0\n")!!.origin else null
+        val named = sources.keys.firstOrNull { f.name.startsWith(it.nameWithoutExtension) || made?.source == Uri.fromFile(it).toString() }
+        val p = sources.getValue(named ?: File(DesktopEngine.video)); val stamp = p.creationUs!!; val start = start(p)
         assertTrue("${f.name}: $taken is while it was filmed, ${start / 1000}..${stamp / 1000}", taken!! / 1000 in start / 1_000_000..stamp / 1_000_000)
         when (f.extension) {
             "mp4" -> {
                 val dates = mp4Dates(f)
                 assertEquals("${f.name}: a date for the file and two for each track", setOf("mvhd", "tkhd", "mdhd"), dates.map { it.first }.toSet())
                 dates.forEach { (box, s) -> assertEquals("${f.name}: $box", taken / 1000, s) }
-                val o = Export.parseProbe(ff.ffprobe(Export.probeStreamsArgs(f.path)), "0\n")!!.origin
-                if (o == null || o.source == Uri.fromFile(File(DesktopEngine.video)).toString()) {
+                val o = made
+                if (o == null || sources.keys.any { o.source == Uri.fromFile(it).toString() }) {
                     val exact = if (o?.clips?.size == 1 && o.kind != Origin.COMPRESS) start + p.pts[o.clips[0].first] else stamp
                     assertEquals("${f.name}: of ${o?.kind} ${o?.clips}", exact / 1_000_000, taken / 1000) // MP4 keeps whole seconds, so a smaller copy has no more
                 }

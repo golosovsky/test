@@ -333,7 +333,7 @@ class MainActivity : AppCompatActivity() {
         if (Work.listener === showWork) Work.listener = null
         frameLog.stop()
         mixer.shutdown(); lanes.shutdown()
-        mixRun++ // a mix still running throws its result away
+        mixRun++; openRun++ // a mix or a probe still running throws its result away
         resultPlayer?.exo?.release()
         player.release()
         super.onDestroy()
@@ -393,7 +393,7 @@ class MainActivity : AppCompatActivity() {
                 if (p != null && saved != null) resumeSession(saved, p)
                 opening = false; coming = null
                 keepSession("opened")
-                toAdd.let { all -> toAdd = emptyList(); if (p != null && all.isNotEmpty()) addVideos(all) }
+                toAdd.let { all -> toAdd = emptyList(); if (p != null && all.isNotEmpty()) addVideos(all, stay = true) }
                 songToAdd?.let { songToAdd = null; if (p != null) addSong(it) }
                 again?.let { (id, job) -> again = null; if (id == sessionId) doJob(job) }
             }
@@ -445,8 +445,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun askToAdd() { if (began != null) return; haptics.play(Feel.DETENT); pause(); adding = true; pickVideos() }
 
-    /** More videos for this project: each one is on the row as soon as all are read, and the first of them on the strip. One that is in it already is only gone to. */
-    internal fun addVideos(all: List<Uri>) {
+    /** More videos for this project: they are on the row as soon as all are read, and the first of them on the strip, unless it is to [stay]. One that is in it already is only gone to. */
+    internal fun addVideos(all: List<Uri>, stay: Boolean = false) {
         if (opening || probe == null) { toAdd = toAdd + all; return }
         val run = openRun; val started = now()
         val new = all.distinct().filter { u -> videos.none { it.uri == u } }
@@ -467,7 +467,7 @@ class MainActivity : AppCompatActivity() {
                 Log.i(TAG, "video: ${added.size} of ${new.size} added in ${now() - started} ms: ${added.joinToString()}")
                 if (first == null) return@runOnUiThread
                 haptics.play(Feel.DETENT)
-                if (began == null) switchTo(first!!)
+                if (began == null && !stay) switchTo(first!!)
                 edited("${added.size} videos added")
                 applyLaneStyle()
             }
@@ -1467,8 +1467,8 @@ class MainActivity : AppCompatActivity() {
                 buttons(false)
             } else {
                 list.layoutManager = LinearLayoutManager(context)
-                list.addItemDecoration(lines())
                 if (title == R.string.tab_sessions) {
+                    list.addItemDecoration(lines())
                     list.adapter = rows; list.itemAnimator = null
                     findViewById<View>(R.id.sheet_quiet)!!.isVisible = false
                     button(R.id.sheet_loud, R.string.new_project) { closeSheet(); pickVideos() }
@@ -1810,11 +1810,11 @@ class MainActivity : AppCompatActivity() {
     private var sessionText: String? = null
     /** The project's name, or null if it has only its video's: one from before 0.25.0. */
     private var title: String? = null
-    private var createdMs = 0L
+    internal var createdMs = 0L
     private fun projectTitle() = title ?: known.values.firstOrNull()?.base ?: ""
     private fun showName() { projectName.text = projectTitle(); projectName.requestLayout() } // its width follows the name
     /** "23 Dec 2026, 14:05", as the phone writes it. */
-    private fun whenMade(ms: Long): String = DateUtils.formatDateTime(this, ms, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME)
+    internal fun whenMade(ms: Long): String = DateUtils.formatDateTime(this, ms, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_YEAR or DateUtils.FORMAT_ABBREV_MONTH or DateUtils.FORMAT_SHOW_TIME)
     /** The session waiting for one of its videos, by number, to be picked again. */
     private var relink: Pair<SavedSession, Int>? = null
 

@@ -185,12 +185,13 @@ class SessionsTest {
             waitUntil { a.probe != null }
             flush(); assertEquals(listOf(a.sessionId, a.sessions.list().last().id), a.sessions.list().map { it.id })
             projects(); settle(); shotSheet("23_projects")
-            assertEquals(2, a.rows.rows.size); assertEquals("Open now · only looked at", a.rows.rows[0].details)
+            assertEquals(2, a.rows.rows.size); assertEquals("Only looked at", a.rows.rows[0].said); assertTrue(a.rows.rows[0].open)
             val row = a.rows.rows[1]
-            assertEquals("holiday.mp4", row.title); assertEquals("Today · 3 clips, layers", row.details); assertNull(row.retry)
+            val holiday = a.sessions.list().first { it.name == "holiday.mp4" }
+            assertEquals(a.whenMade(holiday.createdMs), row.title); assertEquals("3 clips, layers", row.said); assertNull(row.retry)
             a.closeSheet(); cut(40, 50)
             projects()
-            assertEquals("the last used first", listOf(File(DesktopEngine.video).name, "holiday.mp4"), a.rows.rows.map { it.title })
+            assertEquals("the last used first", listOf(File(DesktopEngine.video), copy), a.rows.rows.map { File(it.videos.single().path!!) })
             a.rows.rows[1].onClick!!(); assertBack(rows, at)
             settle(); shot("24_project_restored")
             assertEquals("the edit left behind is kept too", listOf(40..50), a.sessions.list().first { it.name != "holiday.mp4" }.clips.map { it.frames })
@@ -265,13 +266,13 @@ class SessionsTest {
             assertEquals("a copy of what was asked for", listOf(40..44, 10..19), failed.clips.map { it.frames })
             for (c in 1..2) { tapClip(c); tap(R.id.bin) }; cut(100, 101) // the edit moves on
             projects(); settle(); shotSheet("25_try_again")
-            assertEquals("Open now · Export failed", a.rows.rows.single().details)
+            assertEquals("Export failed", a.rows.rows.single().said)
             broken = false
             a.rows.rows[0].retry!!(); val done = made()
             assertEquals("the same job", failed.id, done.id); assertEquals(SavedSession.State.SAVED, done.state(null))
             assertEquals((40..44).toList() + (10..19), ExportTest.identify(file(done).path).first)
             assertEquals(file(done).length(), done.at.bytes); assertEquals(file(done).name, done.at.name)
-            projects(); assertEquals(1, a.rows.rows.size); assertEquals("Open now · 1 clip · 1 file saved", a.rows.rows[0].details); a.closeSheet()
+            projects(); assertEquals(1, a.rows.rows.size); assertEquals("1 clip · 1 file saved", a.rows.rows[0].said); a.closeSheet()
             a.save(Compress.preset("h264q")); assertEquals(SavedSession.State.SAVED, made().state(null)); assertEquals("h264q", made().preset)
             assertEquals(2, a.sessions.load(id)!!.jobs.size)
         } } }
@@ -279,10 +280,11 @@ class SessionsTest {
         val cut = store().load(id)!!.jobs.first().let { it.copy(id = "cut", stages = listOf(SavedSession.Stage(SavedSession.EXPORT, SavedSession.State.RUNNING))) }
         Sessions.io.submit { store().began(id, cut); Sessions.live = null }.get()
         ActivityScenario.launch<MainActivity>(Intent(context, MainActivity::class.java)).use { app -> app.onActivity { a -> Phone.on(a) {
-            waitUntil { shown(R.id.note) }
-            assertTrue(text(R.id.note_text).contains("cut short")); assertNull("told once", store().cutShort())
+            val said = { a.findViewById<android.widget.TextView>(com.google.android.material.R.id.snackbar_text) }
+            waitUntil { said() != null }
+            assertTrue(said().text.toString().contains("cut short")); assertNull("told once", store().cutShort())
             projects()
-            assertEquals("Today · Export was cut short", a.rows.rows.single().details)
+            assertEquals("Export was cut short", a.rows.rows.single().said)
             a.rows.rows[0].retry!!(); waitUntil { a.exporting } // opens the project first
             made().let { assertEquals("cut", it.id); assertEquals(SavedSession.State.SAVED, it.state(null)); assertEquals(15, ExportTest.identify(file(it).path).first.size) }
             assertEquals("the edit itself is as it was", listOf(100..101), a.studio.clips.map { it.frames })

@@ -96,7 +96,8 @@ object Work {
             Sessions.live = job.id
             val first = job
             write { sessions.began(project!!, first) }
-            worker = thread(name = "work", start = false) { work() }.also { it.start() }
+            worker = thread(name = "work", start = false) { work() }
+            worker.start() // only now: it may be cancelled at once, by its name
             listener?.invoke(state!!)
         }
 
@@ -142,7 +143,7 @@ object Work {
         }
 
         private fun name() = when {
-            job.title != null -> job.title!!.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "-").let { t -> job.preset?.let { Compress.fileName(t, stamp(), Compress.preset(it)) } ?: Export.studioName(t, stamp()) }
+            job.title != null -> job.title!!.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "-").replace(Regex("\\p{Z}"), " ").let { t -> job.preset?.let { Compress.fileName(t, stamp(), Compress.preset(it)) } ?: Export.studioName(t, stamp()) }
             job.preset != null -> Compress.fileName(source.name, stamp(), Compress.preset(job.preset!!))
             job.rows.isNotEmpty() -> Export.studioName(source.name, stamp())
             else -> Export.fileName(source.name, stamp(), job.clips.map { it.id })

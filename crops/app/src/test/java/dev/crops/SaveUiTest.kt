@@ -89,7 +89,7 @@ class SaveUiTest {
         tap(a.shutter); waitUntil { !a.snapshotting }; assertSnapshot(FakeMediaStore.files.getValue(a.lastSnapshot!!), two.first)
         assertEquals("two joined: the original's date", ExportTest.probe.creationUs!! / 1000, FakeMediaStore.taken[out])
         turnWheel(-2); turnWheel(+6); assertTrue(a.timeline.perFrame); settle(); assertAllTilesExact(); shot("08g_working_on_export")
-        projects(); a.sheet!!.findViewById<View>(R.id.sheet_quiet)!!.performClick(); assertEquals(SettingsActivity::class.java.name, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.component!!.className)
+        touches = 0; tap(R.id.gear); assertEquals(1, touches); assertEquals(SettingsActivity::class.java.name, org.robolectric.Shadows.shadowOf(a).nextStartedActivity.component!!.className)
 
     }
 

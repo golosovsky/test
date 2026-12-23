@@ -125,7 +125,10 @@ class Phone(val a: MainActivity) {
 
     /** Everything written so far is in its file, and what waited for it on the screen is done. */
     fun flush() { idle(); Sessions.io.submit {}.get(); idle() }
-    fun projects() { a.closeSheet(); tap(R.id.project); flush() }
+    /** The list of projects: the start screen if that is there, else the sheet. */
+    fun projects() { if (!a.starting) { a.closeSheet(); tap(R.id.project) }; flush() }
+    /** What a project's row says of it, below when it was made. */
+    val ProjectRow.said get() = details.lines().let { (made, what) -> assertTrue(made, made.startsWith("Made ")); what }
 
     fun shot(name: String, root: View = a.window.decorView) =
         File("build/screens").apply { mkdirs() }.resolve("$name.png").outputStream().use { root.drawToBitmap().compress(Bitmap.CompressFormat.PNG, 100, it) }

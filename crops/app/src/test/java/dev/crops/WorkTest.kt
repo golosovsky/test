@@ -184,7 +184,7 @@ class WorkTest {
             for (stages in listOf(listOf(SavedSession.Stage(EXPORT, SavedSession.State.RUNNING)), listOf(done.at, SavedSession.Stage(COMPRESS, SavedSession.State.RUNNING)))) {
                 Sessions.io.submit { store.began(id, done.copy(stages = stages)); Sessions.live = null }.get()
                 projects(); engine.runs.clear()
-                assertEquals("Open now · Everyday was cut short", a.rows.rows[0].details); settle(); shotSheet("25b_projects_try_again")
+                assertEquals("Everyday was cut short", a.rows.rows[0].said); settle(); shotSheet("25b_projects_try_again")
                 a.rows.rows[0].retry!!(); ended()
                 store.load(id)!!.jobs.last().let { assertEquals(listOf(EXPORT), it.stages.map { s -> s.what }); assertEquals(SavedSession.State.SAVED, it.state(null)); assertEquals((10..19).toList(), ExportTest.identify(file(it.at).path).first) }
             }

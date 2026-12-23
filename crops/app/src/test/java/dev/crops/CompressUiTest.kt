@@ -47,7 +47,7 @@ class CompressUiTest {
 
         // Open it: the whole app now works on the compressed video, and a photo there comes from the original, frame for frame.
         open(small)
-        assertEquals(a.uri, a.player.currentMediaItem!!.localConfiguration!!.uri); assertEquals(small.nameWithoutExtension, text(R.id.project_name))
+        assertEquals(a.uri, a.player.currentMediaItem!!.localConfiguration!!.uri); assertEquals(small.nameWithoutExtension, a.video!!.base)
         assertEquals("a fresh start", 0, a.studio.clips.size); assertEquals(Origin.COMPRESS, a.probe!!.origin!!.kind)
         settle(); assertAllTilesExact(); at(63)
         tap(a.shutter); waitUntil { !a.snapshotting }
