@@ -80,6 +80,23 @@ class UiTest {
         assertEquals(56 * d * a.timeline.tileScale / Timeline.tileUs(a.timeline.level.toFloat(), Export.frameUs(a.probe!!.pts)), a.result.scale, a.result.scale * 0.02)
     }
 
+    /** The last tile was drawn whole however little of it was filmed: the strip went on past the end, and could be dragged there (0.22.0, the owner's recording). */
+    @Test fun theStripEndsWhereTheVideoDoes() = Phone.open {
+        val s = a.strip; val last = a.probe!!.pts.lastIndex; val frame = Export.frameUs(a.probe!!.pts)
+        for (level in 2..Timeline.LEVELS.lastIndex) for (z in listOf(level.toFloat(), minOf(level + 0.3f, Timeline.LEVELS.lastIndex.toFloat()))) {
+            at(last); a.zoomTo(z); settle(); s.measureAndLayout()
+            val px = a.result.scale * frame // one frame's width
+            fun end() = (s.getChildAt(s.childCount - 1).right - s.width / 2f)
+            assertEquals("last tile is on screen", a.timeline.tileCount - 1, s.getChildAdapterPosition(s.getChildAt(s.childCount - 1)))
+            assertEquals("zoom $z: the end is one frame after the line", if (a.timeline.perFrame) px / 2 else px, end().toDouble(), 2.5)
+            s.scrollBy(5000, 0); assertEquals("zoom $z: nothing to drag into after it", 0f, end(), 1.5f); assertEquals(last, a.frameUnderPlayhead())
+            a.centerOn(last - 5); s.measureAndLayout(); assertEquals(last - 5.0, a.frameUnderPlayhead()!!.toDouble(), 1 + 1.5 / px)
+        }
+        a.zoomTo(6f); at(last); settle(); shot("09_strip_end")
+        val l = a.loudness!!; assertTrue("the sound's line goes to the end: ${l.ms.last()} of ${a.probe!!.pts.last() / 1000}", l.ms.last() > a.probe!!.pts.last() / 1000 - 100)
+        assertTrue("one point each 100 ms", l.ms.toList().zipWithNext().drop(2).all { (x, y) -> y - x in 99.0..101.0 })
+    }
+
     /** Hold for a clip, slide to lock, the way back, trim, bin, undo: each with one finger. */
     @Test fun theShutterCutsAndGripsTrim() = Phone.open {
         val s = a.shutter

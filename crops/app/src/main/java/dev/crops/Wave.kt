@@ -89,6 +89,8 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
                     lufs += (line.substringAfter('=').toFloatOrNull() ?: FLOOR).coerceAtLeast(FLOOR)
                 }
             }
+            // The last window's middle lies 200 ms before its end: what it measured holds until there, so the line ends with the sound.
+            if (ms.isNotEmpty()) { val end = t * 1000 + 100; for (back in doubleArrayOf(100.0, 0.0)) if (end - back > ms.last()) { ms += end - back; lufs += lufs.last() } }
             return Loudness(ms.toDoubleArray(), lufs.toFloatArray())
         }
     }

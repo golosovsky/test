@@ -5,7 +5,7 @@ each pointer names; this page only says what is true **now**.
 
 **Keep it true:** update it in the same commit as the work. Rewrite lines, don't append: history belongs in [CHANGELOG.md](CHANGELOG.md) and `git log`. Say how each claim is known. One screen, no more.
 
-_Last updated: 2026-12-22, version 0.22.0, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
+_Last updated: 2026-12-23, version 0.22.1, branch `claude/optimistic-darwin-6nk9iy` (goes on from `claude/jolly-tesla-w0ezei`)._
 
 ## In short
 
@@ -29,6 +29,7 @@ _Last updated: 2026-12-22, version 0.22.0, branch `claude/optimistic-darwin-6nk9
 | tested here, **not yet on the phone** | Saving the result, and saving while minimized | [STUDIO.md](STUDIO.md), `WorkService.kt` |
 | tested here, **not yet on the phone** | Save's menu in one touch, the card of the two stages, the preset list, the two sheets | `SaveMenu.kt`, `JobCard.kt`, `Lists.kt`, `WorkTest`, `SaveUiTest` |
 | tested here, **not yet on the phone** | Export, then compress: two files, each saved on its own, Try again does only the rest; Cancel is over at once | `Work.kt`, `WorkTest` |
+| from the owner's recording; the fix is tested here, **not yet on the phone** | The strip ends where the video does (0.22.1) | `MainActivity.tileWidth`, `UiTest.theStripEndsWhereTheVideoDoes` |
 | tested here, **not yet on the phone** | Music: a song from the phone under the clips or the whole video (0.22.0) | [STUDIO.md](STUDIO.md), [design/3-music](design/3-music/README.md), `MusicUiTest` |
 | tested here, **not yet on the phone** | How loud each row is: hold its speaker (0.22.0) | `ResultView.unfold`, `MusicUiTest` |
 | from the owner's log; the fix is tested here with a pretend decoder, **not yet on the phone** | No YouTube copy of an export; no frames lost in a smaller file (0.22.0) | `Compress.kt`, `Work.either`, [QUIRKS](devices/galaxy-s25-fe/QUIRKS.md) |
@@ -40,10 +41,8 @@ _Last updated: 2026-12-22, version 0.22.0, branch `claude/optimistic-darwin-6nk9
 ## Open questions, for a log from the phone
 
 - Does installing over 0.15.0 or later keep every saved session, and does an export cut short by Android come back with Try again? Only faked in tests.
-- How long does the list take? Look for `projects: N, ... read in`.
 - Does saving use the hardware encoder with 4 clips per batch, and how fast is it? Look for `work: trying` and `x real time`.
 - Is Fast worth having after an export? It asks for 7 Mbit/s, the export for 8. Look for `work: compress SAVED` and its bytes.
-- What exactly is the phone? The first lines of any log from 0.20.0 on say it (`Device.kt`): chip, cores, codec limits, whether the encoder has a constant-quality mode (`modes [CQ`; Fast could then drop its fixed bit rate), and which vibrations the motor has. Put them into [devices/](devices/galaxy-s25-fe/README.md).
 - Are the sizes Save promises about right for Fast? The others are measured, Fast is 7 Mbit/s taken at its word.
 - How long after pressing the shutter does the video play? Look for `shutter: playing`. On a desktop 2 to 5 ms after the hold is recognised, but without a real decoder.
 - How long after tapping the speaker does the sound change? Expected about half a second: the mix, then the speaker's buffer.
@@ -56,7 +55,7 @@ _Last updated: 2026-12-22, version 0.22.0, branch `claude/optimistic-darwin-6nk9
 
 ## Next move
 
-0.22.0 is published and waits for the owner's word: adding a song, how its row and the volume slide feel, and a smaller file of an export (does the log still say `frames came through MediaCodec`?). Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
+0.22.1 is published and waits for the owner's word: adding a song, how its row and the volume slide feel, and a smaller file of an export (does the log still say `frames came through MediaCodec`?). Still open from 0.21.3: minimizing while playing on both timelines, the end of a video, and minimizing with the shutter held (untested; the clip should wait, locked).
 
 Step 6 of the [HANDOFF](design/2-second-redesign/HANDOFF.md) needs the owner: how the shutter, the lock, the slide in Save's menu and each vibration feel (all in one table in `Haptics.kt`). Ask for a log after a save too, then settle the open questions above.
 

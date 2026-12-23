@@ -4,6 +4,12 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.22.1] - 2026-12-23
+
+### Fixed
+- **The strip went on past the end of the video,** by up to one tile, and could be dragged there: the time stood still, and it sprang back when let go. Its last picture is now only as wide as what was filmed, so the strip and the result end together, at every zoom.
+- The sound's line stopped up to 0.3 s before the end. It now goes on for as long as there is sound.
+
 ## [0.22.0] - 2026-12-22
 
 ### Added

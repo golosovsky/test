@@ -12,7 +12,9 @@ fill it in from the next shared log.
 |---|---|
 | Model | Samsung Galaxy S25 FE |
 | Android | 17 (camera files carry `com.android.version=17`) |
-| SoC | Samsung Exynos (codecs are `c2.exynos.*`); exact model string **unknown** (`Build.SOC_MODEL`, logged at start) |
+| SoC | Samsung s5e9945 (board `r13s`, model SM-S731B); 10 cores: 4 × 0xd80 at 1.96 GHz, 5 × 0xd81 at 2.6 to 2.9 GHz, 1 × 0xd82 at 3.2 GHz |
+| Memory | 7204 MB; 256 MB heap for an app |
+| Vibration motor | strength can be set; click, tick and low tick 20 ms, thud 300, spin 130, quick rise 150, slow rise 500, quick fall 100 |
 | Screen | 1080 × 2340 px, 2.625 px/dp (420 dpi); window 1080×2340 (`VRI[MainActivity]` relayout) |
 | Player surface | 698 × 1241 px for a portrait 1080p video, at x=191 y=97 (SurfaceView in the Crops tab) |
 | Time zone | UTC+1 in December (`com.samsung.android.utc_offset=+0100`) |
@@ -26,7 +28,7 @@ UiTest sizes its Robolectric screen to match (`RulerTest`: a 56 dp tile = 147 px
 |---|---|
 | HEVC decode (MediaCodec through FFmpeg `hevc_mediacodec -ndk_codec 1`) | `c2.exynos.hevc.decoder` (Codec2) |
 | AAC decode (ExoPlayer) | `c2.android.aac.decoder` (Google software) |
-| Hardware encoders | `hevc_mediacodec` / `h264_mediacodec` work (the "HEVC hardware" preset succeeded); full encoder list **unknown** (logged at start) |
+| Hardware encoders | `hevc_mediacodec` / `h264_mediacodec` work (the "HEVC hardware" preset succeeded); `c2.exynos.hevc.encoder` and `c2.exynos.h264.encoder` offer VBR and CBR, **no constant quality** (only Google's slow software HEVC encoder has CQ), so Fast keeps its bit rate (log of 0.22.0) |
 
 Log noise that is expected and harmless: `Codec2Buffer: ConstGraphicBlockBuffer::canCopy: wrapped ; buffer ref doesn't exist`
 (every decoded frame), `BufferPoolAccessor2.0` evictor lines, and swscaler's

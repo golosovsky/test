@@ -471,7 +471,7 @@ class MainActivity : AppCompatActivity() {
         val cx = strip.width / 2f
         val child = strip.findChildViewUnder(cx, strip.height / 2f) ?: return null
         val tile = strip.getChildAdapterPosition(child).takeIf { it >= 0 } ?: return null
-        return timeline.frameAt(tile, (cx - child.left) / child.width)
+        return timeline.frameAt(tile, ((cx - child.left) / tilePx).toFloat())
     }
 
     private fun scrubTo(frame: Int) {
@@ -525,7 +525,13 @@ class MainActivity : AppCompatActivity() {
 
     /** The strip's tile width at the current zoom, exact. Whole tiles differ by a pixel so that the strip stays exact. */
     private val tilePx get() = tileWidth * timeline.tileScale
-    private fun tileWidth(i: Int) = Math.round((i + 1) * tilePx).toInt() - Math.round(i * tilePx).toInt()
+    private fun tileWidth(i: Int): Int {
+        val left = Math.round(i * tilePx).toInt()
+        if (i < timeline.tileCount - 1) return Math.round((i + 1) * tilePx).toInt() - left
+        // The last one is only as wide as what was filmed: the strip ends where the video does, and can't be dragged past it.
+        val end = timeline.edge(pts.size).let { it.first + it.second.toDouble() }
+        return (Math.round(end * tilePx).toInt() - left).coerceAtLeast(1)
+    }
 
     /** Screen x of the strip's position 0, from any tile on screen: position p is at this + p * [tilePx]. */
     private fun stripOrigin(rv: RecyclerView): Double? {
@@ -1796,7 +1802,7 @@ class MainActivity : AppCompatActivity() {
 
     /**
      * The clips, drawn over the strip at their exact frames (RecyclerView's own overlay hook), the one being made too. All
-     * tiles are equally wide, so any visible tile gives the x of any strip position. The picked clip has a white frame and grips.
+     * tiles but the last are equally wide, so any visible tile gives the x of any strip position. The picked clip has a white frame and grips.
      */
     private inner class Marks : RecyclerView.ItemDecoration() {
         private val fill = android.graphics.Paint()
