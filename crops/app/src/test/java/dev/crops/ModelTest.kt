@@ -79,6 +79,18 @@ class ModelTest {
         assertTrue(l.lufs[300] > l.lufs[70])
     }
 
+    /** What the owner saw on the phone: people talk, and the line lies flat, because something else was louder. */
+    @Test fun speechShowsBesideABangAndInAQuietRoom() {
+        for (room in listOf(-35f, -70f)) {
+            val lufs = FloatArray(600) { room + (it % 3) * 0.5f }
+            for (i in 200 until 230) lufs[i] = room + 9 // a word, 9 LU over the room
+            for (i in 400 until 405) lufs[i] = room + 34 // a door
+            val h = Loudness(DoubleArray(600) { it * 100.0 }, lufs).events
+            assertTrue("$room: speech ${h[215]}", h[215] in 0.4f..0.8f); assertTrue("$room: the door is taller ${h[402]}", h[402] > h[215] + 0.2f)
+            assertTrue("$room: the room is ground", h[100] < 0.05f && h[300] < 0.05f)
+        }
+    }
+
     @Test fun eventlessAudioStaysFlat() {
         val rnd = java.util.Random(2)
         val e = Loudness(DoubleArray(600) { it * 100.0 }, FloatArray(600) { -35f + rnd.nextFloat() * 4 - 2 }).events

@@ -53,7 +53,7 @@ round that is a second clip of the same moment, hidden or muted.
 
 ## Two stages: export, then compress
 
-The owner's rule: these are two acts, never one.
+The owner's rule: these are two acts, never one. **Replaced in 0.23.0:** one run makes one file ([why](../../README.md#compress-shrink-a-video-without-a-visible-loss)).
 
 1. **Export** runs first and is saved as a file of its own, at once.
 2. **Compress** then makes a second, smaller file from that export.

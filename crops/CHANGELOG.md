@@ -4,6 +4,17 @@ All notable changes to Crops. The format follows [Keep a Changelog](https://keep
 
 Versions before 0.7.0 were numbered afterwards, one per APK that was published.
 
+## [0.23.0] - 2026-12-23
+
+### Changed
+- **Cutting and compressing are one run and one file.** A preset after a cut is made straight from the camera's frames: better, 7–12% smaller and faster than compressing an export. It no longer saves the export too; Original makes that one.
+- **The presets are new:** Everyday (looks the same, about 35% of the size), Light (about 24%), Archive (about 15%, very slow), and Cool, the phone's video chip, off at first. Small, Night and YouTube are gone. Any of them can be on. All keep 1080p.
+- **The sound's line shows speech.** It is no longer scaled to the loudest moment, and very quiet clips count too. Louder background noises show more often as well.
+- Save's menu says how long a preset will take, once it has run on this phone.
+
+### Fixed
+- A compressed file can't get bigger than the video: presets never use more bits than it has, and a video that is small already isn't offered a second loss.
+
 ## [0.22.1] - 2026-12-23
 
 ### Fixed

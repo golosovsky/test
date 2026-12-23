@@ -2,7 +2,7 @@
 
 A minimal Android video clipper. FFmpeg 9.1 runs on the phone and does all the work; the app is a thin layer of glue code.
 
-Version 0.22.1. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+Version 0.23.0. Where the project stands: [STATE.md](STATE.md). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
 
 **Install:** download [`Crops.apk`](Crops.apk) on the phone, open it, and allow "Install unknown apps" for your browser or file manager when Android asks. The APK is arm64-only and targets the Galaxy S25 FE (Android 11+).
 
@@ -51,14 +51,22 @@ At 1 s per tile or finer, the app asks FFmpeg for the frames around what's on sc
 
 ## Audio lane: events above the background
 
-A plain loudness meter is accurate but busy: a street, wind or a hum fills the lane all the time, and the moment someone laughs is a small bump on top. Editors solve this with the same few steps, and the **events** look uses them on FFmpeg's EBU R128 loudness (one point per 100 ms, the same data as the area look, so no extra FFmpeg run):
+A plain loudness meter is accurate but busy: a street, wind or a hum fills the lane all the time, and a voice is a small bump on top. The **events** look finds the background and shows what rises above it, on FFmpeg's EBU R128 loudness (one point per 100 ms, the same data as the area look, so no extra FFmpeg run):
 
-1. **Baseline (noise floor):** for every point, the 20th percentile of the loudness within ±5 s. That's the local background, and it becomes the ground: drawn as nothing. Being local, it follows the video from a quiet room to a busy street (signal processing calls this baseline correction or detrending).
-2. **Gate:** only what rises more than 3 LU (dB) above that floor counts, like a noise gate.
-3. **Normalise:** the rise is divided by the 98th percentile of all rises (a robust maximum, so one shout doesn't flatten everything else), never less than 12 LU, so a video without events isn't blown up into noise.
-4. **Expand:** the result is raised to the power 1.5, a downward expander (the opposite of a compressor): small bumps shrink, spikes stand out.
+1. **Baseline (noise floor):** for every point, the 20th percentile of the loudness within ±5 s. That's the local background, drawn as nothing. Being local, it follows the video from a quiet room to a busy street.
+2. **Gate:** only what rises more than 2.5 LU (dB) above that floor counts.
+3. **Compress:** the rise *r* becomes *r*² / (*r*² + 5²). Speech, 5 to 15 LU over the background, takes most of the height, and a bang still stands above a word. Dividing by the running background and then compressing is the idea of [PCEN](https://arxiv.org/abs/1607.05666), made for hearing speech from afar.
 
-The loudness meter is already on a decibel (log) scale, the scale Premiere Pro's "Logarithmic Waveform Scaling" timeline option switches to. Steps 1–4 run once when the meter's points arrive, off the UI thread: 69–81 ms for an hour of audio on the desktop JVM, a few ms for a typical clip; drawing costs the same as the area look. `ModelTest` checks it on a synthetic quiet room then busy street: the background is ground in both, and the room's events are as tall as the street's.
+Until 0.22 the line was scaled to the video's loudest events and then *expanded*, which pushed voices down; everything under −60 LUFS was thrown away too, and quiet phone clips lie at −70 to −43. Scored on clean speech at known moments mixed into eight real noises (traffic, park, café, square, bus, car, kitchen, air conditioner; [MS-SNSD](https://github.com/microsoft/MS-SNSD)), the share of moments drawn over a visible height:
+
+| | Speech as loud as the noise | 5 dB louder | 12 dB louder | Noise alone |
+|---|---|---|---|---|
+| until 0.22 | 0% | 17% | 86% | 1% |
+| now | 88% | 97% | 100% | 14% |
+
+The price is the last column: passing cars and clatter show more often. Tried and left out: RNNoise (FFmpeg's `arnndn`), 3 points better in an earlier round at five times the time and with a model to ship; `dynaudnorm`, `speechnorm`, `compand` and `afftdn`, which lit up plain noise 64–76% of the time.
+
+The loudness meter is already on a decibel (log) scale, the scale Premiere Pro's "Logarithmic Waveform Scaling" timeline option switches to. Steps 1–3 run once when the meter's points arrive, off the UI thread: 69–81 ms for an hour of audio on the desktop JVM, a few ms for a typical clip; drawing costs the same as the area look. `ModelTest` checks it on a synthetic quiet room then busy street: the background is ground in both, and the room's events are as tall as the street's.
 
 ## Compress: shrink a video without a visible loss
 
@@ -69,31 +77,31 @@ One FFmpeg run per video, the whole file, with the phone's own decoder (MediaCod
 - keeps the file's tags (`-map_metadata 0`: date, location) and writes the index first (`+faststart`),
 - keeps HDR (PQ/HLG) video 10-bit; 8-bit presets are greyed for it and say why.
 
-Presets, most useful first. Size is the share of the original's bytes; SSIM is luma SSIM against the original, frame for frame (1 = identical; above ~0.98 is generally invisible on a phone); speed is desktop FFmpeg on 4 Xeon cores, 1080p:
+**Cutting and compressing are one run.** FFmpeg decodes, sends the frames through a chain of filters (cut, join, scale) and encodes them once, so doing it all together costs one encode; doing it in steps costs one for each. Measured with a cut, a crop and Everyday on the three clips below:
 
-| Preset | FFmpeg video options | Size | SSIM | Speed | Pros | Cons |
-|---|---|---|---|---|---|---|
-| **Fast** (recommended) | `hevc_mediacodec -bitrate_mode vbr -b:v 7M` (10.5M above 30 fps), 1 s GOP | ~50% | phone only | phone only | many times faster, cool, low battery | bigger; quality depends on the chip |
-| **Small** | `libx265 -preset fast -crf 24` Main 10, `hvc1` | 15–24% | 0.979–0.982 | 10–13 fps (~3 without NEON) | 4–6× smaller, looks identical at phone size | slow on the phone (see below) |
-| **Night** | `libx265 -preset fast -crf 24` Main 10, `aq-mode=3` | 18–25% | 0.980–0.982 | 13–16 fps | x265's dark-scene AQ: no blocky shadows | old TVs may not play Main 10 |
-| **Smallest** | `libx265 -preset fast -crf 26` Main 10 | 11–17% | 0.975–0.979 | 12–15 fps | 6–9× smaller | zoomed 2×, foliage is a little softer |
-| **Plays anywhere** | `libx264 -preset veryfast -crf 21` High | 33–36% | 0.979–0.983 | 50–60 fps | fastest software, plays anywhere | biggest of the software presets but YouTube |
-| **YouTube** | `libx264 -preset medium -crf 20 -maxrate 8M -bufsize 16M -bf 2 -g <½ s>` | 50–66% | 0.980–0.984 | 21–26 fps | YouTube's recommended upload settings | saves the least |
+| | SSIM | Time (desktop) |
+|---|---|---|
+| Cut, then crop, then compress: three files | 0.963–0.976 | 2.6–3.4 s |
+| Cut and crop, then compress: two files | 0.971–0.979 | 1.7–2.0 s |
+| **All in one run** | **0.976–0.982** | **1.0–1.2 s** |
 
-**Compressing an export instead of the camera's file** (Hold Export › *Original, then …*) encodes the picture twice. Measured on the first 60 frames of the same three clips, SSIM against the camera's own frames:
+The one run's files are also 7–12% smaller. Many clips still go in batches of four, joined by stream copy without another encode ([below](#export-pipeline-youtube-recommended-upload-settings-sdr-1080p)). The presets keep B-frames there (without them the files are 17–118% bigger); `WorkTest.manyClipsWithEveryPresetJoinExactly` checks that such batches join on the exact tick.
 
-| Preset | From the camera's file | From the export | Size, of the export |
-|---|---|---|---|
-| the export itself | 0.982–0.987 | | 54–79% of the camera's |
-| Small | 0.982–0.984 | 0.977–0.981 | 28–36% |
-| Smallest | 0.979–0.981 | 0.974–0.980 | 20–25% |
-| Night | 0.983–0.984 | 0.977–0.982 | 34–39% |
-| Plays anywhere | 0.982–0.986 | 0.977–0.983 | 50–66% |
-| YouTube | 0.986–0.987 | 0.979–0.984 | 87–89% |
+Presets, all in 1080p (the owner's choice: no 720p). Size is the share of the original's bytes; SSIM is luma SSIM against the original, frame for frame (1 = identical); speed is desktop FFmpeg on 4 Xeon cores:
 
-So the second encode costs 0.001 to 0.007 and the files come out as small as from the camera's own: fine for what these presets are for. YouTube saves nothing on an export that is hard to encode: both stop at the same 8 Mbit/s, and on the phone it came out 3% bigger, so Save doesn't offer it there. Fast asks the phone's encoder for 7 Mbit/s where the export asked for 8, so it should save little too; only the phone can tell.
+| Preset | FFmpeg video options | Size | SSIM | Speed | For |
+|---|---|---|---|---|---|
+| **Original** (after a cut) | the export pipeline below | | 0.982–0.987 | | best quality, YouTube |
+| **Everyday** | `libx264 -preset veryfast -crf 21` High | 35–38% | 0.979–0.982 | 50–58 fps | looks the same, plays anywhere |
+| **Light** | `libx264 -preset veryfast -crf 23` High | 23–25% | 0.973–0.980 | 48–62 fps | sending; softer only up close |
+| **Archive** | `libx265 -preset fast -crf 26` Main 10, `hvc1` | 13–18% | 0.975–0.979 | 17–19 fps, about 4 without NEON as on the phone | smallest, very slow; also takes HDR |
+| **Cool** (off at first) | `hevc_mediacodec -bitrate_mode vbr -b:v 7M` (10.5M above 30 fps), 1 s GOP | ~50% | phone only | phone only | the phone's video chip: little battery, bigger |
 
-How they were chosen (three S25 FE clips: night indoor portrait with motion, morning portrait, morning landscape; 1080p HEVC ~14 Mbit/s, 4–5 s): about 30 encoder settings measured for size, speed, SSIM and PSNR, then single frames compared side by side at 1:1 and 2× (flat wall for banding, roof grille for edges, bare trees for fine detail). x265 `medium` gave the same size as `fast` for more time; `veryfast` was up to 1.5× faster but 15–20% bigger; `ultrafast` and CRF 28 lost visible detail in foliage at 2×, so neither is offered. A 720p preset was left out (a visible loss on a 1080p phone screen). The phone's FFmpeg has libx264, libx265 and MediaCodec H.264/HEVC encoders, but no AV1 or Opus encoder, so those aren't options. GPU: FFmpeg on Android has no GPU filters or encoders; the phone's video encoder and decoder blocks (MediaCodec) are what the hardware preset and the decoding use, and x264/x265 run on every core. **The phone's x265 is built without its NEON (ARM SIMD) code and only for 10-bit** (its build string reads `noasm 10bit`): that's why all HEVC software presets are Main 10, and why they run about 4.4× slower than a normal x265 (measured on the desktop with `asm=0`: 13.1 → 3.0 fps). A long video takes many minutes, so the hardware preset comes first.
+- The expected sizes in Save's menu come from these measurements (`CompressTest.sizesAreAboutRight`). After a preset's first run on the phone, the menu also says how long it will take.
+- **Never bigger:** x264 and x265 may not use more bits than the video has (`-maxrate`), and a whole video that is as small already is refused, "Already this small".
+- **Gone in 0.23:** Small and Night (x265 at CRF 24: as big as Light, no better to look at, and very slow on the phone) and YouTube (Original has its settings). Old projects that used one are made with Archive or Everyday.
+- x264 `faster`, `fast` and `medium` were no better for the size than `veryfast`. The clips: S25 FE, night indoor portrait with motion, morning portrait, morning landscape; 1080p HEVC ~14 Mbit/s, 4–5 s; close-ups compared by eye at 1:1.
+- The phone's FFmpeg has no AV1 or Opus encoder and no GPU filters. **Its x265 is built without NEON (ARM SIMD) and only for 10-bit** (`noasm 10bit`): that's why Archive is Main 10, and why it runs about 4.4× slower than a normal x265 (desktop, `asm=0`: 13.1 → 3.0 fps).
 
 ## Settings: Timeline, Storage and About
 
@@ -265,11 +273,17 @@ Black, white and grey, always dark: the only colours are the video's and the cli
 | Time ruler | `RecyclerView.ItemDecoration`, 1-2-5 spacing plus 15/30 s and minute steps (`Ruler` in `Timeline.kt`); Media3's `DefaultTimeBar` has no ticks or zoom |
 | Snapshots | FFmpeg: exact frame → PNG (`-c:v png`, swscale `accurate_rnd+full_chroma_int`), EXIF via Jetpack `ExifInterface`. Media3's frame extractor and `MediaMetadataRetriever` give 8-bit only |
 | Photos in them | RecyclerView `GridLayoutManager` with a `SpanSizeLookup`; thumbnails via Coil |
-| Compress | FFmpeg `libx265` / `libx264` / `hevc_mediacodec`, FFmpegKit's statistics callback for progress, `FFmpegKit.cancel()`, the same MediaStore insert as exports;  |
-| Audio lane | Events: the area's loudness points, with a rolling-percentile baseline, gate, percentile normalisation and expansion (`Events` in `Wave.kt`). Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
+| Compress | FFmpeg `libx265` / `libx264` / `hevc_mediacodec`, FFmpegKit's statistics callback for progress, `FFmpegKit.cancel()`, the same MediaStore insert as exports |
+| Audio lane | Events: the area's loudness points, with a rolling-percentile baseline, gate and compression (`Events` in `Wave.kt`). Bars and line: FFmpeg `aresample=8000:async=1:first_pts=0` → 16-bit PCM through the same in-memory pipe. Area: FFmpeg `ebur128` + `ametadata` (EBU R128 momentary loudness every 100 ms). Drawn in a `RecyclerView.ItemDecoration` (`drawLines` for bars, one `Path` with `CornerPathEffect` for line and area); the look is an AndroidX `ListPreference`. [Amplituda](https://github.com/lincollincol/Amplituda) (bundles a second FFmpeg) and [WaveformSeekBar](https://github.com/massoudss/waveformSeekBar) (not timeline-aligned) were reviewed. |
 | File info (i) | `ffprobe -show_format -show_streams -of json` + `MaterialAlertDialogBuilder` |
 | Typeface | [Geist and Geist Mono](https://github.com/vercel/geist-font), bundled: the app has no network permission |
 | Shutter, result row | Two views of our own (`Shutter`, `ResultView`), on `GestureDetector`, `OverScroller` and `ScaleGestureDetector` |
+
+**Reviewed again for 0.23, every file.** The date's UTC offset is now read and written by `java.time`. Kept by hand, with the reason:
+- The noise floor's quickselect: Android's `Arrays.sort` took 106 ms instead of 72 for an hour of sound.
+- The timeline model, the ruler, the shutter and the result row: nothing ready-made does what they do.
+- The mix for the preview: Media3's `CompositionPlayer` would replace it, but is still experimental ([STUDIO.md](STUDIO.md)).
+- For the crop to come: FFmpeg's `crop` filter; the known crop libraries (uCrop, Android-Image-Cropper) work on still pictures.
 
 ## Export pipeline (YouTube recommended upload settings, SDR 1080p)
 

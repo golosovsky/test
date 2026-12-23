@@ -107,7 +107,7 @@ class Loudness(val ms: DoubleArray, val lufs: FloatArray) {
  *  2. Gate: only what rises more than [GATE_LU] above that floor counts.
  *  3. Compress: the rise r becomes r² / (r² + [HALF_LU]²): a hum's own restlessness stays on the ground, speech, 5 to 15 LU above it,
  *     takes most of the height, and a bang still stands above a word. Nothing is measured against the loudest moment: one shout can't flatten the talk around it.
- * Scored on speech at known moments in real street, bus and café noise: tools/speechscore.py, results in the README.
+ * Scored on speech at known moments in real street, bus and café noise: the README.
  * Cost: one pass when the meter's points arrive (O(n·window), about 2 000 points for 3 minutes), nothing per frame.
  */
 object Events {

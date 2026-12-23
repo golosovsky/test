@@ -78,7 +78,7 @@ object Compress {
     val PRESETS = listOf(
         Preset("h264q", "Everyday", "Looks the same", 4_700_000, false, x264(21), sdrOnly),
         Preset("h264s", "Light", "Softer only up close", 3_000_000, false, x264(23), sdrOnly),
-        Preset("hevc26", "Archive", "Smallest · very slow", 1_800_000, false, x265(26), deep = true),
+        Preset("hevc26", "Archive", "Smallest, very slow", 1_800_000, false, x265(26), deep = true),
         // The phone's own chip: cool and easy on the battery, but bigger, and its quality can't be measured off the phone. 8-bit here, so no HDR.
         Preset("hevchw", "Cool", "The phone’s video chip", 7_000_000, true, { p ->
             listOf("-c:v", "hevc_mediacodec", "-ndk_codec", "1", "-profile:v", "main", "-bitrate_mode", "vbr",

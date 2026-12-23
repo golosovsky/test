@@ -224,7 +224,7 @@ class WorkTest {
 
             // Once it has run here, the menu says how long it takes.
             Compress.learn(a, Compress.preset("hevc26"), 600_000, 10_000)
-            tap(b); assertTrue(a.ways.ways.last().about, Regex("Smallest · very slow · \\d+ sec").matches(a.ways.ways.last().about)); settle(); shot("20_save_menu"); a.ways.close()
+            tap(b); assertTrue(a.ways.ways.last().about, Regex("Smallest · \\d+ sec").matches(a.ways.ways.last().about)); settle(); shot("20_save_menu"); a.ways.close()
 
             // No preset on: a way to Settings.
             PreferenceManager.getDefaultSharedPreferences(context).edit().putStringSet(Compress.KEY, emptySet()).commit()

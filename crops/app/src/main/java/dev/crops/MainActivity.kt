@@ -1096,7 +1096,7 @@ class MainActivity : AppCompatActivity() {
         val export = if (cut) Export.bytes(p, us) else videoBytes
         val on = Compress.on(this).map { x -> x to x.size(p, us) }.sortedByDescending { it.second }
         return listOfNotNull(SaveMenu.Way(getString(R.string.original), getString(R.string.original_about), export) { save() }.takeIf { changed }) +
-            on.map { (x, bytes) -> SaveMenu.Way(x.name, Compress.pace(this, x)?.let { "${x.about} · ${howLong(it * us / 1e6)}" } ?: x.about, bytes, x.refused(p, whole = !changed)) { save(x) } }
+            on.map { (x, bytes) -> SaveMenu.Way(x.name, Compress.pace(this, x)?.let { "${x.about.substringBefore(',')} · ${howLong(it * us / 1e6)}" } ?: x.about, bytes, x.refused(p, whole = !changed)) { save(x) } }
                 .ifEmpty { listOf(SaveMenu.Way(getString(R.string.pick_presets), getString(R.string.pick_presets_about), null) { openSettings() }) }
     }
 

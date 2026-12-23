@@ -36,10 +36,7 @@ object Taken {
 
     /** Samsung's "com.samsung.android.utc_offset" ("+0100", "-0530", "+01:00") as minutes east of UTC. */
     fun utcOffsetMinutes(tag: String?): Int? {
-        val m = Regex("""^([+-])(\d{2}):?(\d{2})$""").matchEntire(tag?.trim() ?: return null) ?: return null
-        val minutes = m.groupValues[2].toInt() * 60 + m.groupValues[3].toInt()
-        if (minutes > 18 * 60) return null
-        return if (m.groupValues[1] == "-") -minutes else minutes
+        return runCatching { ZoneOffset.of(tag!!.trim()).totalSeconds / 60 }.getOrNull()
     }
 
     /** creation + offset, both in µs. A negative offset (a timestamp before the first frame) counts as 0. */
@@ -83,9 +80,7 @@ object Taken {
     /** [us] as EXIF local time at [offsetMinutes] east of UTC (the camera's own offset when the video has one). */
     fun exif(us: Long, offsetMinutes: Int): Exif {
         val local = instant(us).atOffset(ZoneOffset.ofTotalSeconds(offsetMinutes * 60))
-        val off = Math.abs(offsetMinutes)
-        return Exif(EXIF.format(local), "%03d".format(Locale.US, local.nano / 1_000_000),
-            "%s%02d:%02d".format(Locale.US, if (offsetMinutes < 0) "-" else "+", off / 60, off % 60))
+        return Exif(EXIF.format(local), SUBSEC.format(local), OFFSET.format(local))
     }
 
     /** The offset to write: the video's own (Samsung records it), else the phone's time zone at that moment. */
@@ -95,5 +90,7 @@ object Taken {
     private fun instant(us: Long): Instant = Instant.ofEpochSecond(Math.floorDiv(us, 1_000_000L), Math.floorMod(us, 1_000_000L) * 1000L)
 
     private val ISO = DateTimeFormatter.ofPattern("uuuu-MM-dd'T'HH:mm:ss.SSSSSS'Z'", Locale.US).withZone(ZoneOffset.UTC)
+    private val SUBSEC = DateTimeFormatter.ofPattern("SSS", Locale.US)
+    private val OFFSET = DateTimeFormatter.ofPattern("xxx", Locale.US)
     private val EXIF = DateTimeFormatter.ofPattern("uuuu:MM:dd HH:mm:ss", Locale.US)
 }
