@@ -13,6 +13,14 @@ _Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9
 - One screen: the preview, the strip (what was filmed), the result under it (what will be saved), and three controls: what was made, the shutter (tap: photo, hold: clip), Save. Projects, Made in Crops and Settings lie in sheets over it.
 - The result is one row of clips; Layers puts them over each other. There are no modes and no tabs any more.
 
+## Two agents at once (since 2026-12-23)
+
+- Start from the tip of `claude/optimistic-darwin-6nk9iy`, not `main`, which has no Crops. Work on a branch of your own; the first agent goes on here.
+- Nothing is half done: the tree is clean, 0.24.0 (code 31) is published, all 149 tests pass. The first agent has no task open and waits for the owner's word on it (*Next move*).
+- Before publishing, fetch and merge the other branch. `versionCode` must be higher than on both, or the phone refuses the APK; for `Crops.apk` never merge by hand, build it anew with `tools/release.sh`.
+- Both will touch `MainActivity.kt`, `STATE.md` and `CHANGELOG.md`: small commits, pushed often.
+- A new topic in the log needs a line in the README's list, or `LogCopyTest` stops the release.
+
 ## Threads
 
 | Status | What | Where |
