@@ -26,7 +26,17 @@ data class SavedSession(
     val jobs: List<Job> = emptyList(),
     /** The part of the picture that is kept; null: all of it. */
     val crop: Crop? = null,
+    /** What the owner called it; before 0.25.0, and until it is named, there is only [name]. When it was made: before 0.25.0 its [id] says. */
+    val title: String? = null, val createdMs: Long = created(id) ?: savedMs,
+    /** All its videos where there are or were several: [video] is then the first again, and [open] the one on the strip. */
+    val films: List<Film> = emptyList(), val open: Int = 0,
 ) {
+    /** One video of several, with a number it keeps; [frame] is where its strip was left. */
+    data class Film(val id: Int, val video: String, val name: String, val path: String?, val frames: Int, val lastUs: Long, val crop: Crop? = null, val frame: Int = 0) {
+        fun matches(p: Export.Probe) = p.pts.size == frames && p.pts.last() == lastUs
+    }
+    /** Its videos, be it one or several. */
+    val all get() = films.ifEmpty { listOf(Film(0, video, name, path, frames, lastUs, crop, frame)) }
     /** The result: rows from the top, whether they were placed by hand, the white line, and whether every row was showing. */
     data class Edit(val rows: List<Studio.Block>, val edited: Boolean, val at: Long, val layers: Boolean = false, val music: Studio.Music? = null)
 
@@ -35,12 +45,16 @@ data class SavedSession(
         val order = if (picks.size > 1) picks.mapNotNull { id -> clips.find { it.id == id } }.let { it + (clips - it.toSet()) } else clips
         return Studio(pts, studio?.rows.orEmpty(), studio?.edited ?: false, order, nextId, studio?.music, crop)
     }
+    /** The same of several videos, whose frame times are [reels]. */
+    fun result(reels: List<Studio.Reel>) = Studio(reels, studio?.rows.orEmpty(), studio?.edited ?: false, clips, nextId, studio?.music, all.mapNotNull { f -> f.crop?.let { f.id to it } }.toMap())
 
     /**
      * One press of Export or Compress, with a copy of what it was asked for, so it can run again after the edit has moved on:
      * [rows] are Studio's timeline, with [music] under it; else [clips] are joined in this order; with neither it is the whole video. All cut to [crop].
+     * Of a project of several videos: [films] are those it needs, each with its crop, and [title] names the file.
      */
-    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>, val music: Studio.Music? = null, val crop: Crop? = null) {
+    data class Job(val id: String, val atMs: Long, val preset: String? = null, val clips: List<Clip> = emptyList(), val rows: List<Studio.Block> = emptyList(), val stages: List<Stage>, val music: Studio.Music? = null, val crop: Crop? = null,
+                   val films: List<Film> = emptyList(), val title: String? = null) {
         /** How it stands: its first stage that isn't saved, else the last one. Running, but not in this app any more: cut short. */
         fun state(live: String?): State = (stages.firstOrNull { it.state != State.SAVED } ?: stages.last()).state
             .let { if (it == State.RUNNING && id != live) State.INTERRUPTED else it }
@@ -57,31 +71,36 @@ data class SavedSession(
 
     fun matches(p: Export.Probe) = p.pts.size == frames && p.pts.last() == lastUs
 
-    fun encode(): String = JSONObject().put("crops_session", VERSION).put("id", id).put("saved", savedMs)
+    fun encode(): String = JSONObject().put("crops_session", if (films.isEmpty() && jobs.all { it.films.isEmpty() }) 1 else VERSION).put("id", id).put("saved", savedMs)
         .put("video", JSONObject().put("uri", video).put("name", name).putOpt("path", path).put("frames", frames).put("lastUs", lastUs))
         .put("clips", clips(clips))
         .put("picks", JSONArray(picks)).putOpt("pendingIn", pendingIn).put("nextId", nextId)
         .put("frame", frame).put("zoom", zoom.toDouble()).put("tab", if (onResult) "studio" else "crops")
         .putOpt("studio", studio?.let { s -> JSONObject().put("edited", s.edited).put("at", s.at).put("layers", s.layers).put("rows", rows(s.rows)).putOpt("music", s.music?.let(::music)) })
-        .putOpt("crop", crop?.json())
+        .putOpt("crop", crop?.json()).putOpt("title", title).put("created", createdMs)
+        .apply { if (films.isNotEmpty()) put("files", films(films)).put("open", open) }
         .putOpt("jobs", jobs.takeIf { it.isNotEmpty() }?.let { all -> JSONArray(all.map { j ->
             JSONObject().put("id", j.id).put("at", j.atMs).putOpt("preset", j.preset)
                 .putOpt("clips", j.clips.takeIf { it.isNotEmpty() }?.let(::clips)).putOpt("rows", j.rows.takeIf { it.isNotEmpty() }?.let(::rows)).putOpt("music", j.music?.let(::music)).putOpt("crop", j.crop?.json())
+                .putOpt("files", j.films.takeIf { it.isNotEmpty() }?.let(::films)).putOpt("title", j.title)
                 .put("stages", JSONArray(j.stages.map { s -> JSONObject().put("what", s.what).put("state", s.state.name.lowercase(java.util.Locale.ROOT))
                     .putOpt("file", s.file).putOpt("name", s.name).putOpt("bytes", s.bytes).putOpt("error", s.error) }))
         }) })
         .toString()
 
     companion object {
-        /** Raise only when older apps could no longer read a file rightly; new optional fields don't need it. */
-        const val VERSION = 1
+        /** 2: clips of several videos, which 0.24.0 would cut from the wrong one. A project of one is still written as 1. Raise only when older apps could no longer read a file rightly; new optional fields don't need it. */
+        const val VERSION = 2
         const val EXPORT = "export"
         const val COMPRESS = "compress"
 
         private fun JSONArray.objects() = (0 until length()).map(::getJSONObject)
-        private fun clips(l: List<Clip>) = JSONArray(l.map { JSONObject().put("id", it.id).put("from", it.a).put("to", it.b) })
+        private fun clips(l: List<Clip>) = JSONArray(l.map { JSONObject().put("id", it.id).put("from", it.a).put("to", it.b).putOpt("file", it.file.takeIf { f -> f != 0 }) })
+        private fun films(l: List<Film>) = JSONArray(l.map { JSONObject().put("id", it.id).put("uri", it.video).put("name", it.name).putOpt("path", it.path).put("frames", it.frames).put("lastUs", it.lastUs).putOpt("crop", it.crop?.json()).put("frame", it.frame) })
+        /** When a project was made, from its number: `yyyyMMdd-HHmmss-…`. */
+        fun created(id: String): Long? = Regex("\\d{8}-\\d{6}").matchAt(id, 0)?.let { runCatching { java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).parse(it.value)!!.time }.getOrNull() }
         private fun rows(l: List<Studio.Block>) = JSONArray(l.map { b -> JSONObject().put("id", b.id).put("from", b.video.first).put("to", b.video.last)
-            .put("soundFrom", b.audioFrom).put("soundTo", b.audioTo).put("offset", b.offset).put("seen", b.seen).put("heard", b.heard).putOpt("volume", b.volume.takeIf { it != Studio.FULL }) })
+            .put("soundFrom", b.audioFrom).put("soundTo", b.audioTo).put("offset", b.offset).put("seen", b.seen).put("heard", b.heard).putOpt("volume", b.volume.takeIf { it != Studio.FULL }).putOpt("file", b.file.takeIf { it != 0 }) })
         private fun music(m: Studio.Music) = JSONObject().put("id", m.id).put("file", m.file).put("name", m.name).put("length", m.length)
             .put("offset", m.offset).put("from", m.from).put("to", m.to).put("heard", m.heard).put("volume", m.volume)
         private fun JSONObject.music() = optJSONObject("music")?.run { Studio.Music(getInt("id"), getString("file"), getString("name"), getLong("length"),
@@ -96,10 +115,12 @@ data class SavedSession(
             val o = JSONObject(text)
             require(o.getInt("crops_session") <= VERSION) { "made by a newer Crops" }
             val v = o.getJSONObject("video"); val n = v.getInt("frames")
-            fun frames(j: JSONObject) = (j.getInt("from")..j.getInt("to")).also { require(it.first in 0..it.last && it.last < n) { "frames $it of $n" } }
-            fun clips(a: JSONArray) = a.objects().map { j -> frames(j).let { Clip(j.getInt("id"), it.first, it.last) } }
-            fun rows(a: JSONArray) = a.objects().map { j -> Studio.Block(j.getInt("id"), frames(j), j.getLong("soundFrom"), j.getLong("soundTo"), j.getLong("offset"), j.optBoolean("seen", true), j.optBoolean("heard", true), j.optInt("volume", Studio.FULL)) }
-            val clips = clips(o.getJSONArray("clips"))
+            fun films(a: JSONArray?) = a?.objects().orEmpty().map { f -> f.getInt("frames").let { m -> Film(f.getInt("id"), f.getString("uri"), f.getString("name"), f.text("path"), m, f.getLong("lastUs"), Crop.of(f.optJSONObject("crop")), f.optInt("frame").coerceIn(0, m - 1)) } }
+            val films = films(o.optJSONArray("files"))
+            fun frames(j: JSONObject, films: List<Film>) = (j.getInt("from")..j.getInt("to")).also { val m = if (films.isEmpty()) n else films.first { f -> f.id == j.optInt("file") }.frames; require(it.first in 0..it.last && it.last < m) { "frames $it of $m" } }
+            fun clips(a: JSONArray, films: List<Film>) = a.objects().map { j -> frames(j, films).let { Clip(j.getInt("id"), it.first, it.last, j.optInt("file")) } }
+            fun rows(a: JSONArray, films: List<Film>) = a.objects().map { j -> Studio.Block(j.getInt("id"), frames(j, films), j.getLong("soundFrom"), j.getLong("soundTo"), j.getLong("offset"), j.optBoolean("seen", true), j.optBoolean("heard", true), j.optInt("volume", Studio.FULL), j.optInt("file")) }
+            val clips = clips(o.getJSONArray("clips"), films)
             return SavedSession(o.getString("id"), o.getLong("saved"),
                 v.getString("uri"), v.getString("name"), v.text("path"), n, v.getLong("lastUs"), clips,
                 o.optJSONArray("picks")?.let { a -> (0 until a.length()).map(a::getInt) }.orEmpty().filter { id -> clips.any { it.id == id } },
@@ -107,14 +128,16 @@ data class SavedSession(
                 o.optInt("nextId", 1).coerceAtLeast((clips.maxOfOrNull { it.id } ?: 0) + 1),
                 o.optInt("frame").coerceIn(0, n - 1), o.optDouble("zoom", Timeline.DEFAULT_LEVEL.toDouble()).toFloat(), o.optString("tab") == "studio" && o.optJSONObject("studio")?.optBoolean("open", true) == true,
                 o.optJSONObject("studio")?.let { s ->
-                    Edit(rows(s.getJSONArray("rows")), s.optBoolean("edited"), s.optLong("at"), s.optBoolean("layers", s.optBoolean("edited")), s.music())
+                    Edit(rows(s.getJSONArray("rows"), films), s.optBoolean("edited"), s.optLong("at"), s.optBoolean("layers", s.optBoolean("edited")), s.music())
                 },
                 o.optJSONArray("jobs")?.objects().orEmpty().map { j ->
-                    Job(j.getString("id"), j.getLong("at"), j.text("preset"), j.optJSONArray("clips")?.let(::clips).orEmpty(), j.optJSONArray("rows")?.let(::rows).orEmpty(),
+                    val own = films(j.optJSONArray("files"))
+                    Job(j.getString("id"), j.getLong("at"), j.text("preset"), j.optJSONArray("clips")?.let { clips(it, own) }.orEmpty(), j.optJSONArray("rows")?.let { rows(it, own) }.orEmpty(),
                         j.getJSONArray("stages").objects().map { s ->
                             Stage(s.getString("what"), State.valueOf(s.getString("state").uppercase(java.util.Locale.ROOT)), s.text("file"), s.text("name"), if (s.has("bytes")) s.getLong("bytes") else null, s.text("error"))
-                        }.also { require(it.isNotEmpty()) { "a job without stages" } }, j.music(), Crop.of(j.optJSONObject("crop")))
-                }, Crop.of(o.optJSONObject("crop")))
+                        }.also { require(it.isNotEmpty()) { "a job without stages" } }, j.music(), Crop.of(j.optJSONObject("crop")), own, j.text("title"))
+                }, Crop.of(o.optJSONObject("crop")), o.text("title"), if (o.has("created")) o.getLong("created") else created(o.getString("id")) ?: o.getLong("saved"),
+                films, o.optInt("open"))
         }
     }
 }

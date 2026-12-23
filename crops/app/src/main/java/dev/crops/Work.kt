@@ -16,8 +16,10 @@ import kotlin.concurrent.thread
  * What happened is written down in the job's project ([Sessions]) as it happens.
  */
 object Work {
-    /** The video a job is cut from. */
-    class Source(val uri: Uri, val path: String?, val name: String, val probe: Export.Probe)
+    /** A video a job is cut from, and its number in the project. */
+    class Source(val uri: Uri, val path: String?, val name: String, val probe: Export.Probe, val id: Int = 0) {
+        fun cropped(c: Crop?) = if (c == probe.crop) this else Source(uri, path, name, probe.cropped(c), id)
+    }
 
     /** How it stands. [stats]: FFmpeg's last report on the stage of [job] that is running, which makes [frames] frames, [lengthMs] long. */
     class State(val project: String?, val job: SavedSession.Job, val running: Boolean, val percent: Int = 0, val stats: Stats? = null, val frames: Int = 0, val lengthMs: Long = 0,
@@ -47,9 +49,11 @@ object Work {
     /**
      * Do [job], for [project]. False if something else is being made. Call it while the app is on screen: Android starts no such work from behind.
      */
-    fun start(context: Context, project: String?, job: SavedSession.Job, source: Source): Boolean {
+    fun start(context: Context, project: String?, job: SavedSession.Job, source: Source) = start(context, project, job, listOf(source))
+    /** [sources]: the project's videos, at least those that [job] needs. */
+    fun start(context: Context, project: String?, job: SavedSession.Job, sources: List<Source>): Boolean {
         if (WorkService.title != null) return false
-        run = Run(context.applicationContext, project, job, source)
+        run = Run(context.applicationContext, project, job, sources)
         run!!.start() // only now: a cancel in its first moment must find it
         return true
     }
@@ -62,7 +66,10 @@ object Work {
     private const val SCRATCH = "work"
 
     /** One job from start to end, on its own thread. */
-    private class Run(val c: Context, val project: String?, var job: SavedSession.Job, val source: Source) {
+    private class Run(val c: Context, val project: String?, var job: SavedSession.Job, given: List<Source>) {
+        /** The videos of the job, each cut to its crop, in the project's order. */
+        private val sources = if (job.films.isEmpty()) listOf(given.first().cropped(job.crop)) else job.films.map { f -> given.first { it.id == f.id }.cropped(f.crop) }
+        private val source get() = sources.first()
         private val sessions = Sessions.of(c)
         private val scratch = File(c.cacheDir, "$SCRATCH/${job.id}-${System.nanoTime()}")
         private val engine = Engine.instance
@@ -135,6 +142,7 @@ object Work {
         }
 
         private fun name() = when {
+            job.title != null -> Export.studioName(job.title!!, stamp(), job.preset?.let(Compress::preset))
             job.preset != null -> Compress.fileName(source.name, stamp(), Compress.preset(job.preset!!))
             job.rows.isNotEmpty() -> Export.studioName(source.name, stamp())
             else -> Export.fileName(source.name, stamp(), job.clips.map { it.id })
@@ -198,17 +206,20 @@ object Work {
 
         /** The clips joined, or Studio's timeline, as one new video, and when it was filmed. */
         private fun export(): Pair<File?, Long?> {
-            val src = source; val p = src.probe.cropped(job.crop); val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
-            val timeline = if (studio) Studio(p.pts, job.rows, true, music = job.music) else Studio(p.pts, job.clips)
+            val p = source.probe; val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
+            val reels = sources.map { Studio.Reel(it.id, it.probe.pts) }; val by = sources.associateBy { it.id }
+            val timeline = if (studio) Studio(reels, job.rows, true, music = job.music) else Studio(reels, job.clips)
             preset?.unavailable?.invoke(p)?.let { error(it) }
             val shots = timeline.shots(); lengthMs = (timeline.length / 1000).coerceAtLeast(1)
-            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}${p.crop?.let { ", ${p.frame}" } ?: ""}: " + shots.joinToString { (it.frames?.let { f -> "f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
+            Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}${p.crop?.let { ", ${p.frame}" } ?: ""}: " + shots.joinToString { (it.frames?.let { f -> "${if (sources.size > 1) Tints.letter(it.file) + " " else ""}f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
             // With no black in it, every frame is one of the source's: photos of it can then go back to the original.
             val clips = shots.map { it.frames ?: IntRange.EMPTY }.takeIf { it.none(IntRange::isEmpty) }
-            val taken = if (clips != null) Taken.ofExport(p, clips) else p.creationUs
-            val meta = Export.metadataArgs(taken, clips?.let { Origin.of(if (studio) Origin.STUDIO else Origin.EXPORT, src.uri.toString(), src.path, p, it) })
+            // Of several videos it is dated like the first one that is seen in it.
+            val seen = shots.filter { it.frames != null }.map { by.getValue(it.file) }; val dated = seen.firstOrNull { it.probe.creationUs != null }?.probe ?: p
+            val taken = if (clips != null) Taken.ofExport(dated, clips) else dated.creationUs
+            val meta = Export.metadataArgs(taken, clips?.let { Origin.of(if (studio) Origin.STUDIO else Origin.EXPORT, seen, it) })
             return either(clips?.sumOf { it.count() }) { hw ->
-                val j = timeline.exportJob({ engine.input(c, src.uri) }, p, hw, scratch.path, meta, preset = preset)
+                val j = timeline.exportJob(by.mapValues { (_, s) -> Studio.Film(s.probe) { engine.input(c, s.uri) } }, hw, scratch.path, meta, preset = preset)
                 j.texts.forEach { (path, text) -> File(path).writeText(text) }
                 File(j.result).takeIf {
                     j.commands.indices.all { i -> timed("export: run ${i + 1} of ${j.commands.size}") { ffmpeg(j.commands[i], { s -> (j.startsMs[i] + s.timeMs) * 100 / lengthMs }, 0) } }
@@ -220,7 +231,7 @@ object Work {
          * A smaller file of the whole source: like [export], but its sound is copied as it is.
          */
         private fun compress(): Pair<File?, Long?> {
-            val preset = Compress.preset(job.preset!!); val from = source.uri; val p = source.probe.cropped(job.crop)
+            val preset = Compress.preset(job.preset!!); val from = source.uri; val p = source.probe
             preset.unavailable(p)?.let { error(it) }
             val origin = Origin.of(Origin.COMPRESS, from.toString(), source.path, p, listOf(0..p.pts.lastIndex))
             val meta = Export.metadataArgs(p.creationUs, origin)

@@ -37,6 +37,8 @@ object Export {
         fun cropped(c: Crop?) = if (c == crop) this else Probe(pts, shortSide, hwDecoder, hasAudio, rotation, audioCodec, hdr, creationUs, utcOffsetMinutes, deep, origin, androidRecorder, width, height, color, bitRate, c)
         /** What FFmpeg does to every frame as it is stored: cut out what is kept, then fit it into 1080p. */
         val frame get() = (crop?.let { it.filter(width, height, rotation) + "," } ?: "") + FIT_1080
+        /** FFmpeg can put frames of both into one video as they are. */
+        fun looksLike(o: Probe) = width == o.width && height == o.height && Math.floorMod(rotation, 360) == Math.floorMod(o.rotation, 360) && color == o.color && crop == o.crop
         /** How many pixels a finished video has, compared with one of the whole picture. */
         val kept: Double get() {
             val c = crop ?: return 1.0; val (w, h) = upright
@@ -163,6 +165,44 @@ object Export {
     const val FIT_1080 = "scale=w='if(gte(iw,ih),min(iw,1920),min(iw,1080))':h='if(gte(iw,ih),min(ih,1080),min(ih,1920))'" +
         ":force_original_aspect_ratio=decrease:force_divisible_by=2"
 
+    /**
+     * Fits other videos into the shape of the first one, [lead]: as large as they go, the rest black. All of it as [lead] is stored, for its
+     * rotation flag turns the finished video upright: another video's frames are scaled first, while they are smallest, then turned to match.
+     */
+    class Fit(private val lead: Probe) {
+        private val inner = lead.crop?.let { inside(it, lead) } ?: (lead.width to lead.height)
+        private val size = inner.let { (w, h) -> fitted(w, h, if (w >= h) 1920 else 1080, if (w >= h) 1080 else 1920, most = 1.0) }
+        val width get() = size.first; val height get() = size.second
+
+        /** What the finished video is to its encoder: [lead]'s look and size, at [rate]'s frame rate. */
+        fun result(rate: Probe) = Probe(rate.pts, minOf(width, height).toLong(), lead.hwDecoder, lead.hasAudio, lead.rotation, lead.audioCodec, lead.hdr, lead.creationUs, lead.utcOffsetMinutes,
+            lead.deep, lead.origin, lead.androidRecorder, width, height, lead.color, lead.bitRate)
+
+        fun filter(p: Probe): String {
+            val turn = Math.floorMod(lead.rotation - p.rotation, 360); val side = turn % 180 != 0
+            val (w, h) = p.crop?.let { inside(it, p) } ?: (p.width to p.height)
+            val (bw, bh) = if (side) height to width else width to height
+            val (sw, sh) = fitted(w, h, bw, bh)
+            val steps = mutableListOf<String>()
+            p.crop?.let { steps += it.filter(p.width, p.height, p.rotation) }
+            steps += "scale=$sw:$sh" + (if (p.color == lead.color) "" else lead.color.split(':').mapNotNull { SCALED[it.substringBefore('=')]?.let { o -> ":$o=${it.substringAfter('=')}" } }.joinToString(""))
+            when (turn) { 90 -> steps += "transpose=clock"; 180 -> steps += "hflip,vflip"; 270 -> steps += "transpose=cclock" }
+            val (tw, th) = if (side) sh to sw else sw to sh
+            if (tw != width || th != height) steps += "pad=$width:$height:${(width - tw) / 4 * 2}:${(height - th) / 4 * 2}"
+            if (p.color != lead.color && lead.color.isNotEmpty()) steps += "setparams=${lead.color}"
+            return steps.joinToString(",")
+        }
+
+        private fun inside(c: Crop, p: Probe) = Regex("crop=(\\d+):(\\d+)").find(c.filter(p.width, p.height, p.rotation))!!.destructured.let { (w, h) -> w.toInt() to h.toInt() }
+        /** As large as fits, never more than [most] times as large, even; all of a side when only rounding is missing. */
+        private fun fitted(w: Int, h: Int, bw: Int, bh: Int, most: Double = Double.MAX_VALUE): Pair<Int, Int> {
+            val s = minOf(bw.toDouble() / w, bh.toDouble() / h, most)
+            fun side(v: Int, box: Int) = (Math.round(v * s / 2) * 2).toInt().coerceIn(2, box / 2 * 2).let { if (most > 1 && box - it <= 2) box else it }
+            return side(w, bw) to side(h, bh)
+        }
+        private companion object { val SCALED = mapOf("range" to "out_range", "colorspace" to "out_color_matrix") }
+    }
+
     private fun videoRate(probe: Probe): Int {
         val high = probe.fps > 31; val shortSide = minOf(probe.shortSide, 1080L)
         return (probe.kept * when {
@@ -288,8 +328,8 @@ object Export {
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"
 
-    /** The same for a Studio video. */
-    fun studioName(baseName: String, stamp: String) = "${baseName}_studio_$stamp.mp4"
+    /** The same for a Studio video, and for one of several videos, which may be compressed at once. */
+    fun studioName(baseName: String, stamp: String, preset: Compress.Preset? = null) = "${baseName}_studio_$stamp${preset?.let { "_${it.id}" } ?: ""}.mp4"
 
     internal fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
 }
