@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One of the project's videos, in the row above the strip: its picture, letter and name on its colour (FileTabs). -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp"
+    android:layout_height="44dp"
+    android:layout_marginEnd="6dp"
+    android:layout_weight="1"
+    android:gravity="center_vertical"
+    android:minWidth="96dp"
+    android:paddingStart="5dp"
+    android:paddingEnd="7dp"
+    android:stateListAnimator="@animator/press">
+
+    <ImageView
+        android:id="@+id/thumb"
+        android:layout_width="30dp"
+        android:layout_height="32dp"
+        android:background="@drawable/tile"
+        android:clipToOutline="true"
+        android:importantForAccessibility="no"
+        android:scaleType="centerCrop" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="6dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/letter"
+            style="@style/Crops.Title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/title"
+            style="@style/Crops.Title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="1dp"
+            android:ellipsize="middle"
+            android:fontFeatureSettings="tnum"
+            android:singleLine="true"
+            android:textFontWeight="500"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:id="@+id/more"
+        android:layout_width="12dp"
+        android:layout_height="12dp"
+        android:importantForAccessibility="no"
+        android:src="@drawable/ic_chevron"
+        android:tint="@color/on_ink" />
+</LinearLayout>

@@ -30,6 +30,8 @@ class CropView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
         private set
     /** The upright picture in pixels; 0 while there is none. */
     private var wide = 0; private var high = 0
+    /** One more shape the frame catches on: the result's, where this isn't the video that gives it. */
+    var also: Double? = null
     /** Kept free above and below the open frame: the name's and the time's pills. */
     var above = 0; var below = 0
 
@@ -126,7 +128,7 @@ class CropView(context: Context, attrs: AttributeSet?) : View(context, attrs) {
                 val p = place ?: return true
                 if (g.outside || (!g.moved && hypot(e.x - g.x, e.y - g.y) < slop)) return true
                 if (!g.moved) { g.moved = true; run?.end(); onBegin() }
-                val new = Crop.dragged(g.from, g.left, g.right, g.top, g.bottom, ((e.x - g.x) / p.scale / wide).toDouble(), ((e.y - g.y) / p.scale / high).toDouble(), wide, high)
+                val new = Crop.dragged(g.from, g.left, g.right, g.top, g.bottom, ((e.x - g.x) / p.scale / wide).toDouble(), ((e.y - g.y) / p.scale / high).toDouble(), wide, high, also)
                 if (new == crop) return true
                 crop = new
                 val now = shape(new); val caught = now != null && now != g.shape; g.shape = now

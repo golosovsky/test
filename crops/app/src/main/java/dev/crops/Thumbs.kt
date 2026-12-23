@@ -19,11 +19,16 @@ class Thumbs(
     private val probe: Export.Probe,
     val width: Int,
     val height: Int,
+    /** Shared by the project's videos, so that several take no more memory than one. */
+    private val shelf: Shelf = Shelf(),
+    private val file: Int = 0,
     private val onNewFrames: () -> Unit,
 ) {
-    private val cache = object : LruCache<Int, Bitmap>(64 * 1024) { // KB
-        override fun sizeOf(key: Int, value: Bitmap) = value.byteCount / 1024
+    /** The frames in memory, by video and frame. */
+    class Shelf : LruCache<Long, Bitmap>(64 * 1024) { // KB
+        override fun sizeOf(key: Long, value: Bitmap) = value.byteCount / 1024
     }
+    private fun key(frame: Int) = (file.toLong() shl 32) or frame.toLong()
     private val worker = Executors.newSingleThreadExecutor { Thread(it, "thumbs") }
     @Volatile private var queued: IntRange? = null
     @Volatile private var running: IntRange? = null
@@ -37,14 +42,14 @@ class Thumbs(
     }
     init { open = java.lang.ref.WeakReference(this) }
 
-    fun memoryBytes() = cache.size() * 1024L
-    fun frames() = cache.snapshot().size
+    fun memoryBytes() = shelf.size() * 1024L
+    fun frames() = shelf.snapshot().size
 
-    operator fun get(frame: Int): Bitmap? = cache.get(frame)
+    operator fun get(frame: Int): Bitmap? = shelf.get(key(frame))
 
     /** Make sure frames [range] are in memory; while a run is busy, only the newest request waits. */
     fun request(range: IntRange) {
-        val missing = range.filter { cache.get(it) == null }
+        val missing = range.filter { shelf.get(key(it)) == null }
         if (missing.isEmpty()) return
         val want = missing.first()..missing.last()
         if (queued == want || running?.let { want.first >= it.first && want.last <= it.last } == true) return
@@ -71,7 +76,7 @@ class Thumbs(
                 val buf = ByteArray(frameBytes)
                 while (next <= range.last && runCatching { data.readFully(buf) }.isSuccess) {
                     if (firstAt == 0L) firstAt = System.currentTimeMillis() - started
-                    cache.put(next++, Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565).apply { copyPixelsFromBuffer(ByteBuffer.wrap(buf)) })
+                    shelf.put(key(next++), Bitmap.createBitmap(width, height, Bitmap.Config.RGB_565).apply { copyPixelsFromBuffer(ByteBuffer.wrap(buf)) })
                     if ((next - range.first) % 8 == 0) onNewFrames()
                 }
             }

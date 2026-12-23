@@ -290,6 +290,11 @@ object Export {
     /** Everything ffprobe knows about a file, for the (i) sheet. */
     fun infoArgs(url: String) = listOf("-v", "error", "-show_format", "-show_streams", "-of", "json", url)
 
+    /** Of the same JSON, how the sound is kept: "48 kHz", "stereo". */
+    fun sound(json: String): List<String> = JSONObject(json).getJSONArray("streams").let { a -> (0 until a.length()).map(a::getJSONObject) }.firstOrNull { it.optString("codec_type") == "audio" }?.let { s ->
+        listOfNotNull(s.optString("sample_rate").toDoubleOrNull()?.let { "${"%.1f".format(Locale.US, it / 1000).removeSuffix(".0")} kHz" }, s.optString("channel_layout").ifEmpty { null })
+    }.orEmpty()
+
     /** ffprobe's JSON as readable rows: container, duration, size, bitrate, each stream, every tag. */
     fun info(json: String): List<Pair<String, String>> {
         val root = JSONObject(json)
@@ -328,8 +333,8 @@ object Export {
     fun fileName(baseName: String, stamp: String, clipIds: List<Int>) =
         "${baseName}_${stamp}_${clipIds.joinToString("-") { "c$it" }}.mp4"
 
-    /** The same for a Studio video, and for one of several videos, which may be compressed at once. */
-    fun studioName(baseName: String, stamp: String, preset: Compress.Preset? = null) = "${baseName}_studio_$stamp${preset?.let { "_${it.id}" } ?: ""}.mp4"
+    /** The same for a Studio video, and for one made of several videos. */
+    fun studioName(baseName: String, stamp: String) = "${baseName}_studio_$stamp.mp4"
 
     internal fun sec(us: Long) = String.format(Locale.US, "%.6f", us / 1_000_000.0)
 }

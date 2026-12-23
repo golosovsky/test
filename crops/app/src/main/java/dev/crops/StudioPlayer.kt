@@ -28,7 +28,7 @@ internal fun ExoPlayer.settled(then: () -> Unit) { val main = Handler(applicatio
 
 /**
  * Plays a [Studio] timeline: an ExoPlayer playlist with one item per run. Each item is the run's stretch of
- * the timeline as sound ([MixSound]) merged with the source video clipped to the run; black runs have sound only, and
+ * the timeline as sound ([MixSound]) merged with the run's own video clipped to it; black runs have sound only, and
  * PlayerView closes its shutter. The sound comes first in the merge, so it sets each item's length.
  */
 class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
@@ -69,26 +69,27 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
     }
 
     /** The picture's cuts: what each item shows and when. Muting a clip or trimming only its sound leaves them alone. */
-    private data class Cut(val black: Boolean, val offset: Long, val from: Long, val to: Long)
-    private var loaded: Pair<Uri, List<Cut>>? = null
+    private data class Cut(val video: Uri?, val offset: Long, val from: Long, val to: Long)
+    private var loaded: List<Cut>? = null
 
     /**
      * Show [s] at timeline time [at], silent until [hear]. When its picture is the one already loaded, nothing is touched: it
      * plays on, with the sound it had until the new mix comes. Returns whether it had to load.
      */
-    fun load(video: Uri, s: Studio, at: Long): Boolean {
+    fun load(video: Uri, s: Studio, at: Long) = load({ video }, s, at)
+    /** [videos]: where each of the project's videos is, by its number. */
+    fun load(videos: (Int) -> Uri, s: Studio, at: Long): Boolean {
         studio = s
-        val now = video to s.runs().map { Cut(it.block == null, it.block?.offset ?: 0, it.from, it.to) }
+        val now = s.runs().map { Cut(it.block?.let { b -> videos(b.file) }, it.block?.offset ?: 0, it.from, it.to) }
         if (now == loaded) return false
         loaded = now
         sound.pcm = null
-        val item = MediaItem.fromUri(video)
         val list = s.runs().map { r ->
             val from = Studio.sample(r.from); val to = Studio.sample(r.to)
             val audio: MediaSource = ProgressiveMediaSource.Factory { MixSound.Ruler(from, to) }.createMediaSource(MediaItem.fromUri("timeline:$from-$to.wav"))
             val b = r.block ?: return@map audio
             // 1 µs early: FFmpeg rounds a frame's time, ExoPlayer cuts it off, and would then take the first frame for one before the cut.
-            MergingMediaSource(true, audio, ClippingMediaSource.Builder(sources.createMediaSource(item))
+            MergingMediaSource(true, audio, ClippingMediaSource.Builder(sources.createMediaSource(MediaItem.fromUri(videos(b.file))))
                 .setStartPositionUs((r.from - b.offset - 1).coerceAtLeast(0)).setEndPositionUs(r.to - b.offset - 1).build())
         }
         // While playing, go on from exactly here: a frame can last a second (a paused camera), and going back to its start is a jump.
@@ -185,7 +186,7 @@ class StudioPlayer(context: Context, private val onPlaying: (Boolean) -> Unit) {
                 cuts.joinToString("") { (i, t) ->
                     val near = gaps.filter { (a, g) -> a + g > t - 500_000_000 && a < t + 500_000_000 }.maxOfOrNull { it.second }
                     val r = s.runs().getOrNull(i)
-                    "\n  cut to ${r?.block?.let { "#${it.id}" } ?: "black"} at ${(r?.from ?: 0) / 1000} ms: longest wait ${near?.let(::ms) ?: "?"} ms, its decoder started ${decoders.lastOrNull { it <= t }?.let { ms(t - it) } ?: "?"} ms ahead"
+                    "\n  cut to ${r?.block?.let(s::label) ?: "black"} at ${(r?.from ?: 0) / 1000} ms: longest wait ${near?.let(::ms) ?: "?"} ms, its decoder started ${decoders.lastOrNull { it <= t }?.let { ms(t - it) } ?: "?"} ms ahead"
                 })
         }
     }

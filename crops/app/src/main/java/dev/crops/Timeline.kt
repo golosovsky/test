@@ -30,6 +30,8 @@ class Timeline(private val pts: LongArray) {
         }
     }
 
+    /** The last frame's number. */
+    val last get() = pts.lastIndex
     var level = DEFAULT_LEVEL
         private set
     val stepMs get() = LEVELS[level]

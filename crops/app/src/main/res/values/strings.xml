@@ -1,7 +1,31 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Crops</string>
-    <string name="open">Open Video…</string>
+    <string name="new_project">New Project</string>
+    <string name="name_or">Name, or %1$s</string>
+    <string name="project_name">Name of the project</string>
+    <string name="made_on">Made %1$s</string>
+    <string name="add_videos">Add videos</string>
+    <string name="video_of">Video %1$s, %2$s</string>
+    <string name="whole_of">%1$s whole</string>
+    <plurals name="videos">
+        <item quantity="one">%d video</item>
+        <item quantity="other">%d videos</item>
+    </plurals>
+    <string name="videos_seconds">%1$s · %2$.1f s</string>
+    <string name="use_all">Use All of It</string>
+    <string name="remove">Remove</string>
+    <string name="video_removed">%1$s removed with its clips. Undo brings them back.</string>
+    <string name="video_unreadable">Could not read %1$s, so it was not added.</string>
+    <string name="video_hdr">%1$s is HDR and this project is not, so it was not added.</string>
+    <string name="video_not_hdr">This project is HDR and %1$s is not, so it was not added.</string>
+    <string name="length">Length</string>
+    <string name="filmed">Filmed</string>
+    <string name="picture">Picture</string>
+    <string name="sound">Sound</string>
+    <string name="no_sound">None</string>
+    <string name="portrait">portrait</string>
+    <string name="bytes">%1$s (%2$,d bytes)</string>
     <string name="zoom">Zoom ring: turn for finer or coarser steps</string>
     <string name="zoom_level">Zoom: 1 tile = %1$s</string>
     <string name="failed_probe">Could not read this video. The log is in Settings.</string>
@@ -33,10 +57,10 @@
     <string name="snapshot_from_original">Photo saved from the original</string>
     <string name="snapshot_failed">The photo could not be saved.</string>
     <string name="tab_sessions">Projects</string>
-    <string name="no_sessions">Nothing yet. Open a video and it is kept here by itself, with everything you do to it.</string>
+    <string name="no_sessions">Nothing yet. A new project is kept here by itself, with everything you do in it.</string>
     <string name="session_find_video">Crops can\'t open %1$s any more. Pick it to go on.</string>
     <string name="session_other_video">This is not the same video as %1$s, so that project was left as it is.</string>
-    <string name="session_uncut">only looked at</string>
+    <string name="session_uncut">Only looked at</string>
     <string name="open_now">Open now</string>
     <string name="with_layers">, layers</string>
     <string name="stage_failed">%1$s failed</string>
@@ -72,7 +96,7 @@
         <item>bars</item>
         <item>line</item>
     </string-array>
-    <string name="path">Path</string>
+    <string name="path">Full path</string>
     <string name="file_size">Size</string>
     <string name="copy">Copy</string>
     <string name="close">Close</string>
@@ -92,7 +116,7 @@
     </plurals>
     <!-- The one screen -->
     <string name="save">Save</string>
-    <string name="save_one">Save #%1$d</string>
+    <string name="save_one">Save %1$s</string>
     <string name="saving">Saving</string>
     <string name="tap_to_cancel">Tap to cancel</string>
     <string name="seconds">%1$.1f s</string>
@@ -116,7 +140,7 @@
     <string name="crop_size">%1$d × %2$d</string>
     <string name="crop_free">free</string>
     <string name="with_crop">cropped</string>
-    <string name="with_music">music</string>
+    <string name="with_music">with music</string>
     <string name="open_file">Open</string>
     <string name="remove_clip">Remove this clip</string>
     <string name="share">Share</string>

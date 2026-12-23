@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The open project, first in the list: its name to change, and its videos. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:layout_marginHorizontal="12dp"
+    android:layout_marginBottom="12dp"
+    android:background="@drawable/card"
+    android:orientation="vertical"
+    android:paddingHorizontal="12dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="4dp">
+
+    <EditText
+        android:id="@+id/title"
+        style="@style/Crops.Field"
+        android:layout_width="match_parent"
+        android:layout_height="52dp" />
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:minHeight="36dp"
+        android:paddingStart="4dp">
+
+        <TextView
+            android:id="@+id/details"
+            style="@style/Crops.Small"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:lineSpacingExtra="3dp"
+            android:paddingVertical="8dp"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/retry"
+            style="@style/Crops.Title"
+            android:layout_width="wrap_content"
+            android:layout_height="44dp"
+            android:layout_marginStart="12dp"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/pill_line"
+            android:gravity="center"
+            android:paddingHorizontal="16dp"
+            android:stateListAnimator="@animator/press"
+            android:text="@string/try_again_button" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/files"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:divider="@drawable/divider"
+        android:orientation="vertical"
+        android:showDividers="middle" />
+</LinearLayout>

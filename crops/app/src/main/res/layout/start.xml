@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- What Crops opens on: the projects, and a new one. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/start"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/sheet"
+    android:clickable="true"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="64dp"
+        android:gravity="center_vertical"
+        android:paddingHorizontal="16dp">
+
+        <TextView
+            style="@style/Crops.Title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="@string/tab_sessions"
+            android:textSize="20sp" />
+
+        <ImageButton
+            android:id="@+id/start_settings"
+            android:layout_width="44dp"
+            android:layout_height="44dp"
+            android:background="@drawable/tile_dark"
+            android:contentDescription="@string/settings"
+            android:src="@drawable/ic_gear"
+            android:stateListAnimator="@animator/press" />
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/start_empty"
+        style="@style/Crops.Small"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:lineSpacingExtra="4dp"
+        android:paddingHorizontal="16dp"
+        android:text="@string/no_sessions"
+        android:textSize="14sp"
+        android:visibility="gone" />
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/start_list"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <EditText
+        android:id="@+id/start_name"
+        style="@style/Crops.Field"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp" />
+
+    <TextView
+        android:id="@+id/start_new"
+        style="@style/Crops.Title"
+        android:layout_width="match_parent"
+        android:layout_height="52dp"
+        android:layout_marginHorizontal="16dp"
+        android:layout_marginTop="8dp"
+        android:layout_marginBottom="16dp"
+        android:background="@drawable/pill_light"
+        android:gravity="center"
+        android:stateListAnimator="@animator/press"
+        android:text="@string/new_project"
+        android:textColor="@color/on_ink" />
+</LinearLayout>

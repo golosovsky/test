@@ -54,7 +54,9 @@ data class Crop(val x: Double, val y: Double, val w: Double, val h: Double) {
          * [from] with its [left], [right], [top] and [bottom] sides moved by [dx], [dy] (shares of the picture, [width] x [height]); with none
          * of them, all of it moves. Near one of [SHAPES] it takes that shape. Null when the whole picture is kept.
          */
-        fun dragged(from: Crop, left: Boolean, right: Boolean, top: Boolean, bottom: Boolean, dx: Double, dy: Double, width: Int, height: Int): Crop? {
+        fun dragged(from: Crop, left: Boolean, right: Boolean, top: Boolean, bottom: Boolean, dx: Double, dy: Double, width: Int, height: Int,
+                    /** One more shape to take: the result's, width by height. */
+                    also: Double? = null): Crop? {
             var l = from.x * width; var r = l + from.w * width; var t = from.y * height; var b = t + from.h * height
             val px = dx * width; val py = dy * height; val least = LEAST * minOf(width, height)
             if (!left && !right && !top && !bottom) {
@@ -65,7 +67,7 @@ data class Crop(val x: Double, val y: Double, val w: Double, val h: Double) {
                 if (right) r = (r + px).coerceIn(minOf(l + least, width.toDouble()), width.toDouble())
                 if (top) t = (t + py).coerceIn(0.0, maxOf(0.0, b - least))
                 if (bottom) b = (b + py).coerceIn(minOf(t + least, height.toDouble()), height.toDouble())
-                val shape = SHAPES.map { it.second }.filter { abs(it * (b - t) / (r - l) - 1) < CATCH }.minByOrNull { abs(it * (b - t) / (r - l) - 1) }
+                val shape = (SHAPES.map { it.second } + listOfNotNull(also)).filter { abs(it * (b - t) / (r - l) - 1) < CATCH }.minByOrNull { abs(it * (b - t) / (r - l) - 1) }
                 if (shape != null) {
                     if (top || bottom) {
                         val high = (r - l) / shape

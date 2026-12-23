@@ -142,7 +142,7 @@ object Work {
         }
 
         private fun name() = when {
-            job.title != null -> Export.studioName(job.title!!, stamp(), job.preset?.let(Compress::preset))
+            job.title != null -> job.title!!.replace(Regex("[\\\\/:*?\"<>|\\p{Cntrl}]"), "-").let { t -> job.preset?.let { Compress.fileName(t, stamp(), Compress.preset(it)) } ?: Export.studioName(t, stamp()) }
             job.preset != null -> Compress.fileName(source.name, stamp(), Compress.preset(job.preset!!))
             job.rows.isNotEmpty() -> Export.studioName(source.name, stamp())
             else -> Export.fileName(source.name, stamp(), job.clips.map { it.id })
@@ -209,7 +209,7 @@ object Work {
             val p = source.probe; val preset = job.preset?.let(Compress::preset); val studio = job.rows.isNotEmpty()
             val reels = sources.map { Studio.Reel(it.id, it.probe.pts) }; val by = sources.associateBy { it.id }
             val timeline = if (studio) Studio(reels, job.rows, true, music = job.music) else Studio(reels, job.clips)
-            preset?.unavailable?.invoke(p)?.let { error(it) }
+            preset?.let { x -> sources.firstNotNullOfOrNull { x.unavailable(it.probe) } }?.let { error(it) }
             val shots = timeline.shots(); lengthMs = (timeline.length / 1000).coerceAtLeast(1)
             Log.i(TAG, "export: $lengthMs ms, ${shots.size} shots${preset?.let { ", ${it.id} (${it.name})" } ?: ""} as ${job.at.name}${p.crop?.let { ", ${p.frame}" } ?: ""}: " + shots.joinToString { (it.frames?.let { f -> "${if (sources.size > 1) Tints.letter(it.file) + " " else ""}f${f.first}..f${f.last}" } ?: "black") + " at ${it.from / 1000} ms" })
             // With no black in it, every frame is one of the source's: photos of it can then go back to the original.

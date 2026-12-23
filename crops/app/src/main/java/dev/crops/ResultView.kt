@@ -52,6 +52,8 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     /** The length of a clip being made: it grows at the end, in the colour it will get. */
     var growing: Long? = null
         set(v) { if (field != v) { field = v; if (v != null) position = length; invalidate() } }
+    /** The video that clip is of. */
+    var growingOf = 0
     var picked: Int? = null
         set(v) { field = v; invalidate() }
     /** One row per clip. */
@@ -63,12 +65,12 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     /** A song is being fetched: what its row says meanwhile. */
     var adding: String? = null
         set(v) { if (field != v) { field = v; invalidate() } }
-    /** The row whose loudness is unfolded: a clip's number, the song's, or 0 for the whole video. */
+    /** The row whose loudness is unfolded: a clip's number, the song's, or a whole video's ([Studio.WHOLE] and below). */
     var level: Int? = null
         private set(v) { if (field != v) { field = v; invalidate(); onLevel() } }
     var onLevel: () -> Unit = {}
-    /** What the sound halves draw, the same as the strip's audio lane: where something happens, or (Settings) plain [loudness]. */
-    var loudness: Loudness? = null
+    /** What the sound halves draw, the same as the strip's audio lane: where something happens, or (Settings) plain [loudness]; by video. */
+    var loudness: Map<Int, Loudness> = emptyMap()
         set(v) { field = v; invalidate() }
     var plainLoudness = false
         set(v) { if (field != v) { field = v; invalidate() } }
@@ -81,7 +83,8 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     var rowScroll = 0
         private set
 
-    private val blocks get() = studio?.blocks.orEmpty()
+    /** The clips; with none cut of several videos, each whole one, until a clip is being made. */
+    private val blocks get() = studio?.run { blocks.ifEmpty { if (several && growing == null) wholes else blocks } }.orEmpty()
     /** Where the clips end, and the next one begins. */
     private val clipsEnd get() = if (blocks.isEmpty()) 0L else studio!!.length
     val length get() = if (blocks.isEmpty() && growing == null) whole else clipsEnd + (growing ?: 0L)
@@ -127,7 +130,7 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         val id = s.runs().getOrNull(s.runIndexAt(position))?.block?.id ?: return
         if (id == shown) return
         shown = id
-        val top = (s.blocks.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return) * rowHeight
+        val top = (blocks.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return) * rowHeight
         val space = rowsHeight - rowsTop
         follow?.cancel() // towards a clip already passed
         if (space <= 0) return
@@ -209,8 +212,8 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         if (x < gutter) return null
         if (y >= rowsHeight) return null
         fun Studio.Block.near() = x >= xOf(s.start(this)) - reach && x <= xOf(s.end(this)) + reach
-        if (layers) { val i = rowAt(y); return s.blocks.getOrNull(i)?.takeIf { y in rowOnScreen(i).first..rowOnScreen(i).second && it.near() } }
-        return s.blocks.firstOrNull { x >= xOf(s.start(it)) && x < xOf(s.end(it)) } ?: s.blocks.firstOrNull { it.near() }
+        if (layers) { val i = rowAt(y); return blocks.getOrNull(i)?.takeIf { y in rowOnScreen(i).first..rowOnScreen(i).second && it.near() } }
+        return blocks.firstOrNull { x >= xOf(s.start(it)) && x < xOf(s.end(it)) } ?: blocks.firstOrNull { it.near() }
     }
 
     /** What a finger can pick or take hold of there: a clip's number, or the song's. */
@@ -223,10 +226,10 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         if (!layers) return null
         if (y >= rowsHeight) return music?.id.takeIf { y in laneOnScreen().first..laneOnScreen().second }
         if (y !in rowOnScreen(rowAt(y)).run { first..second }) return null
-        return if (blocks.isEmpty()) Studio.WHOLE.takeIf { growing == null && whole > 0 } else blocks.getOrNull(rowAt(y))?.id
+        return if (blocks.isEmpty()) studio?.base?.id.takeIf { growing == null && whole > 0 } else blocks.getOrNull(rowAt(y))?.id
     }
-    private fun isClip(id: Int) = id != Studio.WHOLE && id != music?.id
-    private fun call(id: Int) = if (id == music?.id) "song" else if (id == Studio.WHOLE) "whole video" else "#$id"
+    private fun isClip(id: Int) = id > Studio.WHOLE && id != music?.id
+    private fun call(id: Int) = if (id == music?.id) "song" else studio!!.block(id).let { if (id > Studio.WHOLE) studio!!.label(it) else if (studio!!.several) "${Tints.letter(it.file)} whole" else "whole video" }
 
     /** The speaker at [x], [y]: its row. Only a clip has an eye beside it. */
     private fun speakerAt(x: Float, y: Float) = if (x >= gutter) null else soundRow(y)?.takeIf { x >= gutter / 2 || !isClip(it) }
@@ -368,6 +371,7 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
             s.remember(); takeSong(Drag.SONG); haptics.play(Feel.GRAB); onPickUp(song); invalidate()
             return@Runnable
         }
+        if (b.id <= Studio.WHOLE) return@Runnable // a whole video has its place
         s.remember()
         drag = Drag.MOVE; held = b.id; fingerX = downX; fingerY = downY; moved = false; caught = null; walled = true; exactRow = rowScroll.toFloat(); startedAs = describe(b)
         grab = timeAt(downX) - s.start(b)
@@ -443,7 +447,7 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         drag = Drag.NONE; floating = null
         removeCallbacks(edgeScroll); scrolling = false
         val now = describe(s.block(held))
-        if (now != startedAs) onEdited("#$held moved from $startedAs to $now") else s.forget()
+        if (now != startedAs) onEdited("${call(held)} moved from $startedAs to $now") else s.forget()
         rowScroll = rowScroll.coerceIn(0, maxRowScroll())
         invalidate()
     }
@@ -527,27 +531,28 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
         val s = studio ?: return
         val w = width.toFloat(); val h = rowsHeight.toFloat()
         c.save(); c.clipRect(0f, 0f, w, h) // a row half scrolled away doesn't reach into the song's
-        if (s.blocks.isEmpty() && growing == null && whole > 0) {
+        if (blocks.isEmpty() && growing == null && whole > 0) {
             val top = rowOnScreen(0).first
             half(c, xOf(0), xOf(whole), top, 0, 0xFF333333.toInt()); half(c, xOf(0), xOf(whole), top, 1, 0xFF1F1F1F.toInt())
             if (layers) s.base?.let { b -> // its sound can be turned down here, so show it
-                if (b.heard) loudness?.let { curve(c, it, heights(it), xOf(b.offset), xOf(0), xOf(whole), top + blockHeight / 2, top + blockHeight, 0xFF8F8F8F.toInt(), b.volume) }
+                if (b.heard) loudness[b.file]?.let { curve(c, it, heights(it), xOf(b.offset), xOf(0), xOf(whole), top + blockHeight / 2, top + blockHeight, 0xFF8F8F8F.toInt(), b.volume) }
                 drawGutter(c, b.id, 0xFF5C5C5C.toInt(), null, b.heard, top)
             }
             label(c, context.getString(R.string.whole_video), xOf(0), xOf(whole), top, 0xFFEDEDED.toInt())
         }
         // In one row the top clip is drawn last, over what it covers; the held one over all of them.
-        val order = if (layers) s.blocks.indices.filter { rowOnScreen(it).run { second > 0 && first < h } } else s.blocks.indices.reversed().sortedBy { floating != null && s.blocks[it].id == held }
+        val all = blocks
+        val order = if (layers) all.indices.filter { rowOnScreen(it).run { second > 0 && first < h } } else all.indices.reversed().sortedBy { floating != null && all[it].id == held }
         for (i in order) {
-            val b = s.blocks[i]; val top = rowOnScreen(i).first
+            val b = all[i]; val top = rowOnScreen(i).first
             val dx = if (b.id == held) floating?.let { ((it - s.start(b)) * scale).toFloat() } ?: 0f else 0f
             c.save(); c.translate(dx, 0f)
             drawBlock(c, s, b, top)
             c.restore()
-            if (layers) drawGutter(c, b.id, Studio.color(b.id), b.seen, b.heard, top)
+            if (layers) drawGutter(c, b.id, s.colour(b), b.seen.takeIf { b.id > Studio.WHOLE }, b.heard, top)
         }
         growing?.let { if (!layers || s.blocks.isEmpty()) {
-            fill.color = Studio.color(s.nextId); fill.alpha = 178
+            fill.color = s.colour(s.nextId, growingOf); fill.alpha = 178
             c.drawRoundRect(maxOf(xOf(clipsEnd), -8 * d), rowOnScreen(0).first, maxOf(xOf(clipsEnd + it), xOf(clipsEnd) + 2 * d), rowOnScreen(0).second, 6 * d, 6 * d, fill)
         } }
         c.restore()
@@ -601,8 +606,8 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
 
     /** How loud row [id] is, unfolded over it: filled up to its level, with a notch where it is as recorded. */
     private fun drawLevel(c: Canvas, s: Studio, id: Int) {
-        val top = when (id) { music?.id -> laneOnScreen().first; Studio.WHOLE -> rowOnScreen(0).first; else -> rowOnScreen(s.blocks.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return).first }
-        val (l, r) = levelBar; val (heard, volume) = s.sound(id); val color = if (id == Studio.WHOLE) 0xFF8F8F8F.toInt() else Studio.color(id)
+        val top = when { id == music?.id -> laneOnScreen().first; blocks.isEmpty() -> rowOnScreen(0).first; else -> rowOnScreen(blocks.indexOfFirst { it.id == id }.takeIf { it >= 0 } ?: return).first }
+        val (l, r) = levelBar; val (heard, volume) = s.sound(id); val color = if (id == music?.id) Studio.color(id) else if (blocks.isEmpty()) 0xFF8F8F8F.toInt() else s.colour(s.block(id))
         val bottom = top + blockHeight; val at = l + (r - l) * volume / Studio.LOUDEST
         c.save(); c.clipRect(0f, 0f, width.toFloat(), if (id == music?.id) height.toFloat() else rowsHeight.toFloat())
         fill.color = 0xFF262626.toInt(); c.drawRoundRect(l, top, r, bottom, 6 * d, 6 * d, fill)
@@ -649,13 +654,13 @@ class ResultView(context: Context, attrs: AttributeSet?) : View(context, attrs) 
     }
 
     private fun drawBlock(c: Canvas, s: Studio, b: Studio.Block, top: Float) {
-        val color = Studio.color(b.id)
+        val color = s.colour(b)
         val picture = half(c, xOf(s.videoFrom(b)), xOf(s.videoTo(b)), top, 0, color, if (b.seen) 255 else 64)
         val below = half(c, xOf(s.audioFrom(b)), xOf(s.audioTo(b)), top, 1, darker(color), if (b.heard) 255 else 90)
         if (!picture && !below) return
         drawn += b.id
-        if (b.heard) loudness?.let { curve(c, it, heights(it), xOf(b.offset), xOf(s.audioFrom(b)), xOf(s.audioTo(b)), top + blockHeight / 2, top + blockHeight, color, b.volume) }
-        label(c, "#${b.id}", xOf(s.videoFrom(b)), xOf(s.videoTo(b)), top, 0xFF000000.toInt())
+        if (b.heard) loudness[b.file]?.let { curve(c, it, heights(it), xOf(b.offset), xOf(s.audioFrom(b)), xOf(s.audioTo(b)), top + blockHeight / 2, top + blockHeight, color, b.volume) }
+        label(c, if (b.id > Studio.WHOLE) s.label(b) else context.getString(R.string.whole_of, Tints.letter(b.file)), xOf(s.videoFrom(b)), xOf(s.videoTo(b)), top, 0xFF000000.toInt())
         if (picked == b.id) c.drawRoundRect(maxOf(xOf(s.start(b)), -8 * d) + d, top + d, minOf(xOf(s.end(b)), width + 8 * d) - 2 * d, top + blockHeight - d, 5 * d, 5 * d, outline)
     }
 
