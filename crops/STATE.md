@@ -47,6 +47,7 @@ _Last updated: 2026-12-23, version 0.24.0, branch `claude/optimistic-darwin-6nk9
 | **bug, reported from the phone, not looked into yet** | The progress bar disappears on play while saving | [todo/progress-bar-gone-on-play.md](todo/progress-bar-gone-on-play.md) |
 | **put off by the owner** | A song from YouTube | [todo/youtube-import.md](todo/youtube-import.md) |
 | **built, steps 1 to 5 of 6** | The approved redesign. Left: the haptics, tuned with the owner on the phone | [HANDOFF](design/2-second-redesign/HANDOFF.md) |
+| **drawn by the second agent (branch `claude/optimistic-pascal-0v0uzu`), waits for the owner's yes; no app code changed** | Projects of many videos, names and dates, a gear for Settings. Mixed shapes and rates join exactly on the desktop | [design/5-projects](design/5-projects/README.md) |
 
 ## Open questions, for a log from the phone
 
