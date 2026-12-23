@@ -81,6 +81,8 @@ class WorkTest {
         waitUntil { File(context.cacheDir, "work").list().isNullOrEmpty() } // a cancelled FFmpeg may still be stopping
         return store.load("p")!!.jobs.last()
     }
+    /** The work is over, and written down: the project's file is written behind it, on its own thread. */
+    private fun Phone.ended() { waitUntil { WorkService.title == null }; Sessions.io.submit {}.get() }
     private fun states(j: SavedSession.Job) = j.stages.map { it.state }
     private fun file(s: SavedSession.Stage) = FakeMediaStore.files.getValue(Uri.parse(s.file))
     private fun probe(f: File) = Export.probe { f.path }!!
@@ -175,9 +177,9 @@ class WorkTest {
             cut(10, 19)
             val id = a.sessionId!!
             save("Original") { assertEquals("from the thumb up, smaller and smaller", listOf("Original", "Fast", "Plays anywhere", "Small", "Smallest"), a.ways.ways.map { it.name }) }
-            waitUntil { WorkService.title == null }
+            ended()
             assertEquals(listOf(EXPORT), store.load(id)!!.jobs.single().stages.map { it.what }); assertEquals("Save", text(R.id.save_title)); assertTrue(shown(R.id.job_share))
-            a.save(Compress.preset("h264q")); waitUntil { WorkService.title == null }
+            a.save(Compress.preset("h264q")); ended()
             a.showMade(); assertEquals("both files are there", 3, a.tiles.rows.count { !it.photo }); a.closeSheet()
 
             // Killed while compressing.
@@ -186,12 +188,12 @@ class WorkTest {
             Sessions.io.submit { store.began(id, cut); Sessions.live = null }.get()
             projects(); engine.runs.clear()
             assertEquals("Open now · Plays anywhere was cut short, export saved", a.rows.rows[0].details); settle(); shotSheet("25b_projects_try_again")
-            a.rows.rows[0].retry!!(); waitUntil { WorkService.title == null }
+            a.rows.rows[0].retry!!(); ended()
             assertEquals(listOf(COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
 
             // The same, but the export was deleted since: both again.
             Sessions.io.submit { store.record(id, cut) }.get(); file(cut.stages[0]).delete()
-            projects(); engine.runs.clear(); a.rows.rows[0].retry!!(); waitUntil { WorkService.title == null }
+            projects(); engine.runs.clear(); a.rows.rows[0].retry!!(); ended()
             assertEquals(listOf(EXPORT, COMPRESS), engine.stages()); assertEquals(SavedSession.State.SAVED, store.load(id)!!.jobs.last().state(null))
         } } }
     }
