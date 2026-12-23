@@ -1,5 +1,8 @@
 # State of Crops
 
+> **Crops has moved to [golosovsky/crops](https://github.com/golosovsky/crops)** (2026-12-23), with its whole history. Don't go on here: start a branch from `main` there, run `tools/setup.sh`, and read its `STATE.md`
+> and `CLAUDE.md`. Commits made here since can be brought over: its `STATE.md` says how. This copy stays as a backup, at 0.25.0.
+
 For the next agent (or person): where things stand, and what to do next. Read this first, then follow the pointers. Facts live in the file
 each pointer names; this page only says what is true **now**.
 
