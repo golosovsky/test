@@ -29,7 +29,7 @@ def trip(a):
 
 
 def search(a):
-    body = trip(a) | {"allow_third_party": a.third_party}
+    body = trip(a) | {"allow_third_party": not a.direct_only}
     if a.max_stops >= 0:
         body["max_stops"] = a.max_stops
     if a.carry_on:
@@ -54,7 +54,7 @@ def search(a):
 def links(a):
     d = call("booking-links", trip(a) | {
         "outbound_carrier_code": a.flight[:2], "outbound_flight_number": a.flight[2:],
-        "allow_third_party": a.third_party})
+        "allow_third_party": not a.direct_only})
     print("Fare only, bags not included:", d["itinerary"]["price"])
     for o in d["booking_options"]:
         for l in o["links"]:
@@ -122,7 +122,7 @@ def main():
         s.add_argument("--max-stops", type=int, default=0, help="0 = nonstop, -1 = any")
         s.add_argument("--market", default="CZ", help="country whose prices to use")
         s.add_argument("--currency", default="EUR", help="google-link only")
-        s.add_argument("--third-party", action="store_true", help="include agencies")
+        s.add_argument("--direct-only", action="store_true", help="leave agencies out")
         s.add_argument("--carry-on", type=int, default=0, help="total for the party")
         s.add_argument("--checked", type=int, default=0, help="total for the party")
         s.add_argument("--airlines", help="e.g. LY,6H,IZ")

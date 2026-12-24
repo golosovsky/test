@@ -4,7 +4,7 @@ Updated: 2026-12-24T10:27Z
 
 ## Goal
 Act as the owner's travel agent: find the cheapest real total, prefer Israeli airlines, and
-hand over an airline-direct link. The first test case is an urgent real trip; its details are
+compare airline and agency prices, and hand over the link. The first test case is an urgent real trip; its details are
 passed in chat because this repo is public.
 
 ## State

@@ -11,7 +11,9 @@ For any flight request, follow `.claude/skills/find-flights/SKILL.md`.
   Never present an estimate or a cached price as a live one.
 - **Prefer Israeli airlines** (LY El Al, 6H Israir, IZ Arkia, HF Air Haifa). Still show a
   cheaper foreign nonstop and the price gap, so the preference is an informed one.
-- **Book airline-direct** unless an agency is meaningfully cheaper; say so when it is.
+- **Always price both the airline and agencies.** The airline is often not the cheapest; the
+  owner has seen it at twice the agency price. Show both totals, name the seller, and say what
+  the agency saving costs in changes and refunds. Never assume airline-direct is best.
 - **Never buy, hold or enter passenger details** without an explicit go-ahead for that exact
   flight and total.
 - **Do not bypass CAPTCHAs or bot checks.** Use another source or hand over a link.

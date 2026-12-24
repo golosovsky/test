@@ -1,7 +1,8 @@
 # Flights: a knowledge base for flight-finding agents
 
 Ask an agent for a trip; it searches live fares, adds the real cost of bags and
-infants, and hands back an airline-direct booking link. Agents start at `CLAUDE.md`,
+infants, and hands back a booking link from the cheapest
+trustworthy seller, airline or agency. Agents start at `CLAUDE.md`,
 then `dev/HANDOFF.md`.
 
 | File | What it holds |

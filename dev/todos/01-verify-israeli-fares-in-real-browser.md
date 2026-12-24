@@ -16,7 +16,9 @@ minutes earlier; the cause is unknown (it may be the infant, or a sold-out price
 3. On El Al compare Lite plus bags against Classic (one 23 kg bag included).
 4. Read Israir's baggage page: https://www.israir.co.il/Passengers_Info/Baggage_Policy.html
    Does a lap infant get a 23 kg bag on Europe routes? Is the stroller free?
-5. Give the owner the totals. Do not buy without explicit approval of flight and total.
+5. Repeat for the cheapest agency on the best flight, up to the payment page: does its total
+   hold once bags and fees are in?
+6. Give the owner the totals. Do not buy without explicit approval of flight and total.
 
 ## Done when
-All three airlines have a checkout total, and `docs/baggage.md` holds first-hand fees.
+All three airlines and one agency have a checkout total, and `docs/baggage.md` holds first-hand fees.
