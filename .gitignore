@@ -1,0 +1,4 @@
+# This repo is public: personal trip details and keys never get committed.
+private/
+.env
+__pycache__/
