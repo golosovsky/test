@@ -9,7 +9,7 @@ no upsell. You take the flight it finds and book it with the airline.
 4. Leave **Available Fares Only** ticked, then **Search**.
 5. Open a result to see the fare breakdown, taxes and fare rules.
 
-**Shortcut:** `python3 tools/flights.py matrix-link PRG TLV YYYY-MM-DD --adults 2 --lap-infants 1`
+**Shortcut:** `python3 scripts/flights.py matrix-link PRG TLV YYYY-MM-DD --adults 2 --lap-infants 1`
 prints a link with the form already filled. The `search=` value is base64 JSON.
 
 **Routing codes** (expert box, optional; from general knowledge, `?` in the form has the reference)

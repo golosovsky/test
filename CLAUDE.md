@@ -16,4 +16,18 @@ For any flight request, follow `.claude/skills/find-flights/SKILL.md`.
   flight and total.
 - **Do not bypass CAPTCHAs or bot checks.** Use another source or hand over a link.
 - When a search teaches something lasting (a fee, a schedule, a source that broke), update
-  the matching `kb/` file with the date and where it came from.
+  the matching `docs/` file with the date and where it came from.
+
+## Layout
+`docs/` knowledge, `scripts/` tools, `dev/HANDOFF.md` current state, `dev/todos/` open work.
+Each todo is its own file with: title, created/updated timestamps (UTC), status, context,
+steps, done-when. When finished, set the status to done and move the lasting facts to `docs/`.
+
+## Commits
+Commit and push often, WIP included. Every commit message carries this block:
+```
+Assumptions: what was taken as true without checking
+Knowledge:   what was learned
+Work:        what changed
+Sources:     where the facts came from
+```

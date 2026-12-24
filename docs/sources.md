@@ -29,7 +29,8 @@ Checked 2026-12-24 from a cloud container unless noted.
 | ITA Matrix | Form loads, but the search is never sent (its bot protection errors), so it says "Still checking routing options" forever. Works for a person. |
 | arkia.com, smartwings.com | Cloudflare bot check |
 | elal.com | Loads, but showed "information is currently unavailable" |
-| israir.co.il, skyscanner.net | Not on this environment's allowed hosts |
+| israir.co.il | Page shell loads, but fares and the baggage page go through a waiting room (`israir.queue-it.net`) that the container cannot reach |
+| skyscanner.net | CAPTCHA |
 
 A browser on the user's own computer avoids most of this, if they connect one.
 
